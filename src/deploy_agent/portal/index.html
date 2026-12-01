@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Deployment Agent</title>
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<header>
+  <h1>AI Deployment Agent</h1>
+  <p>Repository to Kubernetes, with an approval before every change.</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Deployment input</h2>
+    <form id="plan-form">
+      <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app" required /></label>
+      <label>Branch<input name="branch" value="main" /></label>
+      <label>Service name<input name="service" placeholder="hello-world" required /></label>
+      <label>Namespace<input name="namespace" value="default" /></label>
+      <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
+      <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
+      <label>Public host<input name="host" placeholder="app.example.com" /></label>
+      <label>Workspace repository<input name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
+      <label>Bitbucket connection<input name="sourceEndpoint" placeholder="bitbucket-cloud" /></label>
+      <label>Registry connection<input name="registryEndpoint" placeholder="acr-service-connection" /></label>
+      <label>Cluster connection<input name="clusterEndpoint" placeholder="kubernetes-service-connection" /></label>
+      <button type="submit">Generate plan</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Plan</h2>
+    <div id="plan-output" class="output">No plan yet.</div>
+    <div class="actions">
+      <input id="approver" placeholder="approver name" />
+      <button id="execute-button" disabled>Execute pipeline</button>
+      <button id="observe-button" disabled>Observe cluster</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Findings and remediation</h2>
+    <div id="findings-output" class="output">No findings yet.</div>
+    <div id="remediation-output" class="output"></div>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
