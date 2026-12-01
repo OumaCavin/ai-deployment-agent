@@ -43,6 +43,45 @@ src/deploy_agent/
   portal/              browser interface
 ```
 
+## Diagrams
+
+Every diagram in this project is stored as raw Mermaid under
+`docs/diagrams`, so GitHub renders each file directly. The sources are also
+embedded in the documentation as fenced blocks.
+
+```mermaid
+flowchart LR
+    dev["Developer"]
+    portal["Deployment portal and CLI"]
+    agent["AI Deployment Agent"]
+    bb[("Bitbucket Cloud")]
+    ado["Azure DevOps Pipelines"]
+    acr[("Container registry")]
+    k8s["Kubernetes cluster"]
+    url["Public URL"]
+
+    dev -->|"repository, branch, target, approver"| portal
+    portal --> agent
+    agent -->|"reads source"| bb
+    agent -->|"creates pipeline, queues run, polls build"| ado
+    ado -->|"builds and pushes image"| acr
+    ado -->|"applies manifests"| k8s
+    k8s --> url
+    agent -->|"observes pods, events and logs"| k8s
+    agent -->|"live URL, findings and proposed fix"| dev
+```
+
+Key diagrams:
+
+- [System context](docs/diagrams/system-context.mmd)
+- [Container architecture](docs/diagrams/container-architecture.mmd)
+- [Deployment sequence](docs/diagrams/deployment-sequence.mmd)
+- [Job state machine](docs/diagrams/job-state-machine.mmd)
+- [Security trust boundaries](docs/diagrams/security-trust-boundaries.mmd)
+- [Failure taxonomy](docs/diagrams/failure-taxonomy.mmd)
+
+The full index is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Getting started
 
 ```bash
@@ -132,3 +171,4 @@ DevOps payload contract, the approval gates and the HTTP portal.
   acceptance criteria.
 - [docs/RUNBOOK.md](docs/RUNBOOK.md) for running the proof of concept against a
   local cluster and a real Azure DevOps project.
+- [docs/diagrams](docs/diagrams) for the raw Mermaid sources of every diagram.
