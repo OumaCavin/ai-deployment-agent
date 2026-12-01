@@ -1,0 +1,463 @@
+"""Deployment orchestration.
+
+The orchestrator is a deterministic state machine. The language model is one
+advisory step inside it, never the controller: it can explain a failure or
+propose a template variation, but every artifact and every cluster change is
+produced by reviewed code and gated by an explicit approval.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Sequence
+
+from .config import Settings
+from .detection import detect_stack
+from .diagnosis import build_actions, classify, extract_error_lines
+from .generators import render_dockerfile, render_manifests, render_pipeline
+from .integrations import (
+    AzureDevOpsClient,
+    BitbucketClient,
+    KubernetesClient,
+    LLMClient,
+)
+from .models import (
+    DeploymentJob,
+    DeploymentPlan,
+    DeploymentRequest,
+    Finding,
+    RemediationAction,
+    utc_now,
+)
+from .security import AuditLog, assert_allowed_remediation, sanitise_for_model
+
+READABLE_FILES = (
+    "package.json",
+    "requirements.txt",
+    "pyproject.toml",
+    "pom.xml",
+    "app.py",
+    "main.py",
+    "server.js",
+    "index.js",
+    "appsettings.json",
+    "Dockerfile",
+    "README.md",
+)
+
+
+class DeploymentAgent:
+    """Plans, executes and observes deployments."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        ado: AzureDevOpsClient | None = None,
+        bitbucket: BitbucketClient | None = None,
+        kube: KubernetesClient | None = None,
+        llm: LLMClient | None = None,
+        audit: AuditLog | None = None,
+    ) -> None:
+        self._settings = settings
+        self._ado = ado
+        self._bitbucket = bitbucket
+        self._kube = kube
+        self._llm = llm or LLMClient(settings.llm)
+        self._audit = audit or AuditLog(path=Path("audit/agent.log"))
+        self._jobs: dict[str, DeploymentJob] = {}
+        self._plans: dict[str, DeploymentPlan] = {}
+
+    @property
+    def llm_available(self) -> bool:
+        """Whether the advisory language model step is configured."""
+        return self._llm.available
+
+    def get_job(self, job_id: str) -> DeploymentJob | None:
+        """Return a stored job by identifier."""
+        return self._jobs.get(job_id)
+
+    # -- planning ---------------------------------------------------------
+
+    def plan(self, request: DeploymentRequest) -> DeploymentPlan:
+        """Build a reviewed deployment plan without touching any cloud system."""
+        files, contents, workspace = self._load_repository(request)
+        stack = detect_stack(files, contents)
+        if request.container_port:
+            stack.port = request.container_port
+
+        plan_id = uuid.uuid4().hex[:12]
+        image_repository = request.image_repository or request.service_name
+        image_tag = self._image_tag(plan_id)
+        service_connections = request.service_connections
+
+        dockerfile = render_dockerfile(stack)
+        manifests = render_manifests(request, stack, image_repository, image_tag)
+        pipeline_yaml = render_pipeline(
+            request,
+            stack,
+            image_repository=image_repository,
+            image_tag=image_tag,
+            source_endpoint=service_connections.source or "bitbucket-cloud",
+            registry_endpoint=service_connections.registry or "acr-service-connection",
+            cluster_endpoint=service_connections.cluster or "kubernetes-service-connection",
+        )
+
+        artifacts = self._artifacts(dockerfile, pipeline_yaml, manifests)
+        findings = self._validate(artifacts, request, stack)
+
+        plan = DeploymentPlan(
+            id=plan_id,
+            request=request,
+            stack=stack,
+            artifacts=artifacts,
+            findings=findings,
+        )
+        self._audit.record(
+            "plan.created",
+            plan_id=plan_id,
+            service=request.service_name,
+            stack=stack.language,
+            framework=stack.framework,
+            evidence=stack.evidence,
+            findings=findings,
+        )
+        self._cleanup(workspace)
+        return plan
+
+    def publish(self, plan: DeploymentPlan, destination: Path) -> Path:
+        """Write the generated artifacts into a workspace repository checkout."""
+        destination.mkdir(parents=True, exist_ok=True)
+        for relative, content in plan.artifacts.as_file_map().items():
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        self._audit.record(
+            "artifacts.published",
+            plan_id=plan.id,
+            files=sorted(plan.artifacts.as_file_map()),
+        )
+        return destination
+
+    # -- execution --------------------------------------------------------
+
+    def execute(self, plan: DeploymentPlan, approver: str) -> DeploymentJob:
+        """Create the pipeline, run it and record the outcome."""
+        if not approver:
+            raise PermissionError("execution requires an approver")
+        if self._ado is None:
+            raise RuntimeError("Azure DevOps client is not configured")
+
+        self.register_plan(plan)
+        repository = self._workspace_repository(plan.request)
+        pipeline = self._ado.create_pipeline(
+            name=plan.request.pipeline_name or f"deploy-{plan.request.service_name}",
+            folder=plan.request.pipeline_folder,
+            yaml_path="azure-pipelines.yaml",
+            repository=repository,
+        )
+        pipeline_id = int(pipeline.get("id", 0))
+
+        run = self._ado.run_pipeline(
+            pipeline_id=pipeline_id,
+            source_repository=self._source_repository(plan.request),
+        )
+        run_id = int(run.get("id", 0))
+
+        job = DeploymentJob(
+            id=uuid.uuid4().hex[:12],
+            plan_id=plan.id,
+            status="pipeline_created",
+            pipeline_id=pipeline_id,
+            run_id=run_id,
+            approved_by=approver,
+            approved_at=utc_now(),
+        )
+        self._jobs[job.id] = job
+        self._audit.record(
+            "job.approved",
+            job_id=job.id,
+            plan_id=plan.id,
+            approver=approver,
+            pipeline_id=pipeline_id,
+            run_id=run_id,
+        )
+        return job
+
+    def wait_for_build(self, job: DeploymentJob, timeout: int = 900, interval: int = 10) -> DeploymentJob:
+        """Poll the build until it completes or the timeout expires."""
+        if self._ado is None or job.build_id is None:
+            raise RuntimeError("Azure DevOps client is not configured")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            build = self._ado.get_build(job.build_id)
+            job.build_status = build.get("status", "")
+            job.build_result = build.get("result", "")
+            job.updated_at = utc_now()
+            if job.build_status == "completed":
+                job.status = "deployed" if job.build_result == "succeeded" else "failed"
+                self._audit.record(
+                    "build.completed",
+                    job_id=job.id,
+                    status=job.build_status,
+                    result=job.build_result,
+                )
+                return job
+            time.sleep(interval)
+        job.status = "failed"
+        job.updated_at = utc_now()
+        return job
+
+    # -- observation ------------------------------------------------------
+
+    def observe(self, job: DeploymentJob) -> DeploymentJob:
+        """Collect cluster signals and attach diagnosed findings."""
+        if self._kube is None:
+            raise RuntimeError("Kubernetes client is not configured")
+        plan = self._plan_for(job)
+        namespace = plan.request.namespace
+        selector = f"app={plan.request.service_name}"
+
+        states = self._kube.pod_states(namespace, selector)
+        events = self._kube.events(namespace, selector)
+        logs: list[str] = []
+        for state in states:
+            logs.append(self._kube.logs(namespace, state["name"], previous=True))
+            logs.append(self._kube.logs(namespace, state["name"]))
+
+        findings = classify(states, events, logs)
+        for finding in findings:
+            finding.evidence.extend(extract_error_lines(logs))
+        advisory = self._advisory_summary(findings, logs)
+        if advisory:
+            findings.append(
+                Finding(
+                    id="advisory-summary",
+                    signature="advisory_summary",
+                    severity="info",
+                    summary=advisory,
+                    evidence=[],
+                    proposed_actions=[],
+                    status="open",
+                )
+            )
+
+        job.findings = findings
+        job.events = list(events)
+        job.live_url = self._live_url(plan)
+        job.updated_at = utc_now()
+        self._audit.record(
+            "job.observed",
+            job_id=job.id,
+            findings=[finding.signature for finding in findings],
+            live_url=job.live_url,
+        )
+        return job
+
+    # -- remediation ------------------------------------------------------
+
+    def propose_remediation(self, job: DeploymentJob) -> list[RemediationAction]:
+        """Build allowlisted remediation actions for the open findings."""
+        plan = self._plan_for(job)
+        actions: list[RemediationAction] = []
+        for finding in job.findings:
+            if finding.status == "applied":
+                continue
+            actions.extend(
+                build_actions(
+                    finding,
+                    namespace=plan.request.namespace,
+                    service_name=plan.request.service_name,
+                    deployment_name=plan.request.service_name,
+                )
+            )
+        job.remediation = actions
+        return actions
+
+    def remediate(self, job: DeploymentJob, action_id: str, approver: str) -> DeploymentJob:
+        """Execute one approved remediation action."""
+        if not approver:
+            raise PermissionError("remediation requires an approver")
+        action = next((item for item in job.remediation if item.id == action_id), None)
+        if action is None:
+            raise KeyError(f"unknown remediation action: {action_id}")
+        assert_allowed_remediation(action.kind)
+
+        if self._kube is None:
+            raise RuntimeError("Kubernetes client is not configured")
+        plan = self._plan_for(job)
+        output = self._kube.run_admin(
+            action.command.replace("kubectl ", "").split(),
+            namespace=plan.request.namespace,
+        )
+        job.status = "remediated"
+        job.updated_at = utc_now()
+        self._audit.record(
+            "remediation.applied",
+            job_id=job.id,
+            action_id=action.id,
+            kind=action.kind,
+            approver=approver,
+            output=output[:400],
+        )
+        return job
+
+    # -- helpers ----------------------------------------------------------
+
+    def _artifacts(self, dockerfile: str, pipeline_yaml: str, manifests: dict[str, str]) -> Any:
+        from .models import GeneratedArtifacts
+
+        return GeneratedArtifacts(
+            dockerfile=dockerfile,
+            pipeline_yaml=pipeline_yaml,
+            manifests=manifests,
+        )
+
+    def _load_repository(self, request: DeploymentRequest) -> tuple[list[str], dict[str, str], Path | None]:
+        workspace: Path | None = None
+        if request.repository.provider == "local":
+            root = Path(request.repository.url)
+            files = [
+                str(path.relative_to(root))
+                for path in root.rglob("*")
+                if path.is_file() and ".git" not in path.parts
+            ]
+            contents = self._read_contents(root, files)
+            return files, contents, None
+
+        if self._bitbucket is None:
+            raise RuntimeError("Bitbucket client is not configured")
+        workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
+        root = self._bitbucket.download_archive(request.repository.branch, workspace)
+        files = [
+            str(path.relative_to(root))
+            for path in root.rglob("*")
+            if path.is_file() and ".git" not in path.parts
+        ]
+        contents = self._read_contents(root, files)
+        return files, contents, workspace
+
+    def _read_contents(self, root: Path, files: Sequence[str]) -> dict[str, str]:
+        contents: dict[str, str] = {}
+        for relative in files:
+            name = relative.split("/")[-1]
+            if name not in READABLE_FILES and not name.endswith((".csproj", ".fsproj")):
+                continue
+            path = root / relative
+            try:
+                contents[relative] = sanitise_for_model(path.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                continue
+        return contents
+
+    def _validate(self, artifacts: Any, request: DeploymentRequest, stack: Any) -> list[str]:
+        import yaml
+
+        findings: list[str] = []
+        for name, content in artifacts.manifests.items():
+            try:
+                parsed = yaml.safe_load(content)
+            except yaml.YAMLError as error:
+                findings.append(f"{name} is not valid YAML: {error}")
+                continue
+            if not isinstance(parsed, dict) or "kind" not in parsed:
+                findings.append(f"{name} does not declare a Kubernetes kind")
+        try:
+            yaml.safe_load(artifacts.pipeline_yaml)
+        except yaml.YAMLError as error:
+            findings.append(f"azure-pipelines.yaml is not valid YAML: {error}")
+
+        if "__" in artifacts.pipeline_yaml:
+            findings.append("pipeline definition still contains unresolved placeholders")
+        if stack.confidence == "low":
+            findings.append("stack detection is uncertain; confirm the runtime and start command")
+        if not request.live_url_host:
+            findings.append("no host configured, so the deployment will not publish a live URL")
+        if not request.service_connections.source:
+            findings.append("no Bitbucket Cloud service connection is configured for checkout")
+        if not request.service_connections.cluster:
+            findings.append("no Kubernetes service connection is configured for deployment")
+        return findings
+
+    def _image_tag(self, plan_id: str) -> str:
+        stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
+        return f"{stamp}-{plan_id[:6]}"
+
+    def _workspace_repository(self, request: DeploymentRequest) -> dict[str, Any]:
+        workspace = request.workspace_repository
+        if workspace is None:
+            raise ValueError("workspace_repository is required to create a pipeline")
+        parts = [part for part in workspace.url.replace("https://", "").split("/") if part]
+        name = "/".join(parts[-2:]) if len(parts) >= 2 else workspace.url
+        return {"id": "", "name": name, "type": "azureReposGit"}
+
+    def _source_repository(self, request: DeploymentRequest) -> dict[str, Any]:
+        parts = [part for part in request.repository.url.replace("https://", "").split("/") if part]
+        name = "/".join(parts[-2:]) if len(parts) >= 2 else request.repository.url
+        return {"name": name, "type": "bitbucket", "refName": request.repository.branch}
+
+    def _live_url(self, plan: DeploymentPlan) -> str:
+        host = plan.request.live_url_host
+        if host and self._kube is not None:
+            ingress_host = self._kube.ingress_host(plan.request.namespace, plan.request.service_name)
+            host = ingress_host or host
+        if not host:
+            return ""
+        if host.startswith("http"):
+            return host
+        return f"https://{host}"
+
+    def _advisory_summary(self, findings: Sequence[Finding], logs: Sequence[str]) -> str:
+        if not self._llm.available or not findings:
+            return ""
+        payload = {
+            "findings": [
+                {"signature": finding.signature, "summary": finding.summary}
+                for finding in findings
+            ],
+            "log_excerpt": "\n".join(str(entry) for entry in logs)[:8000],
+        }
+        result = self._llm.complete_json(
+            system=(
+                "You are a Kubernetes troubleshooting assistant. Explain the failure in plain "
+                "language for a developer. Do not propose commands and do not change the "
+                "classification of the finding."
+            ),
+            payload=payload,
+            instruction="Summarise the likely cause in at most three sentences.",
+        )
+        if not result:
+            return ""
+        return str(result.get("summary", ""))[:600]
+
+    def _plan_for(self, job: DeploymentJob) -> DeploymentPlan:
+        plan = self._plans.get(job.plan_id)
+        if plan is None:
+            raise KeyError(f"unknown plan: {job.plan_id}")
+        return plan
+
+    def register_plan(self, plan: DeploymentPlan) -> None:
+        """Keep a plan addressable for later observation and remediation."""
+        self._plans[plan.id] = plan
+
+    def _cleanup(self, workspace: Path | None) -> None:
+        if workspace is None:
+            return
+        for path in sorted(workspace.rglob("*"), reverse=True):
+            try:
+                path.unlink() if path.is_file() else path.rmdir()
+            except OSError:
+                continue
+        try:
+            workspace.rmdir()
+        except OSError:
+            pass
+
+    def digest(self, plan: DeploymentPlan) -> str:
+        """Return a stable digest of the generated artifacts."""
+        payload = json.dumps(plan.artifacts.as_file_map(), sort_keys=True).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
