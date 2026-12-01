@@ -110,18 +110,14 @@ flowchart TB
     cli --> orch
     orch --> jobs
     orch --> detect
-    orch --> docker
-    orch --> pipeline
-    orch --> manifests
-    orch --> bitbucket
-    orch --> adoclient
-    orch --> kube
+    orch --> generation
+    orch --> adapters
     orch --> diag
     diag --> model
     diag --> kube
-    orch --> policy
+    orch --> governance
     policy --> audit
-    orch --> redaction
+    redaction --> policy
 ```
 
 ## Job state machine

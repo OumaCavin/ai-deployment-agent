@@ -99,6 +99,25 @@ def check_references() -> list[str]:
     return problems
 
 
+def check_embedded_blocks() -> list[str]:
+    """Check that every embedded Mermaid block matches a diagram source file."""
+    problems: list[str] = []
+    sources = {
+        path.read_text(encoding="utf-8").strip(): path.name
+        for path in DIAGRAM_DIR.glob("*.mmd")
+    }
+    pattern = re.compile(re.escape(FENCE) + r"mermaid\n([\s\S]*?)\n" + re.escape(FENCE))
+    for document in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
+        if not document.is_file():
+            continue
+        for block in pattern.findall(document.read_text(encoding="utf-8")):
+            if block.strip() not in sources:
+                problems.append(
+                    f"{document.name}: embedded diagram does not match any file in {DIAGRAM_DIR.name}"
+                )
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     """Validate every diagram file and return a process exit code."""
     del argv
@@ -113,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     for path in files:
         problems.extend(check_file(path))
     problems.extend(check_references())
+    problems.extend(check_embedded_blocks())
 
     if problems:
         for problem in problems:

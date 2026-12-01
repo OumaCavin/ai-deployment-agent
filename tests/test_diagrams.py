@@ -7,7 +7,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from validate_diagrams import DIAGRAM_DIR, check_file, check_references  # noqa: E402
+from validate_diagrams import (  # noqa: E402
+    DIAGRAM_DIR,
+    check_embedded_blocks,
+    check_file,
+    check_references,
+)
 
 
 def test_diagram_directory_is_populated():
@@ -31,3 +36,7 @@ def test_every_diagram_holds_pure_mermaid():
 
 def test_documentation_links_resolve():
     assert check_references() == []
+
+
+def test_embedded_diagrams_match_their_sources():
+    assert check_embedded_blocks() == []
