@@ -1,0 +1,14 @@
+stateDiagram-v2
+    [*] --> Planned
+    Planned --> Approved : approver recorded on the job
+    Approved --> PipelineCreated : pipeline created
+    PipelineCreated --> Running : run queued
+    Running --> Deployed : build succeeded and manifests applied
+    Running --> Failed : build failed
+    Failed --> Observed : cluster signals collected
+    Observed --> Deployed : workload healthy
+    Observed --> RemediationProposed : finding with allowlisted action
+    RemediationProposed --> RemediationApproved : approver recorded
+    RemediationApproved --> Remediated : action applied
+    Remediated --> Observed : verify recovery
+    Deployed --> [*]

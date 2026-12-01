@@ -1,0 +1,31 @@
+sequenceDiagram
+    actor Developer
+    participant Portal as Portal and CLI
+    participant Agent as Deployment agent
+    participant BB as Bitbucket Cloud
+    participant ADO as Azure DevOps
+    participant REG as Container registry
+    participant K8s as Kubernetes cluster
+
+    Developer->>Portal: Repository, branch, service, namespace, target
+    Portal->>Agent: Build plan
+    Agent->>BB: Download branch snapshot
+    BB-->>Agent: Source tree
+    Agent->>Agent: Detect stack, render Dockerfile, pipeline and manifests
+    Agent-->>Portal: Plan with evidence and validation findings
+    Developer->>Portal: Approve execution
+    Portal->>Agent: Execute with approver identity
+    Agent->>ADO: Create pipeline with YAML configuration path and repository
+    ADO-->>Agent: Pipeline identifier
+    Agent->>ADO: Queue pipeline run
+    ADO-->>Agent: Run identifier
+    loop Until the build completes
+        Agent->>ADO: Read build status
+        ADO-->>Agent: Status and result
+    end
+    ADO->>REG: Build and push image with immutable tag
+    ADO->>K8s: Apply deployment, service and ingress manifests
+    Agent->>K8s: Read pod state, events and current and previous logs
+    K8s-->>Agent: Cluster signals
+    Agent-->>Portal: Live URL and findings
+    Portal-->>Developer: Deployment outcome

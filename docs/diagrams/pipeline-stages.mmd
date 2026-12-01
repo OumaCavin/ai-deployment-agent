@@ -1,0 +1,26 @@
+flowchart LR
+    subgraph workspace["Workspace repository checkout"]
+        wsfiles["azure-pipelines.yaml, Dockerfile, k8s manifests"]
+    end
+
+    subgraph source["Application source checkout"]
+        srcfiles["Bitbucket repository through a service connection"]
+    end
+
+    subgraph build["Stage Build"]
+        stage["Copy source next to the generated Dockerfile"]
+        login["Docker@2 login to the registry service connection"]
+        push["Docker@2 build and push with an immutable tag"]
+    end
+
+    subgraph deploy["Stage Deploy"]
+        apply["KubernetesManifest@1 apply the manifests"]
+        verify["Rollout verification and live URL read by the agent"]
+    end
+
+    wsfiles --> stage
+    srcfiles --> stage
+    stage --> login
+    login --> push
+    push --> apply
+    apply --> verify

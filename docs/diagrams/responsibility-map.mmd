@@ -1,0 +1,37 @@
+flowchart TB
+    subgraph devteam["Developer team"]
+        src["Application source and pull requests"]
+        use["Uses the portal, approves changes"]
+    end
+
+    subgraph platform["Platform team"]
+        agent["Deployment agent"]
+        policy["Templates, allowlist and audit policy"]
+    end
+
+    subgraph vcs["Version control"]
+        bb["Bitbucket Cloud"]
+        ws["Deployment workspace repository"]
+    end
+
+    subgraph cicd["Continuous integration and delivery"]
+        ado["Azure DevOps Pipelines"]
+        sc["Service connections for source, registry and cluster"]
+    end
+
+    subgraph runtime["Runtime"]
+        acr[("Container registry")]
+        k8s["Kubernetes cluster"]
+    end
+
+    devteam -->|"commits and consumes"| src
+    devteam --> use
+    use --> agent
+    agent -->|"reads"| bb
+    agent -->|"writes generated artifacts"| ws
+    ws -->|"pipeline definition"| ado
+    sc --> ado
+    ado -->|"builds and pushes"| acr
+    ado -->|"applies"| k8s
+    policy --> agent
+    agent -->|"audit trail"| policy

@@ -1,0 +1,21 @@
+flowchart LR
+    deploy["Deployment applied"]
+    monitor["Monitor pod state, events and logs"]
+    detect["Detect issue and classify signature"]
+    root["Cross reference logs and the deployment revision"]
+    propose["Propose an allowlisted fix"]
+    gate{"Approver recorded"}
+    execute["Execute the fix"]
+    verify["Verify recovery"]
+    close["Deployment stable"]
+
+    deploy --> monitor
+    monitor --> detect
+    detect --> root
+    root --> propose
+    propose --> gate
+    gate -->|"approved"| execute
+    gate -->|"rejected"| close
+    execute --> verify
+    verify --> close
+    verify -->|"still unhealthy"| monitor

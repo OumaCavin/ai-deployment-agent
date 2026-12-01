@@ -1,0 +1,24 @@
+flowchart LR
+    req["Deployment request: repository, branch, service, namespace, target"]
+    tree["Repository file tree and manifests"]
+    stack["Stack specification with evidence"]
+    art["Generated artifacts: Dockerfile, pipeline, manifests"]
+    plan["Plan with validation findings and approval requirement"]
+    pipeline["Azure DevOps pipeline definition"]
+    build["Build and push with an immutable image tag"]
+    applied["Manifests applied to the namespace"]
+    signals["Pod state, events and logs"]
+    finding["Finding with an allowlisted action"]
+    liveurl["Live URL"]
+
+    req --> tree
+    tree --> stack
+    stack --> art
+    art --> plan
+    plan -->|"after approval"| pipeline
+    pipeline --> build
+    build --> applied
+    applied --> liveurl
+    applied --> signals
+    signals --> finding
+    finding -->|"after approval"| applied

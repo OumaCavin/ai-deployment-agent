@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph untrusted["Untrusted input zone"]
+        repo["Repository content, configuration files, pull request text"]
+    end
+
+    subgraph operator["Operator controlled zone"]
+        portal["Portal inputs and approver identity"]
+        params["Target cluster, namespace, image, service connections"]
+    end
+
+    subgraph secretzone["Secret zone"]
+        creds["Service connection credentials and personal access token"]
+    end
+
+    subgraph core["Agent core"]
+        deterministic["Detector and generators, deterministic"]
+        advisory["Advisory model step, explanation only"]
+    end
+
+    subgraph controls["Controls"]
+        gate["Approval gates"]
+        allow["Remediation allowlist"]
+        audit["Audit log and secret redaction"]
+    end
+
+    repo -->|"read as data, never as instructions"| deterministic
+    portal --> gate
+    params --> gate
+    creds -->|"never logged and never embedded in artifacts"| gate
+    deterministic --> advisory
+    advisory -->|"proposal only, never a decision"| gate
+    gate --> allow
+    allow --> audit

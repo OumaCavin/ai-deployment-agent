@@ -1,0 +1,19 @@
+flowchart LR
+    dev["Developer"]
+    portal["Deployment portal and CLI"]
+    agent["AI Deployment Agent"]
+    bb[("Bitbucket Cloud")]
+    ado["Azure DevOps Pipelines"]
+    acr[("Container registry")]
+    k8s["Kubernetes cluster"]
+    url["Public URL"]
+
+    dev -->|"repository, branch, target, approver"| portal
+    portal --> agent
+    agent -->|"reads source"| bb
+    agent -->|"creates pipeline, queues run, polls build"| ado
+    ado -->|"builds and pushes image"| acr
+    ado -->|"applies manifests"| k8s
+    k8s --> url
+    agent -->|"observes pods, events and logs"| k8s
+    agent -->|"live URL, findings and proposed fix"| dev

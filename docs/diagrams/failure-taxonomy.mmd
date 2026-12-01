@@ -1,0 +1,14 @@
+flowchart TD
+    signals["Signals: pod phase, last terminated reason, exit code, events, logs"]
+    signals --> oom{"Exit code 137 or reason OOMKilled?"}
+    oom -->|"yes"| oomfind["out_of_memory"]
+    oom -->|"no"| pull{"Image pull error in the events?"}
+    pull -->|"yes"| pullfind["image_pull_failure"]
+    pull -->|"no"| crash{"CrashLoopBackOff or repeated restarts with exit code 1?"}
+    crash -->|"yes"| crashfind["container_crash"]
+    crash -->|"no"| warnfind["cluster_warning"]
+
+    oomfind --> oomact["Increase memory limit, scale replicas"]
+    pullfind --> pullact["Recreate pull secret, roll back"]
+    crashfind --> crashact["Roll back, restart rollout"]
+    warnfind --> warnact["Restart rollout"]

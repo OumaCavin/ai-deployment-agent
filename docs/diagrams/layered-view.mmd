@@ -1,0 +1,23 @@
+flowchart TB
+    subgraph l1["Layer 1, intake"]
+        int["Portal and CLI, repository, branch, target, credentials"]
+    end
+    subgraph l2["Layer 2, analysis and generation"]
+        det["Stack detection with evidence"]
+        gen["Dockerfile, pipeline and manifest generation"]
+    end
+    subgraph l3["Layer 3, execution"]
+        ado["Azure DevOps pipeline creation, run and build polling"]
+        k8s["Kubernetes apply, status, events and logs"]
+    end
+    subgraph l4["Layer 4, diagnosis and governance"]
+        dia["Classification, proposed fix, approval, applied fix"]
+        gov["Audit log and secret redaction"]
+    end
+
+    l1 --> l2
+    l2 --> l3
+    l3 --> l4
+    l4 -->|"live URL and findings"| l1
+    gov -.->|"cross cutting control"| l2
+    gov -.-> l3

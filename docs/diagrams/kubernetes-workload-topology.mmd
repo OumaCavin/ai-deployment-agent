@@ -1,0 +1,19 @@
+flowchart TB
+    user["Browser"]
+    ingress["Ingress controller, host and TLS"]
+    svc["Service, port 80 to the container port"]
+    deploy["Deployment, two replicas"]
+    pod1["Pod with readiness and liveness probes"]
+    pod2["Pod with readiness and liveness probes"]
+    registry[("Container registry")]
+    agent["Deployment agent"]
+
+    user --> ingress
+    ingress --> svc
+    svc --> deploy
+    deploy --> pod1
+    deploy --> pod2
+    registry -->|"image pull with kubelet identity or pull secret"| pod1
+    registry --> pod2
+    agent -->|"read state, events and logs"| pod1
+    agent --> pod2

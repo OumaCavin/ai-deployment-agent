@@ -1,0 +1,51 @@
+flowchart TB
+    subgraph interfaces["Interfaces"]
+        portal["Web portal"]
+        cli["Command line interface"]
+    end
+
+    subgraph orchestration["Orchestration"]
+        orch["Deployment orchestrator state machine"]
+        jobs["Job and plan store"]
+    end
+
+    subgraph analysis["Analysis"]
+        detect["Stack detector with recorded evidence"]
+        diag["Failure diagnosis and classification"]
+    end
+
+    subgraph generation["Generation from reviewed templates"]
+        docker["Dockerfile generator"]
+        pipeline["Pipeline generator"]
+        manifests["Manifest generator"]
+    end
+
+    subgraph adapters["External system adapters"]
+        bitbucket["Bitbucket adapter"]
+        adoclient["Azure DevOps adapter"]
+        kube["Kubernetes adapter"]
+        model["Language model adapter, advisory only"]
+    end
+
+    subgraph governance["Governance"]
+        policy["Approval gates and remediation allowlist"]
+        audit["Append only audit log"]
+        redaction["Secret redaction"]
+    end
+
+    portal --> orch
+    cli --> orch
+    orch --> jobs
+    orch --> detect
+    orch --> docker
+    orch --> pipeline
+    orch --> manifests
+    orch --> bitbucket
+    orch --> adoclient
+    orch --> kube
+    orch --> diag
+    diag --> model
+    diag --> kube
+    orch --> policy
+    policy --> audit
+    orch --> redaction

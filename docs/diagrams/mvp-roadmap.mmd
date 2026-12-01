@@ -1,0 +1,18 @@
+flowchart LR
+    subgraph phase1["Phase 1, zero touch deployment"]
+        m1["Milestone 1: intake, portal and repository connector"]
+        m2["Milestone 2: detection and artifact generation"]
+        m3["Milestone 3: pipeline creation, run and build polling"]
+        m4["Milestone 4: cluster apply and live URL"]
+    end
+
+    subgraph phase2["Phase 2, observability and self healing"]
+        m5["Milestone 5: log triage and gated remediation"]
+        m6["Milestone 6: policy layer, revision aware rollback, audit reporting"]
+    end
+
+    m1 --> m2
+    m2 --> m3
+    m3 --> m4
+    m4 --> m5
+    m5 --> m6

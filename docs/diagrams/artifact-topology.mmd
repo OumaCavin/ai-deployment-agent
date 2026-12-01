@@ -1,0 +1,19 @@
+flowchart TB
+    subgraph teamapp["team/app, application repository, read only for the agent"]
+        appfiles["Source code and build manifests"]
+    end
+
+    subgraph workspace["team/deployment-workspace, owned by the platform team"]
+        pipe["azure-pipelines.yaml"]
+        dockerfile["Dockerfile"]
+        k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
+    end
+
+    agent["Deployment agent"]
+    registry[("Container registry")]
+    cluster["Kubernetes namespace"]
+
+    agent -->|"reads the source tree"| appfiles
+    agent -->|"writes generated artifacts"| workspace
+    workspace -->|"image pushed by the pipeline"| registry
+    workspace -->|"manifests applied by the pipeline"| cluster
