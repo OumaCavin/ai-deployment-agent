@@ -1,0 +1,114 @@
+"""Runtime configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Mapping
+
+
+@dataclass(frozen=True)
+class AzureDevOpsSettings:
+    """Connection settings for the Azure DevOps organization and project."""
+
+    organization: str
+    project: str
+    pat: str
+    api_version: str = "7.1"
+    base_url: str = "https://dev.azure.com"
+
+
+@dataclass(frozen=True)
+class BitbucketSettings:
+    """Credentials for reading a Bitbucket Cloud repository."""
+
+    workspace: str
+    repository: str
+    username: str = ""
+    app_password: str = ""
+    base_url: str = "https://api.bitbucket.org/2.0"
+
+
+@dataclass(frozen=True)
+class KubernetesSettings:
+    """Target cluster coordinates."""
+
+    context: str = ""
+    kubeconfig: str | None = None
+    namespace: str = "default"
+
+
+@dataclass(frozen=True)
+class LLMSettings:
+    """Optional language-model provider used for advisory steps only."""
+
+    provider: str = "disabled"
+    api_key: str = ""
+    model: str = ""
+    base_url: str = ""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Aggregate settings for the agent process."""
+
+    azure_devops: AzureDevOpsSettings | None = None
+    bitbucket: BitbucketSettings | None = None
+    kubernetes: KubernetesSettings = KubernetesSettings()
+    llm: LLMSettings = LLMSettings()
+    dry_run: bool = False
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
+        """Build settings from environment variables.
+
+        Secrets are read from the environment only. They are never persisted in
+        generated artifacts and never written to the audit log.
+        """
+        env = env if env is not None else os.environ
+
+        azure_devops = None
+        org = env.get("AZURE_DEVOPS_ORG", "")
+        project = env.get("AZURE_DEVOPS_PROJECT", "")
+        pat = env.get("AZURE_DEVOPS_PAT", "")
+        if org and project and pat:
+            azure_devops = AzureDevOpsSettings(
+                organization=org,
+                project=project,
+                pat=pat,
+                api_version=env.get("AZURE_DEVOPS_API_VERSION", "7.1"),
+                base_url=env.get("AZURE_DEVOPS_BASE_URL", "https://dev.azure.com").rstrip("/"),
+            )
+
+        bitbucket = None
+        workspace = env.get("BITBUCKET_WORKSPACE", "")
+        repository = env.get("BITBUCKET_REPOSITORY", "")
+        if workspace and repository:
+            bitbucket = BitbucketSettings(
+                workspace=workspace,
+                repository=repository,
+                username=env.get("BITBUCKET_USERNAME", ""),
+                app_password=env.get("BITBUCKET_APP_PASSWORD", ""),
+                base_url=env.get("BITBUCKET_BASE_URL", "https://api.bitbucket.org/2.0").rstrip("/"),
+            )
+
+        kubernetes = KubernetesSettings(
+            context=env.get("KUBECONFIG_CONTEXT", ""),
+            kubeconfig=env.get("KUBECONFIG") or None,
+            namespace=env.get("KUBERNETES_NAMESPACE", "default"),
+        )
+
+        llm = LLMSettings(
+            provider=env.get("LLM_PROVIDER", "disabled").lower(),
+            api_key=env.get("LLM_API_KEY", ""),
+            model=env.get("LLM_MODEL", ""),
+            base_url=env.get("LLM_BASE_URL", ""),
+        )
+
+        return cls(
+            azure_devops=azure_devops,
+            bitbucket=bitbucket,
+            kubernetes=kubernetes,
+            llm=llm,
+            dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},
+        )
