@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from .config import Settings
@@ -104,11 +105,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     observe = sub.add_parser("observe", help="collect cluster signals and diagnose findings")
     observe.add_argument("--job", required=True)
+    observe.add_argument(
+        "--plan",
+        default="",
+        help="plan file the job was built from, needed to find the target workload",
+    )
     observe.add_argument("--output", default="")
     _add_env_file_option(observe)
 
     remediate = sub.add_parser("remediate", help="apply one approved remediation action")
     remediate.add_argument("--job", required=True)
+    remediate.add_argument("--plan", default="", help="plan file the job was built from")
     remediate.add_argument("--action", required=True)
     remediate.add_argument("--approver", required=True)
     remediate.add_argument("--output", default="")
@@ -181,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="build the image, load it into a local cluster and apply the manifests",
     )
     local.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    local.add_argument("--output", default="", help="write the deployment job to this file")
     local.add_argument("--cluster", default="kind-deploy-agent", help="name of the local cluster")
     local.add_argument("--namespace", default="", help="target namespace")
     local.add_argument("--context", default="", help="kubeconfig context")
@@ -256,6 +264,51 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
         )
     print("\n".join(lines))
     return 0 if ready else 1
+
+
+def _local_job(plan, image: str, namespace: str, service: str, args, context: str):
+    """Build the job record of a local deployment.
+
+    The record has the same shape as the one the Azure DevOps path writes,
+    so the observation and the remediation steps do not care which path
+    produced the deployment.
+    """
+    import uuid
+
+    from .models import DeploymentJob, utc_now
+
+    return DeploymentJob(
+        id=uuid.uuid4().hex[:12],
+        plan_id=plan.id,
+        status="deployed",
+        build_status="completed",
+        build_result="succeeded",
+        live_url=f"http://localhost:{args.port}",
+        approved_by="local",
+        approved_at=utc_now(),
+        extra={
+            "mode": "local",
+            "image": image,
+            "cluster": args.cluster,
+            "context": context,
+            "namespace": namespace,
+            "service": service,
+        },
+    )
+
+
+def _agent_for(settings: Settings, context: str = "") -> DeploymentAgent:
+    """Build an agent, optionally bound to another cluster context.
+
+    A job records the context it was deployed against, so a later
+    observation reaches the same cluster even when it runs in a new
+    process.
+    """
+    if context and context != settings.kubernetes.context:
+        settings = replace(
+            settings, kubernetes=replace(settings.kubernetes, context=context)
+        )
+    return DeploymentAgent(settings)
 
 
 def _refuse_in_dry_run(settings: Settings) -> None:
@@ -509,10 +562,22 @@ def _local_deploy(args, settings, agent) -> int:
     forward = port_forward_command(
         service=service, namespace=namespace, port=args.port, context=context
     )
+    job = _local_job(plan, image, namespace, service, args, context)
+    agent.register_plan(plan)
+    agent.record_job(job)
+    _save_json(args.output, job.model_dump())
+
     print("The workload is running. Reach it with a port forward:")
     print()
     print(f"  {forward}")
     print(f"  then open http://localhost:{args.port}")
+    if args.output:
+        print()
+        print(f"  the deployment job was written to {args.output}")
+        print(
+            f"  observe it with: deploy-agent observe --job {args.output}"
+            " --plan <the plan file>"
+        )
     return 0
 
 
@@ -569,19 +634,26 @@ def _dispatch(
         return 0
 
     if args.command == "observe":
-        from .models import DeploymentJob
+        from .models import DeploymentJob, DeploymentPlan
 
         job = DeploymentJob.model_validate(_load_json(args.job))
+        agent = _agent_for(settings, str(job.extra.get("context", "")))
+        if args.plan:
+            agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
         result = agent.observe(job)
+        agent.propose_remediation(result)
         _save_json(args.output, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
         return 0
 
     if args.command == "remediate":
-        from .models import DeploymentJob
+        from .models import DeploymentJob, DeploymentPlan
 
         _refuse_in_dry_run(settings)
         job = DeploymentJob.model_validate(_load_json(args.job))
+        agent = _agent_for(settings, str(job.extra.get("context", "")))
+        if args.plan:
+            agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
         result = agent.remediate(job, args.action, args.approver)
         _save_json(args.output, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))

@@ -494,12 +494,23 @@ class DeploymentAgent:
     def _plan_for(self, job: DeploymentJob) -> DeploymentPlan:
         plan = self._plans.get(job.plan_id)
         if plan is None:
-            raise KeyError(f"unknown plan: {job.plan_id}")
+            raise ConfigurationError(
+                f"the plan of the job is not loaded: {job.plan_id}",
+                hint=(
+                    "Pass --plan with the plan file the job was built from, so the "
+                    "target namespace and service are known."
+                ),
+            )
         return plan
 
     def register_plan(self, plan: DeploymentPlan) -> None:
         """Keep a plan addressable for later observation and remediation."""
         self._plans[plan.id] = plan
+
+    def record_job(self, job: DeploymentJob) -> DeploymentJob:
+        """Keep a job addressable, for example after a local deployment."""
+        self._jobs[job.id] = job
+        return job
 
     def _cleanup(self, workspace: Path | None) -> None:
         if workspace is None:
