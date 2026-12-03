@@ -74,6 +74,10 @@ flowchart LR
 Key diagrams:
 
 - [System context](docs/diagrams/system-context.mmd)
+- [Workspace topology](docs/diagrams/workspace-topology.mmd)
+- [Bitbucket integration](docs/diagrams/bitbucket-integration.mmd)
+- [Service connection matrix](docs/diagrams/service-connection-matrix.mmd)
+- [Credential flow](docs/diagrams/credential-flow.mmd)
 - [Container architecture](docs/diagrams/container-architecture.mmd)
 - [Deployment sequence](docs/diagrams/deployment-sequence.mmd)
 - [Job state machine](docs/diagrams/job-state-machine.mmd)

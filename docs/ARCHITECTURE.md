@@ -174,6 +174,32 @@ flowchart TB
     workspace -->|"manifests applied by the pipeline"| cluster
 ```
 
+## Workspace topology
+
+The oumacavin Bitbucket Cloud workspace holds three repositories, each with one
+owner. The developer owns the application, the platform team owns the artifact
+repository, and the agent is mirrored next to them.
+
+```mermaid
+flowchart TB
+    subgraph workspace["Bitbucket Cloud workspace oumacavin"]
+        app["oumacavin/hello-world, the application, owned by the developer"]
+        artifacts["oumacavin/deployment-workspace, generated Dockerfile, pipeline and manifests"]
+        agentrepo["oumacavin/ai-deployment-agent, the agent, mirrored from GitHub"]
+    end
+
+    agent["Deployment agent"]
+    platform["Platform team, owns the workspace repository and the allowlist"]
+    developer["Developer, owns the application repository"]
+
+    developer -->|"commits and requests deployments"| app
+    developer -->|"requests a deployment"| agent
+    agent -->|"reads the source"| app
+    agent -->|"writes the generated artifacts"| artifacts
+    agentrepo -.->|"the tooling that does it"| agent
+    platform -->|"governs"| agent
+```
+
 ## Deployment sequence
 
 ```mermaid
@@ -210,6 +236,33 @@ sequenceDiagram
     Portal-->>Developer: Deployment outcome
 ```
 
+## Bitbucket integration
+
+Azure Pipelines learns about pushes through a webhook that Azure DevOps
+registers in the Bitbucket repository, and it reads the source through a
+Bitbucket Cloud service connection. That connection authenticates with OAuth
+against a personal Bitbucket identity or with a username and password, which
+is where an Atlassian API token fits.
+
+```mermaid
+sequenceDiagram
+    actor Developer
+    participant BB as Bitbucket Cloud
+    participant ADO as Azure DevOps
+    participant Pipeline as Pipeline run
+    participant REG as Container registry
+    participant K8S as Kubernetes cluster
+
+    Developer->>BB: Push code to oumacavin/hello-world
+    BB-->>ADO: Webhook reports the push
+    ADO->>ADO: Queue the pipeline run
+    Pipeline->>BB: Checkout the source with the Bitbucket Cloud service connection
+    BB-->>Pipeline: Source tree
+    Pipeline->>REG: Build and push the image
+    Pipeline->>K8S: Apply the deployment, service and ingress manifests
+    Pipeline-->>ADO: Build status and result
+```
+
 ## Pipeline stages
 
 ```mermaid
@@ -241,6 +294,58 @@ flowchart LR
     apply --> verify
 ```
 
+## Service connection matrix
+
+Three service connections carry the pipeline. Each one authorises exactly one
+action, and the generated definition names them by role.
+
+```mermaid
+flowchart TB
+    definition["azure-pipelines.yaml"]
+    sc1["Bitbucket Cloud service connection, authorises the oumacavin workspace"]
+    sc2["Docker Registry service connection, authorises the container registry"]
+    sc3["Kubernetes service connection, authorises the cluster and namespace"]
+    checkout["checkout of the application source"]
+    build["Docker@2 login, build and push"]
+    deploy["KubernetesManifest@1 apply"]
+
+    definition -->|"source checkout uses"| sc1
+    definition -->|"image push uses"| sc2
+    definition -->|"manifest apply uses"| sc3
+    sc1 --> checkout
+    sc2 --> build
+    sc3 --> deploy
+```
+
+## Credential flow
+
+Every credential stays where its owner keeps it and reaches the system that
+needs it through one narrow path. None of them is written into a generated
+artifact, a commit or the audit log.
+
+```mermaid
+flowchart LR
+    subgraph stores["Where the credential lives"]
+        token["Atlassian API token, in the agent environment"]
+        pat["Azure DevOps personal access token, in the agent environment"]
+        registry["Registry credentials, in the Azure DevOps service connection"]
+        kubeconfig["Cluster credentials, in the Azure DevOps service connection"]
+    end
+
+    agent["Deployment agent"]
+    bitbucket[("Bitbucket Cloud")]
+    pipeline["Azure Pipelines run"]
+    cluster["Kubernetes cluster"]
+
+    token -->|"bearer header for REST, password for git"| agent
+    pat -->|"basic header for REST"| agent
+    agent -->|"clone and read the source"| bitbucket
+    agent -->|"create pipeline, queue run, poll build"| pipeline
+    registry -->|"pipeline logs in before the build"| pipeline
+    kubeconfig -->|"pipeline applies the manifests"| pipeline
+    pipeline -->|"push image and apply manifests"| cluster
+```
+
 ## Failure taxonomy
 
 ```mermaid
@@ -258,6 +363,32 @@ flowchart TD
     pullfind --> pullact["Recreate pull secret, roll back"]
     crashfind --> crashact["Roll back, restart rollout"]
     warnfind --> warnact["Restart rollout"]
+```
+
+## Failure surfaces
+
+Three failure surfaces sit between the pipeline and the user, and each one
+has a different owner. Only the third one reaches the agent diagnosis code.
+
+```mermaid
+flowchart TB
+    run["Pipeline run"]
+    build{"Image built and pushed?"}
+    applied{"Manifests applied?"}
+    healthy{"Workload healthy?"}
+
+    build -->|"no, build failure"| buildfail["Build failure, no cluster change, fix the pipeline or the source"]
+    build -->|"yes"| applied
+    applied -->|"no, apply failure"| applyfail["Apply failure, the previous release still runs, fix the manifests or the credentials"]
+    applied -->|"yes"| healthy
+    healthy -->|"no, runtime failure"| runtimefail["Runtime failure, the workload is live but unhealthy, diagnose from logs"]
+    healthy -->|"yes"| live["Live, the ingress serves the application"]
+
+    runtimefail --> diagnosis["Collect pod state, events and the previous container log"]
+    diagnosis --> proposal["Propose an allowlisted action"]
+    proposal --> approval{"Approver recorded"}
+    approval -->|"yes"| action["Apply the action and verify recovery"]
+    approval -->|"no"| manual["Hand the finding to the developer"]
 ```
 
 ## Observability loop
@@ -343,6 +474,65 @@ Repository resources in the pipeline definition support the types git, github,
 githubenterprise and bitbucket. A Bitbucket Cloud repository requires a
 Bitbucket Cloud service connection for authorization.
 
+## API surface
+
+```mermaid
+flowchart LR
+    subgraph interfaces["How the operator drives the agent"]
+        portal["Web portal"]
+        cli["Command line interface"]
+    end
+
+    subgraph http["HTTP endpoints"]
+        health["GET /api/health"]
+        plans["POST /api/plans"]
+        publish["POST /api/plans/{id}/publish"]
+        jobs["POST /api/jobs"]
+        observe["POST /api/jobs/{id}/observe"]
+        remediation["GET /api/jobs/{id}/remediation"]
+        remediate["POST /api/jobs/{id}/remediate"]
+    end
+
+    subgraph commands["Command line commands"]
+        plan["plan"]
+        publishcmd["publish"]
+        executecmd["execute"]
+        observecmd["observe"]
+        remediatecmd["remediate"]
+        repocmd["repo-create"]
+    end
+
+    portal --> health
+    portal --> plans
+    portal --> jobs
+    portal --> observe
+    portal --> remediation
+    portal --> remediate
+    cli --> plan
+    cli --> publishcmd
+    cli --> executecmd
+    cli --> observecmd
+    cli --> remediatecmd
+    cli --> repocmd
+    plans --> publish
+```
+
+## Test strategy
+
+```mermaid
+flowchart TB
+    unit["Unit tests, detection, generation, classification and redaction"]
+    integration["Integration tests, mocked transports for Azure DevOps and Bitbucket"]
+    contract["Contract checks, the pipeline payload, the service connection types and the branch listing"]
+    live["Live environment, a kind cluster and a personal Azure DevOps project"]
+    agentrepo["Agent repository, every meaningful change committed and pushed"]
+
+    unit --> integration
+    integration --> contract
+    contract --> live
+    live --> agentrepo
+```
+
 ## Diagram index
 
 Every diagram is stored as raw Mermaid in `docs/diagrams`, so GitHub renders
@@ -355,13 +545,20 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Container architecture | [container-architecture.mmd](docs/diagrams/container-architecture.mmd) |
 | Deployment sequence | [deployment-sequence.mmd](docs/diagrams/deployment-sequence.mmd) |
 | Job state machine | [job-state-machine.mmd](docs/diagrams/job-state-machine.mmd) |
+| Bitbucket integration | [bitbucket-integration.mmd](docs/diagrams/bitbucket-integration.mmd) |
 | Pipeline stages | [pipeline-stages.mmd](docs/diagrams/pipeline-stages.mmd) |
+| Workspace topology | [workspace-topology.mmd](docs/diagrams/workspace-topology.mmd) |
 | Artifact topology | [artifact-topology.mmd](docs/diagrams/artifact-topology.mmd) |
 | Data flow | [data-flow.mmd](docs/diagrams/data-flow.mmd) |
 | Kubernetes workload topology | [kubernetes-workload-topology.mmd](docs/diagrams/kubernetes-workload-topology.mmd) |
+| Failure surfaces | [failure-surfaces.mmd](docs/diagrams/failure-surfaces.mmd) |
 | Observability loop | [observability-loop.mmd](docs/diagrams/observability-loop.mmd) |
+| Service connection matrix | [service-connection-matrix.mmd](docs/diagrams/service-connection-matrix.mmd) |
+| Credential flow | [credential-flow.mmd](docs/diagrams/credential-flow.mmd) |
 | Failure taxonomy | [failure-taxonomy.mmd](docs/diagrams/failure-taxonomy.mmd) |
 | Security trust boundaries | [security-trust-boundaries.mmd](docs/diagrams/security-trust-boundaries.mmd) |
+| API surface | [api-surface.mmd](docs/diagrams/api-surface.mmd) |
+| Test strategy | [test-strategy.mmd](docs/diagrams/test-strategy.mmd) |
 | Responsibility map | [responsibility-map.mmd](docs/diagrams/responsibility-map.mmd) |
 | MVP roadmap | [mvp-roadmap.mmd](docs/diagrams/mvp-roadmap.mmd) |
 
