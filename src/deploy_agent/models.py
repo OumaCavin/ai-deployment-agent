@@ -26,6 +26,9 @@ class StackSpec(BaseModel):
     base_image: str = ""
     evidence: list[str] = Field(default_factory=list)
     confidence: Literal["high", "medium", "low"] = "medium"
+    install_command: str = ""
+    build_stage_command: str = ""
+    manifest_files: list[str] = Field(default_factory=list)
 
 
 class RepositoryRef(BaseModel):

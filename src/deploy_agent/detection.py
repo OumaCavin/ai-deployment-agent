@@ -28,6 +28,33 @@ _DEFAULT_PORTS = {
     "go": 8080,
 }
 
+# The lock file of each node package manager decides whether the install step
+# may pin the exact dependency versions or has to resolve them.
+_NODE_LOCKFILES = {
+    "npm": "package-lock.json",
+    "yarn": "yarn.lock",
+    "pnpm": "pnpm-lock.yaml",
+}
+
+_NODE_BUILD_COMMANDS = {
+    "npm": "npm run build",
+    "yarn": "yarn build",
+    "pnpm": "pnpm build",
+}
+
+
+def _node_install_command(package_manager: str, has_lockfile: bool) -> str:
+    """Return the install command that matches the package manager.
+
+    A reproducible install needs the lock file, so the command is only pinned
+    when the repository actually carries one.
+    """
+    if package_manager == "npm":
+        return "npm ci" if has_lockfile else "npm install"
+    if package_manager == "yarn":
+        return "yarn install --frozen-lockfile" if has_lockfile else "yarn install"
+    return "pnpm install --frozen-lockfile" if has_lockfile else "pnpm install"
+
 
 def detect_port(contents: Mapping[str, str]) -> int | None:
     """Infer the listening port from source files, when it is explicit."""
@@ -69,6 +96,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             base_image="mcr.microsoft.com/dotnet/sdk:8.0",
             evidence=evidence,
             confidence="high",
+            build_stage_command="dotnet publish -c Release -o /app",
         )
 
     if "package.json" in names:
@@ -89,20 +117,32 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
         )
         evidence = ["package.json"]
-        if "package-lock.json" in names:
-            evidence.append("package-lock.json")
+        lockfile = _NODE_LOCKFILES[package_manager]
+        has_lockfile = lockfile in names
+        if has_lockfile:
+            evidence.append(lockfile)
+        manifest_files = ["package.json"] + ([lockfile] if has_lockfile else [])
+        install_command = _node_install_command(package_manager, has_lockfile)
         has_build_script = "build" in package.get("scripts", {})
+        build_stage_command = _NODE_BUILD_COMMANDS[package_manager] if has_build_script else ""
         return StackSpec(
             language="node",
             runtime_version=str(package.get("engines", {}).get("node", "")) or "20",
             framework=framework,
             package_manager=package_manager,
             port=detect_port(contents) or _DEFAULT_PORTS["node"],
-            build_command="npm ci && npm run build" if has_build_script else "npm ci --omit=dev",
+            build_command=(
+                f"{install_command} && {build_stage_command}"
+                if has_build_script
+                else f"{install_command} --omit=dev"
+            ),
             start_command="npm start" if package.get("scripts", {}).get("start") else "node server.js",
             base_image="node:20-alpine",
             evidence=evidence,
             confidence="high",
+            install_command=install_command,
+            build_stage_command=build_stage_command,
+            manifest_files=manifest_files,
         )
 
     if "pyproject.toml" in names or "requirements.txt" in names or "setup.py" in names:
@@ -117,13 +157,18 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         elif "django" in haystack:
             framework = "django"
         marker = "pyproject.toml" if "pyproject.toml" in names else "requirements.txt"
+        install_command = (
+            "pip install --no-cache-dir ."
+            if marker == "pyproject.toml"
+            else "pip install --no-cache-dir -r requirements.txt"
+        )
         return StackSpec(
             language="python",
             framework=framework,
             runtime_version="3.11",
             package_manager="pip",
             port=detect_port(contents) or _DEFAULT_PORTS["python"],
-            build_command="pip install --no-cache-dir -r requirements.txt",
+            build_command=install_command,
             start_command=(
                 "python -m uvicorn app:app --host 0.0.0.0 --port $PORT"
                 if framework == "fastapi"
@@ -132,6 +177,8 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             base_image="python:3.11-slim",
             evidence=[marker],
             confidence="high",
+            install_command=install_command,
+            manifest_files=[marker],
         )
 
     if "pom.xml" in names:
@@ -146,6 +193,9 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             base_image="eclipse-temurin:17-jdk",
             evidence=["pom.xml"],
             confidence="high",
+            install_command="mvn -B dependency:go-offline",
+            build_stage_command="mvn -B package -DskipTests",
+            manifest_files=["pom.xml"],
         )
 
     if "build.gradle" in names or "build.gradle.kts" in names:
@@ -160,6 +210,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             base_image="eclipse-temurin:17-jdk",
             evidence=["build.gradle"],
             confidence="high",
+            build_stage_command="./gradlew build -x test",
         )
 
     if "go.mod" in names:
@@ -174,6 +225,9 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             base_image="golang:1.22",
             evidence=["go.mod"],
             confidence="high",
+            install_command="go mod download",
+            build_stage_command="CGO_ENABLED=0 GOOS=linux go build -o /app/server ./...",
+            manifest_files=["go.mod"] + (["go.sum"] if "go.sum" in names else []),
         )
 
     return StackSpec(
