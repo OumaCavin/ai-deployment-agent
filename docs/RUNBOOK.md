@@ -35,14 +35,16 @@ findings and the proposed actions.
 
 1. Create a project in the organization.
 2. Create three service connections in the project:
-   - Bitbucket Cloud, authorised against the workspace that holds the
+   - Bitbucket Cloud, authorised against the oumacavin workspace that holds the
      application source.
    - Docker Registry, pointing at the container registry that receives the
      images.
    - Kubernetes, pointing at the target cluster and the target namespace.
 3. Create the workspace repository that holds the generated artifacts, for
-   example team/deployment-workspace, and make sure the pipeline definition is
-   published into it before the pipeline is created.
+   example oumacavin/deployment-workspace, and make sure the pipeline definition is
+   published into it before the pipeline is created. The repository may sit in
+   Azure Repos, which is the default, or in the oumacavin Bitbucket workspace when
+   the plan is built with --workspace-repo-type bitbucket.
 4. Set AZURE_DEVOPS_ORG, AZURE_DEVOPS_PROJECT and AZURE_DEVOPS_PAT in the
    environment.
 
@@ -54,7 +56,8 @@ vso.build_execute and vso.serviceendpoint.
 ```bash
 deploy-agent plan --repo <bitbucket-url> --service hello-world \
   --namespace apps --image-repository helloworld --host app.example.com \
-  --workspace-repo team/deployment-workspace \
+  --workspace-repo oumacavin/deployment-workspace \
+  --workspace-repo-type bitbucket \
   --source-endpoint bitbucket-cloud --registry-endpoint acr \
   --cluster-endpoint aks --output plan.json
 

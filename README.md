@@ -94,12 +94,13 @@ Plan a deployment without touching any cloud system:
 
 ```bash
 deploy-agent plan \
-  --repo https://bitbucket.org/team/hello-world \
+  --repo https://bitbucket.org/oumacavin/hello-world \
   --service hello-world \
   --namespace apps \
   --image-repository helloworld \
   --host app.example.com \
-  --workspace-repo team/deployment-workspace \
+  --workspace-repo oumacavin/deployment-workspace \
+  --workspace-repo-type bitbucket \
   --source-endpoint bitbucket-cloud \
   --registry-endpoint acr-service-connection \
   --cluster-endpoint kubernetes-service-connection \
@@ -120,6 +121,18 @@ Start the portal:
 deploy-agent serve --host 127.0.0.1 --port 8000
 ```
 
+## Bitbucket Cloud workspace
+
+The agent works with the oumacavin workspace. Create the application repository
+there before the first deployment, and the pipeline picks it up through the
+Bitbucket Cloud service connection:
+
+```bash
+deploy-agent repo-create --repository hello-world --workspace oumacavin
+```
+
+The workspace slug is read from BITBUCKET_WORKSPACE and defaults to oumacavin.
+
 ## Azure DevOps contract
 
 Creating a pipeline requires the definition to live in a repository that Azure
@@ -133,7 +146,7 @@ coordinates:
   "configuration": {
     "type": "yaml",
     "path": "azure-pipelines.yaml",
-    "repository": { "id": "", "name": "team/deployment-workspace", "type": "azureReposGit" }
+    "repository": { "id": "", "name": "oumacavin/deployment-workspace", "type": "bitbucket" }
   }
 }
 ```
@@ -142,6 +155,11 @@ The pipeline checks the application source out of Bitbucket through a Bitbucket
 Cloud service connection, builds the image with the Docker task against a
 registry service connection, and applies the manifests with the Kubernetes
 manifest task against a Kubernetes service connection.
+
+The artifact repository in that payload may sit in Azure Repos instead, which
+is the default, in which case the name carries the Azure DevOps project and the
+repository, for example DeploymentPlatform/deployment-workspace, and the type
+stays azureReposGit.
 
 ## Service connections
 

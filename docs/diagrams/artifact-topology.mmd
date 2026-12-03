@@ -1,9 +1,9 @@
 flowchart TB
-    subgraph teamapp["team/app, application repository, read only for the agent"]
+    subgraph teamapp["oumacavin/app, application repository, read only for the agent"]
         appfiles["Source code and build manifests"]
     end
 
-    subgraph workspace["team/deployment-workspace, owned by the platform team"]
+    subgraph workspace["oumacavin/deployment-workspace, artifact repository, owned by the platform team"]
         pipe["azure-pipelines.yaml"]
         dockerfile["Dockerfile"]
         k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]

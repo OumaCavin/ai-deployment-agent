@@ -145,16 +145,20 @@ approver identity is recorded on the job and in the audit log.
 
 ## Artifact topology
 
-The application source stays where the developers keep it. The generated
-artifacts live in a workspace repository that the platform team owns.
+The application source stays where the developers keep it, in the oumacavin
+Bitbucket Cloud workspace. The generated artifacts live in a deployment
+workspace repository that the platform team owns. That repository may sit in
+Azure Repos, which is the default, or in the same Bitbucket workspace when the
+pipeline is given a Bitbucket Cloud service connection and a workspace
+repository type of bitbucket.
 
 ```mermaid
 flowchart TB
-    subgraph teamapp["team/app, application repository, read only for the agent"]
+    subgraph teamapp["oumacavin/app, application repository, read only for the agent"]
         appfiles["Source code and build manifests"]
     end
 
-    subgraph workspace["team/deployment-workspace, owned by the platform team"]
+    subgraph workspace["oumacavin/deployment-workspace, artifact repository, owned by the platform team"]
         pipe["azure-pipelines.yaml"]
         dockerfile["Dockerfile"]
         k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
