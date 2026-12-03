@@ -31,7 +31,7 @@ def test_plan_endpoint_returns_generated_artifacts(tmp_path, sample_app):
             "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
             "service_name": "hello-world",
             "namespace": "apps",
-            "workspace_repository": {"provider": "local", "url": "team/workspace", "branch": "main"},
+            "workspace_repository": {"provider": "local", "url": "oumacavin/deployment-workspace", "branch": "main"},
             "service_connections": {"source": "bitbucket", "registry": "acr", "cluster": "aks"},
         },
     )

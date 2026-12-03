@@ -20,7 +20,7 @@ def _request(sample_app: Path) -> DeploymentRequest:
         namespace="apps",
         image_repository="helloworld",
         live_url_host="app.example.com",
-        workspace_repository=RepositoryRef(provider="local", url="team/workspace", branch="main"),
+        workspace_repository=RepositoryRef(provider="local", url="oumacavin/deployment-workspace", branch="main"),
         service_connections=ServiceConnectionRefs(
             source="bitbucket-cloud", registry="acr", cluster="aks"
         ),
@@ -81,10 +81,24 @@ def test_execute_creates_pipeline_and_runs_it(settings, sample_app, tmp_path):
     job = agent.execute(plan, "cavin.otieno")
 
     assert ado.pipelines[0]["yaml_path"] == "azure-pipelines.yaml"
-    assert ado.pipelines[0]["repository"]["name"] == "team/workspace"
+    assert ado.pipelines[0]["repository"]["name"] == "oumacavin/deployment-workspace"
     assert ado.runs[0]["source_repository"]["type"] == "bitbucket"
     assert job.status == "pipeline_created"
     assert job.approved_by == "cavin.otieno"
+
+
+def test_workspace_repository_type_is_carried_to_the_pipeline(settings, sample_app, tmp_path):
+    ado = FakeAzureDevOps()
+    agent = DeploymentAgent(settings, ado=ado, audit=AuditLog(path=tmp_path / "audit.log"))
+    request = _request(sample_app)
+    request.workspace_repository_type = "bitbucket"
+    plan = agent.plan(request)
+
+    agent.execute(plan, "cavin.otieno")
+
+    repository = ado.pipelines[0]["repository"]
+    assert repository["name"] == "oumacavin/deployment-workspace"
+    assert repository["type"] == "bitbucket"
 
 
 def test_observe_reports_findings_and_live_url(settings, sample_app, tmp_path):

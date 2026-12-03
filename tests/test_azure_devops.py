@@ -33,7 +33,7 @@ def test_create_pipeline_sends_yaml_configuration_with_repository():
         name="demo",
         folder="/",
         yaml_path="azure-pipelines.yaml",
-        repository={"id": "repo-id", "name": "team/workspace", "type": "azureReposGit"},
+        repository={"id": "repo-id", "name": "DeploymentPlatform/deployment-workspace", "type": "azureReposGit"},
     )
 
     assert result["id"] == 42
@@ -41,7 +41,7 @@ def test_create_pipeline_sends_yaml_configuration_with_repository():
     configuration = captured["body"]["configuration"]
     assert configuration["type"] == "yaml"
     assert configuration["path"] == "azure-pipelines.yaml"
-    assert configuration["repository"]["name"] == "team/workspace"
+    assert configuration["repository"]["name"] == "DeploymentPlatform/deployment-workspace"
 
     expected = base64.b64encode(b":secret-token").decode()
     assert captured["auth"] == f"Basic {expected}"
@@ -58,7 +58,7 @@ def test_run_pipeline_sends_repository_resource():
     client = _client(handler)
     client.run_pipeline(
         pipeline_id=42,
-        source_repository={"name": "team/app", "type": "bitbucket"},
+        source_repository={"name": "oumacavin/app", "type": "bitbucket"},
         variables={"environment": "dev"},
     )
 

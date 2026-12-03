@@ -10,12 +10,12 @@ from deploy_agent.models import DeploymentRequest, RepositoryRef, ServiceConnect
 
 def _request() -> DeploymentRequest:
     return DeploymentRequest(
-        repository=RepositoryRef(provider="bitbucket", url="https://bitbucket.org/team/app", branch="main"),
+        repository=RepositoryRef(provider="bitbucket", url="https://bitbucket.org/oumacavin/app", branch="main"),
         service_name="hello-world",
         namespace="apps",
         image_repository="helloworld",
         live_url_host="app.example.com",
-        workspace_repository=RepositoryRef(provider="local", url="team/workspace", branch="main"),
+        workspace_repository=RepositoryRef(provider="local", url="oumacavin/deployment-workspace", branch="main"),
         service_connections=ServiceConnectionRefs(
             source="bitbucket-cloud", registry="acr", cluster="aks"
         ),
@@ -44,7 +44,7 @@ def test_pipeline_declares_bitbucket_repository_and_manifest_task():
     repository = parsed["resources"]["repositories"][0]
     assert repository["type"] == "bitbucket"
     assert repository["endpoint"] == "bitbucket-cloud"
-    assert repository["name"] == "team/app"
+    assert repository["name"] == "oumacavin/app"
 
     tasks = [
         step.get("task")
