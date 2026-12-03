@@ -10,6 +10,41 @@ from typing import Mapping
 # deployment workspace repository. Override it with BITBUCKET_WORKSPACE.
 DEFAULT_BITBUCKET_WORKSPACE = "oumacavin"
 
+# The values that the example environment file ships with. A configuration that
+# was copied from the example is not a configuration, so these are treated as
+# absent rather than sent to a cluster or a registry.
+PLACEHOLDER_VALUES = frozenset(
+    {
+        "your-organization",
+        "your-project",
+        "your-personal-access-token",
+        "your-api-token",
+        "your-context",
+        "your-atlassian-account-email",
+        "your-email-address",
+        "your-model",
+        "your-registry",
+        "your-namespace",
+        "/path/to/kubeconfig",
+        "change-me",
+        "changeme",
+        "placeholder",
+        "example",
+    }
+)
+
+
+def read_value(env: Mapping[str, str], key: str, default: str = "") -> str:
+    """Read one configuration value from the environment.
+
+    The value of the example file is treated as absent, so an untouched
+    example never becomes a context name or a token in a request.
+    """
+    raw = str(env.get(key, default) or "").strip()
+    if raw.lower() in PLACEHOLDER_VALUES:
+        return ""
+    return raw
+
 
 @dataclass(frozen=True)
 class AzureDevOpsSettings:
@@ -84,9 +119,9 @@ class Settings:
         env = env if env is not None else os.environ
 
         azure_devops = None
-        org = env.get("AZURE_DEVOPS_ORG", "").strip()
-        project = env.get("AZURE_DEVOPS_PROJECT", "").strip()
-        pat = env.get("AZURE_DEVOPS_PAT", "").strip()
+        org = read_value(env, "AZURE_DEVOPS_ORG")
+        project = read_value(env, "AZURE_DEVOPS_PROJECT")
+        pat = read_value(env, "AZURE_DEVOPS_PAT")
         if org and pat:
             azure_devops = AzureDevOpsSettings(
                 organization=org,
@@ -101,10 +136,10 @@ class Settings:
         # the target repository explicitly; the credential is what the agent
         # actually needs, so a token alone is enough to be configured.
         bitbucket = None
-        workspace = env.get("BITBUCKET_WORKSPACE", DEFAULT_BITBUCKET_WORKSPACE).strip()
-        repository = env.get("BITBUCKET_REPOSITORY", "").strip()
-        username = env.get("BITBUCKET_USERNAME", "").strip()
-        app_password = env.get("BITBUCKET_APP_PASSWORD", "").strip()
+        workspace = read_value(env, "BITBUCKET_WORKSPACE", DEFAULT_BITBUCKET_WORKSPACE)
+        repository = read_value(env, "BITBUCKET_REPOSITORY")
+        username = read_value(env, "BITBUCKET_USERNAME")
+        app_password = read_value(env, "BITBUCKET_APP_PASSWORD")
         if app_password or username or repository:
             bitbucket = BitbucketSettings(
                 workspace=workspace,
@@ -116,16 +151,16 @@ class Settings:
             )
 
         kubernetes = KubernetesSettings(
-            context=env.get("KUBECONFIG_CONTEXT", ""),
-            kubeconfig=env.get("KUBECONFIG") or None,
-            namespace=env.get("KUBERNETES_NAMESPACE", "default"),
+            context=read_value(env, "KUBECONFIG_CONTEXT"),
+            kubeconfig=read_value(env, "KUBECONFIG") or None,
+            namespace=read_value(env, "KUBERNETES_NAMESPACE", "default") or "default",
         )
 
         llm = LLMSettings(
-            provider=env.get("LLM_PROVIDER", "disabled").lower(),
-            api_key=env.get("LLM_API_KEY", ""),
-            model=env.get("LLM_MODEL", ""),
-            base_url=env.get("LLM_BASE_URL", ""),
+            provider=read_value(env, "LLM_PROVIDER", "disabled").lower() or "disabled",
+            api_key=read_value(env, "LLM_API_KEY"),
+            model=read_value(env, "LLM_MODEL"),
+            base_url=read_value(env, "LLM_BASE_URL"),
         )
 
         return cls(

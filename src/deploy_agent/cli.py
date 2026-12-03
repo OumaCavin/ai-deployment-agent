@@ -333,6 +333,22 @@ def _build_service_connection(args: argparse.Namespace) -> dict:
     return bitbucket_endpoint(name=args.name, email=email, api_token=token)
 
 
+def _resolve_context(agent, settings, requested: str = "") -> str:
+    """Choose the kubeconfig context for a local deployment.
+
+    An explicit request wins. A configured context is used only when the
+    kubeconfig really holds it, so an example value never reaches kubectl.
+    Otherwise the context kubectl uses by default is taken, which is the
+    one a fresh kind cluster selects.
+    """
+    if requested:
+        return requested
+    configured = settings.kubernetes.context.strip()
+    if configured and configured in agent.kubernetes.contexts():
+        return configured
+    return agent.kubernetes.current_context()
+
+
 def _source_root(plan, agent) -> Path:
     """Return a checkout of the application source the plan was built from."""
     request = plan.request
@@ -383,13 +399,27 @@ def _local_deploy(args, settings, agent) -> int:
     request = plan.request
     namespace = args.namespace or request.namespace
     service = request.service_name
-    context = args.context or settings.kubernetes.context
+    context = _resolve_context(agent, settings, args.context)
     image = _image_reference(plan)
     if not image:
         raise ConfigurationError(
             "the plan carries no image reference",
             hint="Regenerate the plan with 'deploy-agent plan' and try again.",
         )
+
+    # Fail before the image is built when the cluster cannot be reached.
+    if not args.dry_run:
+        code, output = agent.kubernetes.probe(["get", "nodes"], context=context)
+        if code != 0:
+            raise ConfigurationError(
+                "the local cluster cannot be reached",
+                hint=(
+                    "kubectl could not list the nodes of the context "
+                    f"'{context or 'default'}': {output[:200]}. Create the cluster "
+                    "with ./scripts/setup_local_registry.sh, or point the command "
+                    "at another context with --context."
+                ),
+            )
 
     source_root = _source_root(plan, agent)
     dockerfile = source_root / "Dockerfile.agent"

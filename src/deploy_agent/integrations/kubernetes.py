@@ -43,6 +43,53 @@ class KubernetesClient:
             raise KubernetesError(f"kubectl apply failed: {result.stderr.strip()[:400]}")
         return result.stdout.strip()
 
+    def _plain(self, args: Sequence[str]) -> subprocess.CompletedProcess:
+        """Run a kubectl command that takes no namespace and no context."""
+        command = ["kubectl"]
+        if self._settings.kubeconfig:
+            command += ["--kubeconfig", self._settings.kubeconfig]
+        command += list(args)
+        try:
+            return self._runner(command, capture_output=True, text=True, check=False)
+        except OSError as error:
+            return subprocess.CompletedProcess(
+                command, 127, "", f"{type(error).__name__}: {error}"
+            )
+
+    def contexts(self) -> list[str]:
+        """List the contexts the kubeconfig holds."""
+        result = self._plain(["config", "get-contexts", "-o", "name"])
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+
+    def current_context(self) -> str:
+        """Return the context kubectl uses by default."""
+        result = self._plain(["config", "current-context"])
+        if result.returncode != 0:
+            return ""
+        return (result.stdout or "").strip()
+
+    def probe(
+        self, args: Sequence[str], context: str = "", namespace: str | None = None
+    ) -> tuple[int, str]:
+        """Run a kubectl command and report its status without raising.
+
+        The caller decides what a failure means, which is what a preflight
+        check needs.
+        """
+        command = ["kubectl"]
+        if context:
+            command += ["--context", context]
+        if namespace:
+            command += ["--namespace", namespace]
+        command += list(args)
+        try:
+            result = self._runner(command, capture_output=True, text=True, check=False)
+        except OSError as error:
+            return 127, f"{type(error).__name__}: {error}"
+        return result.returncode, (result.stderr or result.stdout or "").strip()
+
     def get_pods(self, namespace: str, selector: str | None = None) -> list[dict]:
         """Return the pod objects in a namespace as dictionaries."""
         args = ["get", "pods", "-o", "json"]
