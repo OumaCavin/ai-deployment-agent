@@ -30,6 +30,12 @@ The command clones the source, builds the generated container file, loads the
 image into the cluster, applies the manifests and waits for the rollout. Add
 --dry-run to see the exact commands without running them.
 
+The deployment uses the context that kubectl has selected, which is the one
+kind sets, and only uses a configured context when the kubeconfig really
+holds it. Pass --context to point the deployment at another cluster. The
+command checks that the cluster answers before it builds the image, so an
+unreachable cluster is reported in seconds rather than after a long build.
+
 ### With the local registry
 
 The same machine can host a registry, which is what the Azure DevOps path
@@ -123,6 +129,10 @@ deploy-agent doctor
 ```
 
 The report states whether a token is present without printing it.
+
+The values that the example file ships with are treated as absent. A file that
+was copied from the example and not filled in never turns into a context name
+or a token in a request, and the agent reports the setting as missing instead.
 
 Create the repositories in the workspace, then push the sample application:
 
