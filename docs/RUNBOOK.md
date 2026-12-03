@@ -134,6 +134,12 @@ The values that the example file ships with are treated as absent. A file that
 was copied from the example and not filled in never turns into a context name
 or a token in a request, and the agent reports the setting as missing instead.
 
+They are also removed from the environment before the agent runs anything. A
+placeholder that reaches a child process does more harm than a missing value:
+kubectl that inherits a kubeconfig path which does not exist reads no
+kubeconfig at all, falls back to a context named default and reports a cluster
+at localhost:8080 that was never there.
+
 Create the repositories in the workspace, then push the sample application:
 
 ```bash
