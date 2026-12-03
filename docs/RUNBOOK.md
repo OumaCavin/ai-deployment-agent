@@ -22,9 +22,11 @@ kubectl port-forward service/hello-world -n apps 8080:80
 
 ```bash
 cp .env.example .env
-set -a && source .env && set +a
 deploy-agent serve --host 127.0.0.1 --port 8000
 ```
+
+The portal reads `.env` on start up. Sourcing the file is still possible, and
+an exported value always wins over the file.
 
 Open the portal, fill in the repository fields and generate a plan. The plan
 panel shows the detected stack and the validation findings. Execute the
@@ -49,12 +51,27 @@ admin:repository:bitbucket and read:workspace:bitbucket. The admin scope is
 only needed when the agent creates the repository through the API.
 
 ```bash
-export BITBUCKET_WORKSPACE=oumacavin
-export BITBUCKET_REPOSITORY=hello-world
-export BITBUCKET_APP_PASSWORD=your-api-token
-export BITBUCKET_AUTH=bearer
-export BITBUCKET_USERNAME=x-bitbucket-api-token-auth
+cp .env.example .env
 ```
+
+```bash
+BITBUCKET_WORKSPACE=oumacavin
+BITBUCKET_REPOSITORY=hello-world
+BITBUCKET_APP_PASSWORD=your-api-token
+BITBUCKET_AUTH=bearer
+BITBUCKET_USERNAME=x-bitbucket-api-token-auth
+```
+
+Only `BITBUCKET_APP_PASSWORD` is required. The workspace defaults to
+`oumacavin` and the repository slug comes from the repository URL of the
+request, so the agent is configured as soon as the token is present. Confirm
+what the agent found:
+
+```bash
+deploy-agent doctor
+```
+
+The report states whether a token is present without printing it.
 
 Create the repositories in the workspace, then push the sample application:
 
@@ -119,6 +136,8 @@ deploy-agent remediate --job job.json --action <action-id> --approver cavin.otie
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
+| The agent reports that the Bitbucket client is not configured | no credential was found in the shell or in the environment file | add `BITBUCKET_APP_PASSWORD` to `.env` and run `deploy-agent doctor` |
+| The clone of a private repository is rejected | the token has expired or lacks the read scope | rotate the token and confirm the read:repository:bitbucket scope |
 | Pipeline creation returns 400 | the definition is not in a repository the organization can read | publish the artifacts first, then create the pipeline |
 | The build fails at the checkout step | the Bitbucket Cloud service connection is missing or expired | refresh the service connection |
 | The build fails at the Docker task | the registry service connection cannot reach the registry | check the registry login and the image repository name |

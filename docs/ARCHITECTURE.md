@@ -326,6 +326,7 @@ artifact, a commit or the audit log.
 ```mermaid
 flowchart LR
     subgraph stores["Where the credential lives"]
+        envfile[("Local environment file, ignored by git")]
         token["Atlassian API token, in the agent environment"]
         pat["Azure DevOps personal access token, in the agent environment"]
         registry["Registry credentials, in the Azure DevOps service connection"]
@@ -337,6 +338,7 @@ flowchart LR
     pipeline["Azure Pipelines run"]
     cluster["Kubernetes cluster"]
 
+    envfile -->|"loaded on start up, an exported value wins"| token
     token -->|"bearer header for REST, password for git"| agent
     pat -->|"basic header for REST"| agent
     agent -->|"clone and read the source"| bitbucket

@@ -32,6 +32,8 @@ step, not an autonomous decision maker.
 ```text
 src/deploy_agent/
   config.py            settings loaded from the environment
+  envfile.py           loader for the local environment file
+  errors.py            configuration errors that carry an operator-facing remedy
   models.py            domain models for requests, plans, jobs and findings
   detection.py         deterministic stack detection with recorded evidence
   generators/          Dockerfile, pipeline and manifest generation
@@ -93,6 +95,17 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
 ```
+
+Put the Atlassian API token in `.env`, then check what the agent actually
+found. The file is read automatically and a value exported in the shell always
+wins over the file:
+
+```bash
+deploy-agent doctor
+```
+
+The report never prints a secret. It states which integrations are configured
+and, when a credential is missing, the exact variables to add.
 
 Plan a deployment without touching any cloud system:
 
@@ -161,6 +174,11 @@ BITBUCKET_APP_PASSWORD=your-api-token
 BITBUCKET_AUTH=bearer
 BITBUCKET_USERNAME=x-bitbucket-api-token-auth
 ```
+
+Write those lines into `.env` instead of exporting them, and the command line
+picks them up from there. Only `BITBUCKET_APP_PASSWORD` is required: the
+workspace defaults to oumacavin and the repository slug is taken from the
+repository URL of the request.
 
 ## Azure DevOps contract
 
