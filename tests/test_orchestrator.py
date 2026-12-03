@@ -27,6 +27,23 @@ def _request(sample_app: Path) -> DeploymentRequest:
     )
 
 
+def test_adapters_are_built_from_settings_when_not_supplied(tmp_path, sample_app):
+    from deploy_agent.config import AzureDevOpsSettings, BitbucketSettings, Settings
+
+    configured = Settings(
+        azure_devops=AzureDevOpsSettings(
+            organization="example-org", project="example-project", pat="secret-token"
+        ),
+        bitbucket=BitbucketSettings(
+            workspace="oumacavin", repository="hello-world", app_password="token"
+        ),
+    )
+    agent = DeploymentAgent(configured, audit=AuditLog(path=tmp_path / "audit.log"))
+
+    assert agent.bitbucket_configured is True
+    assert agent.azure_devops_configured is True
+
+
 def test_plan_generates_artifacts_without_cloud_calls(settings, sample_app, tmp_path):
     agent = DeploymentAgent(
         settings,

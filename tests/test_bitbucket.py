@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
 
 import httpx
 
 from deploy_agent.config import BitbucketSettings
+from deploy_agent.integrations import bitbucket as bitbucket_module
 from deploy_agent.integrations.bitbucket import (
     BitbucketClient,
     parse_repository_reference,
@@ -93,6 +96,60 @@ def test_git_credentials_use_the_static_api_token_user():
     client = BitbucketClient(settings)
     username, _ = client._auth()
     assert username == "x-bitbucket-api-token-auth"
+
+
+def test_list_files_reads_the_branch_listing(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/src/main/")
+        return httpx.Response(
+            200,
+            json={
+                "values": [
+                    {"type": "commit_file", "path": "package.json"},
+                    {"type": "commit_directory", "path": "src"},
+                ]
+            },
+        )
+
+    client = _client(handler)
+    files = client.list_files("main", workspace="oumacavin", repository_slug="hello-world")
+
+    assert files == ["package.json"]
+
+
+def test_clone_repository_uses_the_named_workspace_and_repository(monkeypatch):
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(bitbucket_module.subprocess, "run", fake_run)
+    client = _client(lambda request: httpx.Response(200, json={}))
+    client.clone_repository(
+        "main", Path("/tmp/clone-target"), workspace="oumacavin", repository_slug="hello-world"
+    )
+
+    url = captured["command"][-2]
+    assert "oumacavin/hello-world.git" in url
+    assert "x-bitbucket-api-token-auth" in url
+    assert captured["command"][:5] == ["git", "clone", "--quiet", "--depth", "1"]
+
+
+def test_clone_failure_redacts_the_credential(monkeypatch):
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 128, "", "fatal: auth failed for secret-app-password")
+
+    monkeypatch.setattr(bitbucket_module.subprocess, "run", fake_run)
+    client = _client(lambda request: httpx.Response(200, json={}))
+
+    try:
+        client.clone_repository("main", Path("/tmp/clone-target"))
+    except RuntimeError as error:
+        assert "secret-app-password" not in str(error)
+        assert "***redacted***" in str(error)
+    else:
+        raise AssertionError("expected RuntimeError")
 
 
 def test_create_repository_honours_an_explicit_workspace():
