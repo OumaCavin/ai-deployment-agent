@@ -3,9 +3,13 @@
 ## Local cluster
 
 A local cluster is the fastest way to validate the deployment half of the
-loop. No cloud account and no registry are needed: the agent builds the image
-on the machine, loads it into the cluster and applies the same manifests the
-Azure DevOps pipeline would consume.
+loop. No cloud account is needed: the agent builds the image on the machine
+and applies the same manifests the Azure DevOps pipeline would consume.
+
+### Without a registry
+
+The agent loads the image into the cluster nodes, so the cluster never pulls
+anything.
 
 ```bash
 kind create cluster --name kind-deploy-agent
@@ -23,9 +27,36 @@ deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
 ```
 
 The command clones the source, builds the generated container file, loads the
-image into the cluster so the node never has to pull it, applies the manifests
-and waits for the rollout. Add --dry-run to see the exact commands without
-running them.
+image into the cluster, applies the manifests and waits for the rollout. Add
+--dry-run to see the exact commands without running them.
+
+### With the local registry
+
+The same machine can host a registry, which is what the Azure DevOps path
+needs: the pipeline pushes the image there and the cluster pulls it. The
+script writes the kind configuration that mirrors the registry into the nodes
+and creates the cluster, so it replaces the plain kind create above.
+
+```bash
+./scripts/setup_local_registry.sh
+```
+
+The registry answers on localhost:5000. Plan with that host so the image
+reference in the manifests matches the image that was pushed:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --registry localhost:5000 --registry-endpoint local-registry \
+  --output plan.json
+
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
+```
+
+A cluster that was created without the generated configuration cannot pull
+from the registry. Recreate it with the script when that happens.
+
+### Reading the endpoint
 
 A kind cluster has no ingress controller, so the endpoint is read through a
 port forward:

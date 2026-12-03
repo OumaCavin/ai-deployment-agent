@@ -27,7 +27,10 @@ deploy-agent service-connection-create --type kubernetes --name kubernetes-servi
 
 The Bitbucket Cloud connection takes the Atlassian account email and the API
 token, so the browser based OAuth consent is not needed. The Kubernetes
-connection reads the kubeconfig of the target cluster.
+connection reads the kubeconfig of the target cluster. The Docker Registry
+connection points at the local registry on localhost:5000 when a self-hosted
+agent runs on the same machine as the kind cluster, and at Azure Container
+Registry when the deployment targets a cloud cluster.
 
 Accepted when the service connection list shows all three and the Bitbucket
 connection can read oumacavin/hello-world.
@@ -96,6 +99,18 @@ kubectl port-forward service/hello-world -n apps 8080:80
 ```
 
 Accepted when the forwarded port answers the hello world response.
+
+The registry variant prepares the machine for the Azure DevOps path, where the
+pipeline pushes the image instead of loading it into the nodes:
+
+```bash
+./scripts/setup_local_registry.sh
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --registry localhost:5000 --registry-endpoint local-registry \
+  --output plan.json
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
+```
 
 ## 6. Credential hygiene
 

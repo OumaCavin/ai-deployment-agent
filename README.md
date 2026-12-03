@@ -132,6 +132,15 @@ kind create cluster --name kind-deploy-agent
 deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
 ```
 
+The same machine can also host a registry, which is what the Azure DevOps
+path pushes to. The script creates it and the cluster that can pull from it:
+
+```bash
+./scripts/setup_local_registry.sh
+deploy-agent plan --repo <bitbucket-url> --service hello-world \
+  --registry localhost:5000 --registry-endpoint local-registry --output plan.json
+```
+
 Publish the generated artifacts into a workspace repository checkout, then
 execute the pipeline under an approval:
 
