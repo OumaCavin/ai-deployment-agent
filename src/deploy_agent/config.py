@@ -24,13 +24,19 @@ class AzureDevOpsSettings:
 
 @dataclass(frozen=True)
 class BitbucketSettings:
-    """Credentials for reading a Bitbucket Cloud repository."""
+    """Credentials for reading and creating Bitbucket Cloud repositories.
+
+    An Atlassian API token is sent as a bearer token, which is the documented
+    form for the Bitbucket REST API. App passwords use HTTP basic
+    authentication, so the style is stated explicitly instead of guessed.
+    """
 
     workspace: str
     repository: str
     username: str = ""
     app_password: str = ""
     base_url: str = "https://api.bitbucket.org/2.0"
+    auth_style: str = "bearer"
 
 
 @dataclass(frozen=True)
@@ -94,6 +100,7 @@ class Settings:
                 username=env.get("BITBUCKET_USERNAME", ""),
                 app_password=env.get("BITBUCKET_APP_PASSWORD", ""),
                 base_url=env.get("BITBUCKET_BASE_URL", "https://api.bitbucket.org/2.0").rstrip("/"),
+                auth_style=env.get("BITBUCKET_AUTH", "bearer").lower(),
             )
 
         kubernetes = KubernetesSettings(

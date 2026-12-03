@@ -7,6 +7,7 @@ platform team owns.
 
 from __future__ import annotations
 
+import base64
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,18 @@ class BitbucketClient:
         self._client = client or httpx.Client(timeout=120.0, follow_redirects=True)
 
     def _auth(self) -> tuple[str, str]:
-        return (self._settings.username or "x-token-auth", self._settings.app_password)
+        """Basic authentication pair used for git and basic-auth REST calls."""
+        static_user = (
+            "x-bitbucket-api-token-auth" if self._settings.auth_style == "bearer" else "x-token-auth"
+        )
+        return (self._settings.username or static_user, self._settings.app_password)
+
+    def _headers(self) -> dict[str, str]:
+        """Authorization headers for a REST call."""
+        if self._settings.auth_style == "bearer":
+            return {"Authorization": f"Bearer {self._settings.app_password}"}
+        pair = f"{self._settings.username}:{self._settings.app_password}"
+        return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}
 
     def download_archive(self, branch: str, destination: Path) -> Path:
         """Download and extract a branch snapshot into destination."""
@@ -53,7 +65,7 @@ class BitbucketClient:
             f"{self._settings.workspace}/{self._settings.repository}/src/{branch}"
         )
         destination.mkdir(parents=True, exist_ok=True)
-        response = self._client.get(url, auth=self._auth())
+        response = self._client.get(url, headers=self._headers())
         if response.status_code >= 400:
             raise RuntimeError(
                 f"bitbucket archive download failed with {response.status_code}: {response.text[:300]}"
@@ -99,7 +111,7 @@ class BitbucketClient:
             "is_private": is_private,
             "description": description,
         }
-        response = self._client.post(url, auth=self._auth(), json=payload)
+        response = self._client.post(url, headers=self._headers(), json=payload)
         if response.status_code >= 400:
             raise RuntimeError(
                 f"bitbucket repository creation failed with {response.status_code}: "
@@ -113,7 +125,7 @@ class BitbucketClient:
             f"{self._settings.base_url}/repositories/"
             f"{self._settings.workspace}/{self._settings.repository}/src/{branch}/"
         )
-        response = self._client.get(url, auth=self._auth())
+        response = self._client.get(url, headers=self._headers())
         if response.status_code >= 400:
             raise RuntimeError(
                 f"bitbucket file listing failed with {response.status_code}: {response.text[:300]}"
