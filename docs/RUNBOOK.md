@@ -53,8 +53,10 @@ deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
 deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
 ```
 
-A cluster that was created without the generated configuration cannot pull
-from the registry. Recreate it with the script when that happens.
+The script is safe to run more than once. A cluster that already carries the
+registry mirror is kept. A cluster that was created without it cannot pull
+from the registry, so the script says so and offers to recreate it, which
+removes the workloads on that cluster.
 
 ### Reading the endpoint
 
