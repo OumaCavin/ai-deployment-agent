@@ -64,6 +64,37 @@ registry mirror is kept. A cluster that was created without it cannot pull
 from the registry, so the script says so and offers to recreate it, which
 removes the workloads on that cluster.
 
+### Observing the workload
+
+The local deployment writes a job record with the same shape the Azure DevOps
+path writes, so the observation loop runs against the local cluster too:
+
+```bash
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+deploy-agent observe --job job.json --plan plan.json --output job.json
+```
+
+The observation reads the pod states, the events and the logs, classifies what
+it finds and proposes the allowlisted actions. A remediation runs only with an
+explicit approver:
+
+```bash
+deploy-agent remediate --job job.json --plan plan.json \
+  --action <action-id> --approver cavin.otieno
+```
+
+To watch the loop work, break the deployment first. Point the manifest at an
+image that was never pushed, and the cluster cannot pull it:
+
+```bash
+sed 's#image: localhost:5000/helloworld:#image: localhost:5000/missing:#' plan.json > broken.json
+deploy-agent local-deploy --plan broken.json --cluster kind-deploy-agent --output job.json
+deploy-agent observe --job job.json --plan broken.json --output job.json
+```
+
+The observation reports the image pull failure with the actions that would fix
+it. Roll the broken deployment back with the action the agent proposed.
+
 ### Reading the endpoint
 
 A kind cluster has no ingress controller, so the endpoint is read through a
