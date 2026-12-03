@@ -83,17 +83,39 @@ deploy-agent remediate --job job.json --plan plan.json \
   --action <action-id> --approver cavin.otieno
 ```
 
-To watch the loop work, break the deployment first. Point the manifest at an
-image that was never pushed, and the cluster cannot pull it:
+To watch the loop work, break the deployment first. Give the workload a
+memory limit it cannot live with:
 
 ```bash
-sed 's#image: localhost:5000/helloworld:#image: localhost:5000/missing:#' plan.json > broken.json
+python3 - <<'PY'
+import json
+
+plan = json.load(open("plan.json"))
+key = "k8s/deployment.yaml"
+plan["artifacts"]["manifests"][key] = plan["artifacts"]["manifests"][key].replace(
+    "memory: 512Mi", "memory: 8Mi"
+)
+json.dump(plan, open("broken.json", "w"), indent=2)
+PY
+
 deploy-agent local-deploy --plan broken.json --cluster kind-deploy-agent --output job.json
 deploy-agent observe --job job.json --plan broken.json --output job.json
 ```
 
-The observation reports the image pull failure with the actions that would fix
-it. Roll the broken deployment back with the action the agent proposed.
+The container is killed for exceeding its memory limit. The observation reports
+the out of memory finding, and the action it proposes raises the limit again:
+
+```bash
+deploy-agent remediate --job job.json --plan broken.json \
+  --action <action-id> --approver cavin.otieno
+```
+
+The rollout of the broken deployment never completes, so the deployment is
+reported as failed and the job is still written. That is the point: the
+observation loop exists to explain a deployment that did not become healthy.
+
+Breaking the image reference does not work here. The agent pushes exactly the
+image the manifest names, so the cluster still finds it.
 
 ### Reading the endpoint
 
