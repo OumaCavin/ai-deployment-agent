@@ -7,8 +7,24 @@ import yaml
 from ..models import DeploymentRequest, StackSpec
 
 
+class _PlainDumper(yaml.SafeDumper):
+    """A dumper that never emits anchors or aliases.
+
+    The manifests are published for review, and a repeated label should read
+    as a repeated label rather than as a YAML anchor.
+    """
+
+    def ignore_aliases(self, data: object) -> bool:
+        return True
+
+
 def _dump(document: dict) -> str:
-    return yaml.safe_dump(document, sort_keys=False, default_flow_style=False)
+    return yaml.dump(
+        document,
+        Dumper=_PlainDumper,
+        sort_keys=False,
+        default_flow_style=False,
+    )
 
 
 def render_manifests(
