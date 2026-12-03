@@ -65,8 +65,8 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         return {
             "status": "ok",
             "dry_run": settings.dry_run,
-            "azure_devops_configured": settings.azure_devops is not None,
-            "bitbucket_configured": settings.bitbucket is not None,
+            "azure_devops_configured": agent.azure_devops_configured,
+            "bitbucket_configured": agent.bitbucket_configured,
             "llm_available": agent.llm_available,
         }
 

@@ -65,9 +65,13 @@ class DeploymentAgent:
         audit: AuditLog | None = None,
     ) -> None:
         self._settings = settings
-        self._ado = ado
-        self._bitbucket = bitbucket
-        self._kube = kube
+        self._ado = ado or (
+            AzureDevOpsClient(settings.azure_devops) if settings.azure_devops else None
+        )
+        self._bitbucket = bitbucket or (
+            BitbucketClient(settings.bitbucket) if settings.bitbucket else None
+        )
+        self._kube = kube or KubernetesClient(settings.kubernetes)
         self._llm = llm or LLMClient(settings.llm)
         self._audit = audit or AuditLog(path=Path("audit/agent.log"))
         self._jobs: dict[str, DeploymentJob] = {}
@@ -77,6 +81,16 @@ class DeploymentAgent:
     def llm_available(self) -> bool:
         """Whether the advisory language model step is configured."""
         return self._llm.available
+
+    @property
+    def bitbucket_configured(self) -> bool:
+        """Whether Bitbucket Cloud credentials are available."""
+        return self._bitbucket is not None
+
+    @property
+    def azure_devops_configured(self) -> bool:
+        """Whether Azure DevOps credentials are available."""
+        return self._ado is not None
 
     def get_job(self, job_id: str) -> DeploymentJob | None:
         """Return a stored job by identifier."""
@@ -333,7 +347,13 @@ class DeploymentAgent:
         if self._bitbucket is None:
             raise RuntimeError("Bitbucket client is not configured")
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
-        root = self._bitbucket.download_archive(request.repository.branch, workspace)
+        target_workspace, target_repository = parse_repository_reference(request.repository.url)
+        root = self._bitbucket.clone_repository(
+            request.repository.branch,
+            workspace / "source",
+            workspace=target_workspace,
+            repository_slug=target_repository,
+        )
         files = [
             str(path.relative_to(root))
             for path in root.rglob("*")

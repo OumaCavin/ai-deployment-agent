@@ -8,9 +8,11 @@ platform team owns.
 from __future__ import annotations
 
 import base64
+import subprocess
 import tarfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -58,37 +60,49 @@ class BitbucketClient:
         pair = f"{self._settings.username}:{self._settings.app_password}"
         return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}
 
-    def download_archive(self, branch: str, destination: Path) -> Path:
-        """Download and extract a branch snapshot into destination."""
+    def _redact(self, text: str) -> str:
+        """Remove the credential from any message before it is surfaced."""
+        secret = self._settings.app_password
+        return text.replace(secret, "***redacted***") if secret else text
+
+    def clone_repository(
+        self,
+        branch: str,
+        destination: Path,
+        workspace: str = "",
+        repository_slug: str = "",
+    ) -> Path:
+        """Clone a branch of a repository into destination.
+
+        Git is used because it is the same transport the pipeline uses, and it
+        carries the credential only for the duration of the clone. Any message
+        that could contain the credential is redacted before it is raised.
+        """
+        target_workspace = workspace or self._settings.workspace
+        target_repository = repository_slug or self._settings.repository
+        username, password = self._auth()
         url = (
-            f"{self._settings.base_url}/repositories/"
-            f"{self._settings.workspace}/{self._settings.repository}/src/{branch}"
+            f"https://{username}:{quote(password, safe='')}@bitbucket.org/"
+            f"{target_workspace}/{target_repository}.git"
         )
-        destination.mkdir(parents=True, exist_ok=True)
-        response = self._client.get(url, headers=self._headers())
-        if response.status_code >= 400:
-            raise RuntimeError(
-                f"bitbucket archive download failed with {response.status_code}: {response.text[:300]}"
-            )
-
-        archive_path = destination / "source.tar.gz"
-        archive_path.write_bytes(response.content)
-        with tarfile.open(archive_path) as archive:
-            members = [member for member in archive.getmembers() if member.isfile()]
-            roots = {member.name.split("/")[0] for member in members}
-            for member in members:
-                parts = member.name.split("/")
-                if len(parts) > 1:
-                    member.name = "/".join(parts[1:])
-            archive.extractall(destination, members=members)
-        archive_path.unlink(missing_ok=True)
-
-        if len(roots) == 1:
-            root = destination / next(iter(roots))
-            if root.is_dir():
-                for child in list(root.iterdir()):
-                    child.rename(destination / child.name)
-                root.rmdir()
+        result = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                "--branch",
+                branch,
+                url,
+                str(destination),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(self._redact(f"bitbucket clone failed: {result.stderr.strip()[:300]}"))
         return destination
 
     def create_repository(
@@ -119,11 +133,13 @@ class BitbucketClient:
             )
         return response.json()
 
-    def list_files(self, branch: str) -> list[str]:
+    def list_files(self, branch: str, workspace: str = "", repository_slug: str = "") -> list[str]:
         """List the file paths of a branch without downloading the content."""
+        target_workspace = workspace or self._settings.workspace
+        target_repository = repository_slug or self._settings.repository
         url = (
             f"{self._settings.base_url}/repositories/"
-            f"{self._settings.workspace}/{self._settings.repository}/src/{branch}/"
+            f"{target_workspace}/{target_repository}/src/{branch}/"
         )
         response = self._client.get(url, headers=self._headers())
         if response.status_code >= 400:
@@ -131,4 +147,8 @@ class BitbucketClient:
                 f"bitbucket file listing failed with {response.status_code}: {response.text[:300]}"
             )
         payload: dict[str, Any] = response.json()
-        return [entry["path"] for entry in payload.get("values", []) if entry.get("type") == "file"]
+        return [
+            entry["path"]
+            for entry in payload.get("values", [])
+            if entry.get("type") in {"commit_file", "file"}
+        ]
