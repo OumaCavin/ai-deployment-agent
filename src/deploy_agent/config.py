@@ -34,6 +34,35 @@ PLACEHOLDER_VALUES = frozenset(
 )
 
 
+# The environment variables the agent reads. A placeholder among them is
+# removed from the environment, so a child process never inherits a path
+# or a name that does not exist.
+CONFIGURATION_KEYS = (
+    "AZURE_DEVOPS_ORG",
+    "AZURE_DEVOPS_PROJECT",
+    "AZURE_DEVOPS_PAT",
+    "AZURE_DEVOPS_API_VERSION",
+    "AZURE_DEVOPS_BASE_URL",
+    "BITBUCKET_WORKSPACE",
+    "BITBUCKET_REPOSITORY",
+    "BITBUCKET_USERNAME",
+    "BITBUCKET_APP_PASSWORD",
+    "BITBUCKET_AUTH",
+    "BITBUCKET_BASE_URL",
+    "BITBUCKET_EMAIL",
+    "AZURE_CONTAINER_REGISTRY_USERNAME",
+    "AZURE_CONTAINER_REGISTRY_PASSWORD",
+    "KUBECONFIG",
+    "KUBECONFIG_CONTEXT",
+    "KUBERNETES_NAMESPACE",
+    "LLM_PROVIDER",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "LLM_BASE_URL",
+    "DEPLOY_AGENT_DRY_RUN",
+)
+
+
 def read_value(env: Mapping[str, str], key: str, default: str = "") -> str:
     """Read one configuration value from the environment.
 

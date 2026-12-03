@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from .config import Settings
-from .envfile import find_env_file, load_env_file
+from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .integrations.azure_devops import AzureDevOpsError
 from .integrations.bitbucket import parse_repository_reference
@@ -235,6 +235,9 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
         kubernetes_detail += f", kubeconfig {kubernetes.kubeconfig}"
     if kubernetes.context:
         kubernetes_detail += f", context {kubernetes.context}"
+    current = agent.kubernetes.current_context()
+    if current:
+        kubernetes_detail += f", kubectl context {current}"
     lines.append(f"  kubernetes       : {kubernetes_detail}")
     lines.append(f"  language model   : {settings.llm.provider}")
     lines.append(f"  dry run          : {'on' if settings.dry_run else 'off'}")
@@ -411,11 +414,21 @@ def _local_deploy(args, settings, agent) -> int:
     if not args.dry_run:
         code, output = agent.kubernetes.probe(["get", "nodes"], context=context)
         if code != 0:
+            if not context:
+                raise ConfigurationError(
+                    "no kubeconfig context was found",
+                    hint=(
+                        "kubectl could not read a kubeconfig, so the target cluster "
+                        "is unknown. Check that KUBECONFIG points at a real file, "
+                        "that the cluster exists, and that the context kubectl "
+                        "selects is the one kind created."
+                    ),
+                )
             raise ConfigurationError(
                 "the local cluster cannot be reached",
                 hint=(
                     "kubectl could not list the nodes of the context "
-                    f"'{context or 'default'}': {output[:200]}. Create the cluster "
+                    f"'{context}': {output[:200]}. Create the cluster "
                     "with ./scripts/setup_local_registry.sh, or point the command "
                     "at another context with --context."
                 ),
@@ -685,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     env_file = find_env_file(getattr(args, "env_file", ""))
     load_env_file(env_file)
+    sanitize_environment()
     settings = Settings.from_env()
     agent = DeploymentAgent(settings)
 

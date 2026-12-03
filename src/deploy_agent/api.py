@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import Settings
-from .envfile import find_env_file, load_env_file
+from .envfile import find_env_file, load_env_file, sanitize_environment
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 
@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
     """Build the FastAPI application."""
     if settings is None:
         load_env_file(find_env_file())
+        sanitize_environment()
         settings = Settings.from_env()
     agent = agent or DeploymentAgent(settings)
 

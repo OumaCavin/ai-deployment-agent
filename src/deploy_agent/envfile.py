@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import MutableMapping
 
 DEFAULT_ENV_FILENAME = ".env"
 ENV_FILE_VARIABLE = "DEPLOY_AGENT_ENV_FILE"
@@ -66,6 +67,26 @@ def find_env_file(explicit: str = "") -> Path | None:
     return None
 
 
+def sanitize_environment(env: MutableMapping[str, str] | None = None) -> list[str]:
+    """Remove the example values from the environment.
+
+    A placeholder that reaches a child process is worse than a missing
+    value. kubectl that inherits a kubeconfig path which does not exist
+    reads no kubeconfig at all and falls back to a cluster that is not
+    there, so the agent removes these values before it runs anything.
+    """
+    from .config import CONFIGURATION_KEYS, PLACEHOLDER_VALUES
+
+    target = env if env is not None else os.environ
+    removed: list[str] = []
+    for key in CONFIGURATION_KEYS:
+        value = target.get(key)
+        if value and value.strip().lower() in PLACEHOLDER_VALUES:
+            del target[key]
+            removed.append(key)
+    return removed
+
+
 def load_env_file(path: str | Path | None = None, override: bool = False) -> dict[str, str]:
     """Load an environment file into the process environment.
 
@@ -76,8 +97,12 @@ def load_env_file(path: str | Path | None = None, override: bool = False) -> dic
     target = Path(path).expanduser() if path is not None else find_env_file()
     if target is None or not target.is_file():
         return {}
+    from .config import PLACEHOLDER_VALUES
+
     applied: dict[str, str] = {}
     for key, value in parse_env_text(target.read_text(encoding="utf-8")).items():
+        if value.strip().lower() in PLACEHOLDER_VALUES:
+            continue
         if override or key not in os.environ:
             os.environ[key] = value
             applied[key] = value
