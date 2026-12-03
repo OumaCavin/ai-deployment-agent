@@ -17,6 +17,34 @@ CLUSTER_NAME="${CLUSTER_NAME:-kind-deploy-agent}"
 CONFIG_FILE="${CONFIG_FILE:-kind-config.yaml}"
 ASSUME_YES="${ASSUME_YES:-0}"
 
+# Stop before anything is created when a tool is missing, and say how to get
+# it. A half prepared cluster is harder to recover from than a clean refusal.
+require() {
+  local program="$1"
+  shift
+  if command -v "${program}" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "error: ${program} is not installed." >&2
+  echo "       install it with:" >&2
+  for line in "$@"; do
+    echo "           ${line}" >&2
+  done
+  exit 1
+}
+
+require docker \
+  "Install Docker Engine or Docker Desktop, then start it." \
+  "https://docs.docker.com/engine/install/"
+require kind \
+  "curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64" \
+  "chmod +x ./kind" \
+  "sudo mv ./kind /usr/local/bin/"
+require kubectl \
+  "KUBECTL_VERSION=\$(curl -sL https://dl.k8s.io/release/stable.txt)" \
+  "curl -LO https://dl.k8s.io/release/\${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+  "sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl"
+
 cluster_exists() {
   kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"
 }
