@@ -27,6 +27,7 @@ class Step:
     purpose: str
     command: tuple[str, ...]
     ignore_failure: bool = False
+    accepted_output: tuple[str, ...] = ()
 
 
 @dataclass
@@ -87,6 +88,7 @@ def local_steps(
             "create the namespace",
             kubectl_prefix + ("create", "namespace", namespace),
             ignore_failure=True,
+            accepted_output=("AlreadyExists",),
         ),
         Step(
             "apply the manifests",
@@ -149,14 +151,17 @@ def run_steps(
             failures.append(f"{step.purpose}: {output}")
             break
         output = (result.stdout or result.stderr or "").strip()
+        accepted = result.returncode != 0 and any(
+            marker in output for marker in step.accepted_output
+        )
         transcript.append(
             {
                 "purpose": step.purpose,
                 "command": " ".join(step.command),
-                "returncode": result.returncode,
+                "returncode": 0 if accepted else result.returncode,
                 "output": output[:600],
             }
         )
-        if result.returncode != 0 and not step.ignore_failure:
+        if result.returncode != 0 and not accepted and not step.ignore_failure:
             failures.append(f"{step.purpose}: {output[:300] or 'the command failed'}")
     return transcript, failures

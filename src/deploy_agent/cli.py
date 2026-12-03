@@ -266,7 +266,9 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     return 0 if ready else 1
 
 
-def _local_job(plan, image: str, namespace: str, service: str, args, context: str):
+def _local_job(
+    plan, image: str, namespace: str, service: str, args, context: str, healthy: bool = True
+):
     """Build the job record of a local deployment.
 
     The record has the same shape as the one the Azure DevOps path writes,
@@ -280,9 +282,9 @@ def _local_job(plan, image: str, namespace: str, service: str, args, context: st
     return DeploymentJob(
         id=uuid.uuid4().hex[:12],
         plan_id=plan.id,
-        status="deployed",
+        status="deployed" if healthy else "failed",
         build_status="completed",
-        build_result="succeeded",
+        build_result="succeeded" if healthy else "failed",
         live_url=f"http://localhost:{args.port}",
         approved_by="local",
         approved_at=utc_now(),
@@ -549,23 +551,37 @@ def _local_deploy(args, settings, agent) -> int:
             print(f"     {entry['output'][:300]}")
     print()
 
+    # The job is written even when the deployment failed: the observation
+    # loop exists to diagnose exactly that case.
+    healthy = not failures
+    job = _local_job(plan, image, namespace, service, args, context, healthy)
+    agent.register_plan(plan)
+    agent.record_job(job)
+    _save_json(args.output, job.model_dump())
+
     if failures:
         for failure in failures:
             print(f"error: {failure}")
-        if any("load the image" in failure for failure in failures):
+        if any(
+            "load the image" in failure or "push the image" in failure
+            for failure in failures
+        ):
             print(
                 "hint: create the cluster first with 'kind create cluster --name"
                 f" {args.cluster}'"
+            )
+        if args.output:
+            print()
+            print(f"  the deployment job was written to {args.output}")
+            print(
+                f"  observe it with: deploy-agent observe --job {args.output}"
+                " --plan <the plan file>"
             )
         return 1
 
     forward = port_forward_command(
         service=service, namespace=namespace, port=args.port, context=context
     )
-    job = _local_job(plan, image, namespace, service, args, context)
-    agent.register_plan(plan)
-    agent.record_job(job)
-    _save_json(args.output, job.model_dump())
 
     print("The workload is running. Reach it with a port forward:")
     print()

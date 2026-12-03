@@ -274,7 +274,9 @@ class DeploymentAgent:
 
         job.findings = findings
         job.events = list(events)
-        job.live_url = self._live_url(plan)
+        live_url = self._live_url(plan)
+        if live_url:
+            job.live_url = live_url
         job.updated_at = utc_now()
         self._audit.record(
             "job.observed",
