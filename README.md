@@ -180,6 +180,25 @@ picks them up from there. Only `BITBUCKET_APP_PASSWORD` is required: the
 workspace defaults to oumacavin and the repository slug is taken from the
 repository URL of the request.
 
+## Azure DevOps setup
+
+The project and the three service connections are created over the REST API, so
+the browser is only needed once, to create the organization and the personal
+access token:
+
+```bash
+deploy-agent project-create --name DeploymentPlatform
+deploy-agent service-connection-create --type bitbucket --name bitbucket-cloud
+deploy-agent service-connection-create --type dockerregistry --name acr-service-connection
+deploy-agent service-connection-create --type kubernetes --name kubernetes-service-connection --namespace apps
+```
+
+Every secret is read from the environment file, never from the command line.
+Add --dry-run to print the payload with every secret replaced, and
+`deploy-agent service-connection-types` to see what the organization expects
+for a connection type. The token scopes and the variables each connection
+reads are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
 ## Azure DevOps contract
 
 Creating a pipeline requires the definition to live in a repository that Azure

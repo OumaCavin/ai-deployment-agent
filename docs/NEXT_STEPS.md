@@ -6,18 +6,28 @@ step.
 
 ## 1. Azure DevOps project
 
-Owner: platform team. About 30 minutes.
+Owner: the developer, in the browser and then in the agent. About 30 minutes.
 
-- Create the project that holds the pipeline.
-- Create three service connections in that project:
-  - Bitbucket Cloud, authorised against the oumacavin workspace. Use OAuth
-    against a personal Bitbucket identity, or a username and password where the
-    username is x-bitbucket-api-token-auth and the password is the Atlassian
-    API token.
-  - Docker Registry, pointing at the registry that receives the images.
-  - Kubernetes, pointing at the target cluster and the target namespace.
-- Set AZURE_DEVOPS_ORG, AZURE_DEVOPS_PROJECT and AZURE_DEVOPS_PAT in the
-  environment of the agent.
+In the browser, once:
+
+- Create the organization at https://dev.azure.com if there is none yet.
+- Create a personal access token with the scopes vso.project_manage,
+  vso.serviceendpoint_manage, vso.build_execute and vso.project.
+- Put AZURE_DEVOPS_ORG, AZURE_DEVOPS_PROJECT and AZURE_DEVOPS_PAT in the
+  environment file of the agent.
+
+Then the agent creates the project and the three service connections:
+
+```bash
+deploy-agent project-create --name DeploymentPlatform
+deploy-agent service-connection-create --type bitbucket --name bitbucket-cloud
+deploy-agent service-connection-create --type dockerregistry --name acr-service-connection
+deploy-agent service-connection-create --type kubernetes --name kubernetes-service-connection --namespace apps
+```
+
+The Bitbucket Cloud connection takes the Atlassian account email and the API
+token, so the browser based OAuth consent is not needed. The Kubernetes
+connection reads the kubeconfig of the target cluster.
 
 Accepted when the service connection list shows all three and the Bitbucket
 connection can read oumacavin/hello-world.
@@ -98,7 +108,6 @@ Accepted when the forwarded port answers the hello world response.
 | --- | --- | --- |
 | Continuous log monitoring with the revision-aware rollback | closes the loop the transcript describes | medium |
 | Policy layer that maps roles to the remediation kinds each may approve | turns the allowlist into an organisational rule | small |
-| Automatic creation of the Azure DevOps project and the service connections | removes the last manual step in step one | medium |
 | Virtual machine targets and image baking | covers the second target from the deck | large |
 | A language model that drafts the remediation patch as a pull request | keeps the agent out of application source | small |
 

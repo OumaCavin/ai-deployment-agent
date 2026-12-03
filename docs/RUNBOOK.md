@@ -89,23 +89,67 @@ git push -u origin main
 
 ## Azure DevOps setup
 
-1. Create a project in the organization.
-2. Create three service connections in the project:
-   - Bitbucket Cloud, authorised against the oumacavin workspace that holds the
-     application source.
-   - Docker Registry, pointing at the container registry that receives the
-     images.
-   - Kubernetes, pointing at the target cluster and the target namespace.
-3. Create the workspace repository that holds the generated artifacts, for
-   example oumacavin/deployment-workspace, and make sure the pipeline definition is
-   published into it before the pipeline is created. The repository may sit in
-   Azure Repos, which is the default, or in the oumacavin Bitbucket workspace when
-   the plan is built with --workspace-repo-type bitbucket.
-4. Set AZURE_DEVOPS_ORG, AZURE_DEVOPS_PROJECT and AZURE_DEVOPS_PAT in the
-   environment.
+### In the browser, once
 
-The personal access token needs the build and service connection scopes:
-vso.build_execute and vso.serviceendpoint.
+1. Create the organization at https://dev.azure.com if there is none yet.
+2. Create a personal access token with the scopes the agent needs:
+   - Manage projects, `vso.project_manage`
+   - Manage service connections, `vso.serviceendpoint_manage`
+   - Read and execute builds, `vso.build_execute`
+   - Read projects, `vso.project`
+3. Put the organization, the project name and the token in the environment file:
+
+```bash
+AZURE_DEVOPS_ORG=your-organization
+AZURE_DEVOPS_PROJECT=DeploymentPlatform
+AZURE_DEVOPS_PAT=your-personal-access-token
+```
+
+### The project and the three service connections
+
+The agent creates the project and the connections over the REST API, so no
+further browser work is needed:
+
+```bash
+deploy-agent project-create --name DeploymentPlatform --description "Deployment target"
+deploy-agent service-connection-create --type bitbucket --name bitbucket-cloud
+deploy-agent service-connection-create --type dockerregistry --name acr-service-connection
+deploy-agent service-connection-create --type kubernetes --name kubernetes-service-connection --namespace apps
+```
+
+Every secret is read from the environment, never from the command line:
+
+| Connection | Values the agent reads |
+| --- | --- |
+| Bitbucket Cloud | BITBUCKET_EMAIL and BITBUCKET_APP_PASSWORD |
+| Docker Registry | AZURE_CONTAINER_REGISTRY_USERNAME and AZURE_CONTAINER_REGISTRY_PASSWORD |
+| Kubernetes | the kubeconfig at KUBECONFIG, or the path given to --kubeconfig |
+
+Azure DevOps accepts an Atlassian account email together with an API token for
+a Bitbucket Cloud connection, which keeps the browser based OAuth consent out
+of the setup. Ask the organization what it expects before creating anything:
+
+```bash
+deploy-agent service-connection-types --type dockerregistry
+```
+
+Add --dry-run to any connection command to print the payload, with every
+secret replaced, without creating anything.
+
+### The workspace repository
+
+The workspace repository that holds the generated artifacts lives in the
+Bitbucket workspace, and the pipeline definition must be published into it
+before the pipeline is created. The repository may sit in Azure Repos, which is
+the default, or in the oumacavin Bitbucket workspace when the plan is built
+with --workspace-repo-type bitbucket.
+
+```bash
+deploy-agent repo-create --repository deployment-workspace --workspace oumacavin
+```
+
+Accepted when `deploy-agent service-connection-list` shows the three
+connections.
 
 ## Publish, execute, observe
 
