@@ -13,11 +13,15 @@ DEFAULT_BITBUCKET_WORKSPACE = "oumacavin"
 
 @dataclass(frozen=True)
 class AzureDevOpsSettings:
-    """Connection settings for the Azure DevOps organization and project."""
+    """Connection settings for the Azure DevOps organization and project.
+
+    The project is optional because the organization can be inspected, and a
+    project can be created, before one exists.
+    """
 
     organization: str
-    project: str
-    pat: str
+    project: str = ""
+    pat: str = ""
     api_version: str = "7.1"
     base_url: str = "https://dev.azure.com"
 
@@ -80,10 +84,10 @@ class Settings:
         env = env if env is not None else os.environ
 
         azure_devops = None
-        org = env.get("AZURE_DEVOPS_ORG", "")
-        project = env.get("AZURE_DEVOPS_PROJECT", "")
-        pat = env.get("AZURE_DEVOPS_PAT", "")
-        if org and project and pat:
+        org = env.get("AZURE_DEVOPS_ORG", "").strip()
+        project = env.get("AZURE_DEVOPS_PROJECT", "").strip()
+        pat = env.get("AZURE_DEVOPS_PAT", "").strip()
+        if org and pat:
             azure_devops = AzureDevOpsSettings(
                 organization=org,
                 project=project,
