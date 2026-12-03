@@ -17,6 +17,8 @@ jobs/
 plan.json
 job.json
 kind-config.yaml
+kind
+kubectl
 *.log
 .DS_Store
 .idea/
