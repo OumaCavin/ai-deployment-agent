@@ -124,22 +124,9 @@ deploy-agent plan \
   --output plan.json
 ```
 
-Validate the whole loop locally, without a cloud account. The agent builds
-the image, loads it into a kind cluster and applies the generated manifests:
-
-```bash
-kind create cluster --name kind-deploy-agent
-deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
-```
-
-The same machine can also host a registry, which is what the Azure DevOps
-path pushes to. The script creates it and the cluster that can pull from it:
-
-```bash
-./scripts/setup_local_registry.sh
-deploy-agent plan --repo <bitbucket-url> --service hello-world \
-  --registry localhost:5000 --registry-endpoint local-registry --output plan.json
-```
+To validate the whole agent end to end on your own machine, with no cloud
+account and no Azure subscription, follow
+[Validate the whole agent locally](#validate-the-whole-agent-locally).
 
 Publish the generated artifacts into a workspace repository checkout, then
 execute the pipeline under an approval:
@@ -154,6 +141,251 @@ Start the portal:
 ```bash
 deploy-agent serve --host 127.0.0.1 --port 8000
 ```
+
+## Validate the whole agent locally
+
+No cloud account, no Azure subscription, no credit card. The agent reads the
+repository, builds the image, pushes it to a registry that runs on the same
+machine, applies the manifests to a kind cluster and answers on a live URL.
+The artifacts are the same ones the Azure DevOps pipeline would consume, so
+this path exercises the real output of the generators.
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Cluster | kind on this machine | No Azure subscription. A self-hosted Azure DevOps agent runs here too, so it reaches both the cluster and the registry. |
+| Image registry | Local registry on this machine | The kind nodes pull from it through the containerd mirror, and the pipeline pushes to it. |
+| Source | Bitbucket Cloud, read only | The application stays where it is. The agent never writes to it. |
+
+### 1. Install the three tools
+
+kind and kubectl are single binaries. Docker has to be running before kind
+can create a cluster.
+
+```bash
+
+# kind
+curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64
+chmod +x ./kind
+sudo mv ./kind /usr/local/bin/
+
+# kubectl
+KUBECTL_VERSION=$(curl -sL https://dl.k8s.io/release/stable.txt)
+curl -LO https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+```
+
+Remove the downloaded copies from the repository directory. They are installed
+in /usr/local/bin now, so the repository does not need them:
+
+```bash
+rm ./kind ./kubectl
+```
+
+Verify all three:
+
+```bash
+kind version
+kubectl version --client
+docker version --format '{{.Server.Version}}'
+```
+
+Expected output. The versions differ on every machine, what matters is that
+all three answer:
+
+```text
+kind v0.34.0-alpha+9abdf1c7b4bad9 go1.27.4 linux/amd64
+Client Version: v1.37.3
+Kustomize Version: v5.8.1
+29.1.3
+```
+
+### 2. The environment file
+
+```bash
+cp .env.example .env
+```
+
+Fill in the Atlassian API token and the email address of the Atlassian
+account, and leave the other example values out:
+
+```bash
+BITBUCKET_WORKSPACE=oumacavin
+BITBUCKET_REPOSITORY=hello-world
+BITBUCKET_APP_PASSWORD=<your atlassian api token>
+BITBUCKET_AUTH=bearer
+BITBUCKET_USERNAME=x-bitbucket-api-token-auth
+BITBUCKET_EMAIL=<your atlassian account email>
+KUBERNETES_NAMESPACE=default
+DEPLOY_AGENT_DRY_RUN=false
+```
+
+Check what the agent found:
+
+```bash
+deploy-agent doctor
+```
+
+```text
+Deployment agent configuration report
+
+  environment file : /home/cavin/projects/BCS/ai-deployment-agent/.env
+  bitbucket cloud  : configured (workspace oumacavin, bearer authentication, default repository hello-world, token present, account email present)
+  azure devops     : not configured
+  kubernetes       : namespace default, kubectl context kind-kind-deploy-agent
+  language model   : disabled
+  dry run          : off
+
+  ready to plan against Bitbucket: yes
+```
+
+### 3. The registry and the cluster
+
+```bash
+./scripts/setup_local_registry.sh
+```
+
+```text
+==> writing kind-config.yaml
+==> creating the cluster kind-deploy-agent
+Creating cluster "kind-deploy-agent" ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ ✓ Preparing nodes 📦
+ ✓ Writing configuration 📜
+ ✓ Starting control-plane 🕹️
+ ✓ Installing CNI 🔌
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-kind-deploy-agent"
+==> starting the registry on port 5000
+==> connecting the registry to the kind network
+
+The registry answers on localhost:5000.
+```
+
+The first run downloads the Kubernetes node image, which takes a few minutes.
+The script is safe to run again. A cluster that was created without the
+registry mirror cannot pull from the registry, so the script says so and
+offers to recreate it.
+
+### 4. Plan against the registry
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --registry localhost:5000 --registry-endpoint local-registry \
+  --source-endpoint bitbucket-cloud --cluster-endpoint kubernetes-service-connection \
+  --output plan.json
+```
+
+The --registry flag makes the image reference in the manifest carry the
+registry host, so the cluster pulls the image that was pushed.
+
+### 5. Build, push and deploy
+
+```bash
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+```
+
+```text
+Local deployment of hello-world
+
+  image      : localhost:5000/helloworld:20261203084223-155209
+  namespace  : apps
+  cluster    : kind-deploy-agent
+
+  1. build the image: ok
+  2. push the image to the registry: ok
+  3. create the namespace: ok
+  4. apply the manifests: ok
+  5. wait for the rollout: ok
+
+The workload is running. Reach it with a port forward:
+
+  kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
+  then open http://localhost:8080
+```
+
+### 6. Read the endpoint
+
+kind has no ingress controller, so the endpoint is read through a port
+forward:
+
+```bash
+kubectl port-forward service/hello-world -n apps 8080:80
+```
+
+Then open http://localhost:8080 and the application answers:
+
+```text
+Hello from the zero-touch deployment agent
+```
+
+### 7. The observation loop
+
+The deployment wrote a job record, so the agent can now watch the workload.
+Break it first, by giving the container a memory limit it cannot live with:
+
+```bash
+python3 - <<'PY'
+import json
+
+plan = json.load(open("plan.json"))
+key = "k8s/deployment.yaml"
+plan["artifacts"]["manifests"][key] = plan["artifacts"]["manifests"][key].replace(
+    "memory: 512Mi", "memory: 8Mi"
+)
+json.dump(plan, open("broken.json", "w"), indent=2)
+PY
+
+deploy-agent local-deploy --plan broken.json --cluster kind-deploy-agent --output job.json
+deploy-agent observe --job job.json --plan broken.json --output job.json
+```
+
+The rollout never completes, so the deployment is reported as failed, and the
+job is still written. The observation reports the out of memory finding and
+the actions that would fix it:
+
+```text
+"findings": [
+  {
+    "signature": "out_of_memory",
+    "summary": "Container hello-world-abc123 was terminated for exceeding its memory limit. The workload is restarted with the same limit, so the loop repeats."
+  }
+],
+"remediation": [
+  {"kind": "increase_memory_limit", "risk": "medium"},
+  {"kind": "scale_replicas", "risk": "medium"}
+]
+```
+
+A remediation runs only with an explicit approver, and the action is written
+to the audit log:
+
+```bash
+deploy-agent remediate --job job.json --plan broken.json \
+  --action out_of_memory-<hash>-increase_memory_limit --approver cavin.otieno
+```
+
+```text
+{"event": "remediation.applied", "approver": "cavin.otieno", "kind": "increase_memory_limit"}
+```
+
+### 8. What Azure DevOps adds
+
+Nothing in the agent changes. The Azure DevOps leg uses the same plan, the
+same artifacts and the same observation loop:
+
+- The project and the three service connections are created by the agent,
+  with the token scopes and the variables in the
+  [runbook](docs/RUNBOOK.md#azure-devops-setup).
+- The Docker Registry service connection points at http://localhost:5000,
+  because a self-hosted agent runs on the machine that holds the cluster.
+- The Kubernetes service connection carries the kubeconfig of the same
+  cluster.
+- The pipeline definition is published to the workspace repository, and the
+  pipeline is created and queued under an approval.
+
+A hosted Azure DevOps agent cannot reach a kind cluster on a laptop, so the
+self-hosted agent is what makes this path work from the cloud side.
 
 ## Bitbucket Cloud workspace
 
