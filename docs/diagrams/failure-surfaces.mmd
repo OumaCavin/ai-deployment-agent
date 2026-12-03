@@ -1,0 +1,18 @@
+flowchart TB
+    run["Pipeline run"]
+    build{"Image built and pushed?"}
+    applied{"Manifests applied?"}
+    healthy{"Workload healthy?"}
+
+    build -->|"no, build failure"| buildfail["Build failure, no cluster change, fix the pipeline or the source"]
+    build -->|"yes"| applied
+    applied -->|"no, apply failure"| applyfail["Apply failure, the previous release still runs, fix the manifests or the credentials"]
+    applied -->|"yes"| healthy
+    healthy -->|"no, runtime failure"| runtimefail["Runtime failure, the workload is live but unhealthy, diagnose from logs"]
+    healthy -->|"yes"| live["Live, the ingress serves the application"]
+
+    runtimefail --> diagnosis["Collect pod state, events and the previous container log"]
+    diagnosis --> proposal["Propose an allowlisted action"]
+    proposal --> approval{"Approver recorded"}
+    approval -->|"yes"| action["Apply the action and verify recovery"]
+    approval -->|"no"| manual["Hand the finding to the developer"]

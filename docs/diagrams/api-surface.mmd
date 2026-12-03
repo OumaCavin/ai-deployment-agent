@@ -1,0 +1,38 @@
+flowchart LR
+    subgraph interfaces["How the operator drives the agent"]
+        portal["Web portal"]
+        cli["Command line interface"]
+    end
+
+    subgraph http["HTTP endpoints"]
+        health["GET /api/health"]
+        plans["POST /api/plans"]
+        publish["POST /api/plans/{id}/publish"]
+        jobs["POST /api/jobs"]
+        observe["POST /api/jobs/{id}/observe"]
+        remediation["GET /api/jobs/{id}/remediation"]
+        remediate["POST /api/jobs/{id}/remediate"]
+    end
+
+    subgraph commands["Command line commands"]
+        plan["plan"]
+        publishcmd["publish"]
+        executecmd["execute"]
+        observecmd["observe"]
+        remediatecmd["remediate"]
+        repocmd["repo-create"]
+    end
+
+    portal --> health
+    portal --> plans
+    portal --> jobs
+    portal --> observe
+    portal --> remediation
+    portal --> remediate
+    cli --> plan
+    cli --> publishcmd
+    cli --> executecmd
+    cli --> observecmd
+    cli --> remediatecmd
+    cli --> repocmd
+    plans --> publish

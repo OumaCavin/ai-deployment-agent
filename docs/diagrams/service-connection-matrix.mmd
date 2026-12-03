@@ -1,0 +1,15 @@
+flowchart TB
+    definition["azure-pipelines.yaml"]
+    sc1["Bitbucket Cloud service connection, authorises the oumacavin workspace"]
+    sc2["Docker Registry service connection, authorises the container registry"]
+    sc3["Kubernetes service connection, authorises the cluster and namespace"]
+    checkout["checkout of the application source"]
+    build["Docker@2 login, build and push"]
+    deploy["KubernetesManifest@1 apply"]
+
+    definition -->|"source checkout uses"| sc1
+    definition -->|"image push uses"| sc2
+    definition -->|"manifest apply uses"| sc3
+    sc1 --> checkout
+    sc2 --> build
+    sc3 --> deploy

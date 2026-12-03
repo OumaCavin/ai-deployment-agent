@@ -1,0 +1,11 @@
+flowchart TB
+    unit["Unit tests, detection, generation, classification and redaction"]
+    integration["Integration tests, mocked transports for Azure DevOps and Bitbucket"]
+    contract["Contract checks, the pipeline payload, the service connection types and the branch listing"]
+    live["Live environment, a kind cluster and a personal Azure DevOps project"]
+    agentrepo["Agent repository, every meaningful change committed and pushed"]
+
+    unit --> integration
+    integration --> contract
+    contract --> live
+    live --> agentrepo

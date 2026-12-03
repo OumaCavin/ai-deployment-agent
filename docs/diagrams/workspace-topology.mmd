@@ -1,0 +1,17 @@
+flowchart TB
+    subgraph workspace["Bitbucket Cloud workspace oumacavin"]
+        app["oumacavin/hello-world, the application, owned by the developer"]
+        artifacts["oumacavin/deployment-workspace, generated Dockerfile, pipeline and manifests"]
+        agentrepo["oumacavin/ai-deployment-agent, the agent, mirrored from GitHub"]
+    end
+
+    agent["Deployment agent"]
+    platform["Platform team, owns the workspace repository and the allowlist"]
+    developer["Developer, owns the application repository"]
+
+    developer -->|"commits and requests deployments"| app
+    developer -->|"requests a deployment"| agent
+    agent -->|"reads the source"| app
+    agent -->|"writes the generated artifacts"| artifacts
+    agentrepo -.->|"the tooling that does it"| agent
+    platform -->|"governs"| agent

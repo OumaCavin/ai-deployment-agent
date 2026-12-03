@@ -1,0 +1,16 @@
+sequenceDiagram
+    actor Developer
+    participant BB as Bitbucket Cloud
+    participant ADO as Azure DevOps
+    participant Pipeline as Pipeline run
+    participant REG as Container registry
+    participant K8S as Kubernetes cluster
+
+    Developer->>BB: Push code to oumacavin/hello-world
+    BB-->>ADO: Webhook reports the push
+    ADO->>ADO: Queue the pipeline run
+    Pipeline->>BB: Checkout the source with the Bitbucket Cloud service connection
+    BB-->>Pipeline: Source tree
+    Pipeline->>REG: Build and push the image
+    Pipeline->>K8S: Apply the deployment, service and ingress manifests
+    Pipeline-->>ADO: Build status and result
