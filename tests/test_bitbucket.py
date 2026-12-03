@@ -13,12 +13,13 @@ from deploy_agent.integrations.bitbucket import (
 )
 
 
-def _client(handler) -> BitbucketClient:
+def _client(handler, auth_style: str = "bearer") -> BitbucketClient:
     settings = BitbucketSettings(
         workspace="oumacavin",
         repository="hello-world",
-        username="cavin",
+        username="",
         app_password="secret-app-password",
+        auth_style=auth_style,
     )
     transport = httpx.MockTransport(handler)
     return BitbucketClient(settings, client=httpx.Client(transport=transport))
@@ -57,6 +58,41 @@ def test_create_repository_posts_to_the_named_workspace():
     assert captured["body"]["scm"] == "git"
     assert captured["body"]["is_private"] is True
     assert captured["body"]["description"] == "sample application"
+
+
+def test_api_token_requests_carry_a_bearer_header():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["auth"] = request.headers.get("authorization")
+        return httpx.Response(201, json={"slug": "hello-world"})
+
+    client = _client(handler)
+    client.create_repository(repository_slug="hello-world")
+
+    assert captured["auth"] == "Bearer secret-app-password"
+
+
+def test_app_password_requests_fall_back_to_basic_authentication():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["auth"] = request.headers.get("authorization")
+        return httpx.Response(201, json={"slug": "hello-world"})
+
+    client = _client(handler, auth_style="basic")
+    client.create_repository(repository_slug="hello-world")
+
+    assert captured["auth"].startswith("Basic ")
+
+
+def test_git_credentials_use_the_static_api_token_user():
+    settings = BitbucketSettings(
+        workspace="oumacavin", repository="hello-world", app_password="secret-app-password"
+    )
+    client = BitbucketClient(settings)
+    username, _ = client._auth()
+    assert username == "x-bitbucket-api-token-auth"
 
 
 def test_create_repository_honours_an_explicit_workspace():
