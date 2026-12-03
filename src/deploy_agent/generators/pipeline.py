@@ -31,6 +31,7 @@ resources:
 
 variables:
   imageRepository: __IMAGE_REPOSITORY__
+  imageRegistry: __IMAGE_REGISTRY__
   dockerRegistryServiceConnection: __REGISTRY_ENDPOINT__
   kubernetesServiceConnection: __CLUSTER_ENDPOINT__
   containerPort: '__PORT__'
@@ -104,6 +105,7 @@ _PLACEHOLDERS = {
     "__SOURCE_ENDPOINT__": "source_endpoint",
     "__SOURCE_REPO__": "source_repo",
     "__IMAGE_REPOSITORY__": "image_repository",
+    "__IMAGE_REGISTRY__": "image_registry",
     "__REGISTRY_ENDPOINT__": "registry_endpoint",
     "__CLUSTER_ENDPOINT__": "cluster_endpoint",
     "__PORT__": "port",
@@ -133,6 +135,7 @@ def render_pipeline(
         "source_endpoint": source_endpoint,
         "source_repo": source_repo,
         "image_repository": image_repository,
+        "image_registry": request.image_registry,
         "registry_endpoint": registry_endpoint,
         "cluster_endpoint": cluster_endpoint,
         "port": stack.port,

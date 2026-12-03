@@ -72,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--namespace", default="default")
     plan.add_argument("--port", type=int, default=0)
     plan.add_argument("--image-repository", default="")
+    plan.add_argument(
+        "--registry",
+        default="",
+        help="registry host that holds the image, for example localhost:5000",
+    )
     plan.add_argument("--host", default="", help="public host name for the ingress")
     plan.add_argument("--workspace-repo", default="", help="repository that holds generated artifacts")
     plan.add_argument(
@@ -403,6 +408,7 @@ def _local_deploy(args, settings, agent) -> int:
         service=service,
         cluster=args.cluster,
         context=context,
+        registry=request.image_registry,
     )
 
     print(f"Local deployment of {service}")
@@ -464,6 +470,7 @@ def _dispatch(
             namespace=args.namespace,
             container_port=args.port or None,
             image_repository=args.image_repository,
+            image_registry=args.registry,
             live_url_host=args.host,
             workspace_repository=(
                 RepositoryRef(provider="local", url=workspace) if workspace else None

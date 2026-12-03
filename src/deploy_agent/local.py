@@ -58,26 +58,31 @@ def local_steps(
     service: str,
     cluster: str,
     context: str = "",
+    registry: str = "",
     docker: str = "docker",
     kind: str = "kind",
     kubectl: str = "kubectl",
 ) -> list[Step]:
     """Build the command list of a local deployment.
 
-    The image is built from the generated container file, loaded into the
-    cluster so the node never has to pull it, and the manifests are applied
-    with the namespace they name.
+    The image is built from the generated container file and then either
+    pushed to the registry or loaded into the cluster, so the node never has
+    to pull it. The manifests are applied with the namespace they name.
     """
     kubectl_prefix = (kubectl,) + (("--context", context) if context else ())
+    if registry:
+        publish = Step("push the image to the registry", (docker, "push", image))
+    else:
+        publish = Step(
+            "load the image into the cluster",
+            (kind, "load", "docker-image", image, "--name", cluster),
+        )
     return [
         Step(
             "build the image",
             (docker, "build", "-t", image, "-f", str(dockerfile), str(source_root)),
         ),
-        Step(
-            "load the image into the cluster",
-            (kind, "load", "docker-image", image, "--name", cluster),
-        ),
+        publish,
         Step(
             "create the namespace",
             kubectl_prefix + ("create", "namespace", namespace),

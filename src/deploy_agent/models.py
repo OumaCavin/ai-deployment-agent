@@ -55,6 +55,7 @@ class DeploymentRequest(BaseModel):
     container_port: int | None = None
     namespace: str = "default"
     image_repository: str = ""
+    image_registry: str = ""
     target_environment: str = "dev"
     pipeline_name: str = ""
     pipeline_folder: str = "/\\"

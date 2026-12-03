@@ -17,12 +17,20 @@ def render_manifests(
     image_repository: str,
     image_tag: str,
 ) -> dict[str, str]:
-    """Render deployment, service and ingress manifests."""
+    """Render deployment, service and ingress manifests.
+
+    The image reference carries the registry host when one is configured, so
+    the cluster pulls the image that the pipeline pushed. Without a registry
+    the reference stays bare, which is what a local cluster that loads the
+    image into its nodes expects.
+    """
     name = request.service_name
     namespace = request.namespace
     port = stack.port
     labels = {"app": name}
     image = f"{image_repository}:{image_tag}"
+    if request.image_registry:
+        image = f"{request.image_registry.rstrip('/')}/{image_repository}:{image_tag}"
 
     deployment = {
         "apiVersion": "apps/v1",
