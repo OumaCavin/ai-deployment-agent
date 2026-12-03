@@ -31,6 +31,35 @@ panel shows the detected stack and the validation findings. Execute the
 pipeline after entering an approver name, then observe the workload to see the
 findings and the proposed actions.
 
+## Bitbucket credentials
+
+Create an Atlassian API token in account settings, choose the Bitbucket app and
+grant read:repository:bitbucket, write:repository:bitbucket,
+admin:repository:bitbucket and read:workspace:bitbucket. The admin scope is
+only needed when the agent creates the repository through the API.
+
+```bash
+export BITBUCKET_WORKSPACE=oumacavin
+export BITBUCKET_REPOSITORY=hello-world
+export BITBUCKET_APP_PASSWORD=your-api-token
+export BITBUCKET_AUTH=bearer
+export BITBUCKET_USERNAME=x-bitbucket-api-token-auth
+```
+
+Create the repositories in the workspace, then push the sample application:
+
+```bash
+deploy-agent repo-create --repository hello-world --workspace oumacavin
+deploy-agent repo-create --repository deployment-workspace --workspace oumacavin
+
+git clone https://x-bitbucket-api-token-auth:$BITBUCKET_APP_PASSWORD@bitbucket.org/oumacavin/hello-world.git
+cd hello-world
+git config user.name "OumaCavin"
+git config user.email "cavin.otieno012@gmail.com"
+git add . && git commit -m "feat(app): add hello world sample service for the proof of concept"
+git push -u origin main
+```
+
 ## Azure DevOps setup
 
 1. Create a project in the organization.

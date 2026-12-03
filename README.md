@@ -133,6 +133,28 @@ deploy-agent repo-create --repository hello-world --workspace oumacavin
 
 The workspace slug is read from BITBUCKET_WORKSPACE and defaults to oumacavin.
 
+### API token
+
+Create the token in the Atlassian account: profile menu, **Account settings**,
+then the **Security** tab, **Create and manage API tokens**, **Create API token
+with scopes**.
+
+- API token app: **Bitbucket**
+- Scopes: read:repository:bitbucket, write:repository:bitbucket,
+  admin:repository:bitbucket, read:workspace:bitbucket
+
+The admin scope is only needed when the agent creates the repository through the
+API. The token is sent as a bearer token for REST calls, and as the password
+for git operations with the static user x-bitbucket-api-token-auth.
+
+```bash
+BITBUCKET_WORKSPACE=oumacavin
+BITBUCKET_REPOSITORY=hello-world
+BITBUCKET_APP_PASSWORD=your-api-token
+BITBUCKET_AUTH=bearer
+BITBUCKET_USERNAME=x-bitbucket-api-token-auth
+```
+
 ## Azure DevOps contract
 
 Creating a pipeline requires the definition to live in a repository that Azure
