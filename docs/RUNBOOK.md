@@ -31,6 +31,16 @@ panel shows the detected stack and the validation findings. Execute the
 pipeline after entering an approver name, then observe the workload to see the
 findings and the proposed actions.
 
+## Bitbucket repositories
+
+The oumacavin workspace holds three repositories:
+
+| Repository | Purpose |
+| --- | --- |
+| oumacavin/hello-world | the sample application the proof of concept deploys |
+| oumacavin/deployment-workspace | the generated Dockerfile, pipeline and manifests |
+| oumacavin/ai-deployment-agent | the agent itself, mirrored from GitHub |
+
 ## Bitbucket credentials
 
 Create an Atlassian API token in account settings, choose the Bitbucket app and

@@ -132,6 +132,9 @@ deploy-agent repo-create --repository hello-world --workspace oumacavin
 ```
 
 The workspace slug is read from BITBUCKET_WORKSPACE and defaults to oumacavin.
+The same code is mirrored to the oumacavin workspace as oumacavin/ai-deployment-agent,
+with oumacavin/hello-world holding the sample application and
+oumacavin/deployment-workspace holding the generated artifacts.
 
 ### API token
 
