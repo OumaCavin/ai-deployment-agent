@@ -154,6 +154,25 @@ git add . && git commit -m "feat(app): add hello world sample service for the pr
 git push -u origin main
 ```
 
+## Safety switches
+
+`DEPLOY_AGENT_DRY_RUN=true` makes the agent refuse every change to a
+shared system. It creates no pipeline and applies no remediation, and it
+says so instead of failing quietly:
+
+```bash
+deploy-agent execute --plan plan.json --approver cavin.otieno
+```
+
+```
+error: the agent is in dry run mode
+hint: DEPLOY_AGENT_DRY_RUN is set, so nothing is changed. Remove the line
+from the environment file, or set it to false, and retry.
+```
+
+Set it to false when you want the agent to act. The switch is off by
+default.
+
 ## Azure DevOps setup
 
 ### In the browser, once

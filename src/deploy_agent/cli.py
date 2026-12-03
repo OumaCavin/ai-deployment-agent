@@ -258,6 +258,24 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     return 0 if ready else 1
 
 
+def _refuse_in_dry_run(settings: Settings) -> None:
+    """Refuse a state change while the agent is in dry run mode.
+
+    The switch has to mean something. A configuration that looks like a
+    guard but changes nothing is worse than no guard at all, because it
+    is trusted.
+    """
+    if not settings.dry_run:
+        return
+    raise ConfigurationError(
+        "the agent is in dry run mode",
+        hint=(
+            "DEPLOY_AGENT_DRY_RUN is set, so nothing is changed. Remove the line"
+            " from the environment file, or set it to false, and retry."
+        ),
+    )
+
+
 def _azure_devops_client(settings: Settings):
     """Return the Azure DevOps client, or explain that it is not configured."""
     if settings.azure_devops is None:
@@ -542,6 +560,7 @@ def _dispatch(
     if args.command == "execute":
         from .models import DeploymentPlan
 
+        _refuse_in_dry_run(settings)
         plan = DeploymentPlan.model_validate(_load_json(args.plan))
         agent.register_plan(plan)
         job = agent.execute(plan, args.approver)
@@ -561,6 +580,7 @@ def _dispatch(
     if args.command == "remediate":
         from .models import DeploymentJob
 
+        _refuse_in_dry_run(settings)
         job = DeploymentJob.model_validate(_load_json(args.job))
         result = agent.remediate(job, args.action, args.approver)
         _save_json(args.output, result.model_dump())
