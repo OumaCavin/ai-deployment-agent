@@ -13,7 +13,27 @@ from typing import Any
 
 import httpx
 
-from ..config import BitbucketSettings
+from ..config import BitbucketSettings, DEFAULT_BITBUCKET_WORKSPACE
+
+
+def parse_repository_reference(url: str) -> tuple[str, str]:
+    """Split a repository reference into its workspace and repository slug.
+
+    The agent works with Bitbucket Cloud references of the form
+    https://bitbucket.org/<workspace>/<repository>. A bare
+    <workspace>/<repository> pair is accepted as well, and the workspace
+    defaults to the configured one when the reference carries no namespace.
+    """
+    cleaned = url.strip().rstrip("/")
+    for prefix in ("https://", "http://"):
+        cleaned = cleaned.removeprefix(prefix)
+    cleaned = cleaned.removeprefix("bitbucket.org/")
+    parts = [part for part in cleaned.split("/") if part]
+    if len(parts) >= 2:
+        return parts[-2], parts[-1]
+    if parts:
+        return DEFAULT_BITBUCKET_WORKSPACE, parts[0]
+    return DEFAULT_BITBUCKET_WORKSPACE, ""
 
 
 class BitbucketClient:
@@ -58,6 +78,34 @@ class BitbucketClient:
                     child.rename(destination / child.name)
                 root.rmdir()
         return destination
+
+    def create_repository(
+        self,
+        repository_slug: str,
+        workspace: str = "",
+        description: str = "",
+        is_private: bool = True,
+    ) -> dict[str, Any]:
+        """Create a repository inside a Bitbucket Cloud workspace.
+
+        The workspace slug decides where the repository lands, so the caller
+        states it explicitly rather than relying on a default that hides the
+        target from the operator.
+        """
+        target_workspace = workspace or self._settings.workspace or DEFAULT_BITBUCKET_WORKSPACE
+        url = f"{self._settings.base_url}/repositories/{target_workspace}/{repository_slug}"
+        payload = {
+            "scm": "git",
+            "is_private": is_private,
+            "description": description,
+        }
+        response = self._client.post(url, auth=self._auth(), json=payload)
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"bitbucket repository creation failed with {response.status_code}: "
+                f"{response.text[:300]}"
+            )
+        return response.json()
 
     def list_files(self, branch: str) -> list[str]:
         """List the file paths of a branch without downloading the content."""

@@ -26,6 +26,7 @@ from .integrations import (
     KubernetesClient,
     LLMClient,
 )
+from .integrations.bitbucket import parse_repository_reference
 from .models import (
     DeploymentJob,
     DeploymentPlan,
@@ -388,17 +389,31 @@ class DeploymentAgent:
         return f"{stamp}-{plan_id[:6]}"
 
     def _workspace_repository(self, request: DeploymentRequest) -> dict[str, Any]:
+        """Coordinates of the repository that holds the pipeline definition.
+
+        Azure DevOps reads the definition from this repository, so it is either
+        an Azure Repos repository or a Bitbucket repository reachable through a
+        Bitbucket Cloud service connection.
+        """
         workspace = request.workspace_repository
         if workspace is None:
             raise ValueError("workspace_repository is required to create a pipeline")
-        parts = [part for part in workspace.url.replace("https://", "").split("/") if part]
-        name = "/".join(parts[-2:]) if len(parts) >= 2 else workspace.url
-        return {"id": "", "name": name, "type": "azureReposGit"}
+        name = workspace.url.strip().rstrip("/")
+        for prefix in ("https://", "http://"):
+            name = name.removeprefix(prefix)
+        name = name.removeprefix("dev.azure.com/")
+        parts = [part for part in name.split("/") if part]
+        if len(parts) >= 2:
+            name = "/".join(parts[-2:])
+        return {"id": "", "name": name, "type": request.workspace_repository_type}
 
     def _source_repository(self, request: DeploymentRequest) -> dict[str, Any]:
-        parts = [part for part in request.repository.url.replace("https://", "").split("/") if part]
-        name = "/".join(parts[-2:]) if len(parts) >= 2 else request.repository.url
-        return {"name": name, "type": "bitbucket", "refName": request.repository.branch}
+        workspace, repository_slug = parse_repository_reference(request.repository.url)
+        return {
+            "name": f"{workspace}/{repository_slug}",
+            "type": "bitbucket",
+            "refName": request.repository.branch,
+        }
 
     def _live_url(self, plan: DeploymentPlan) -> str:
         host = plan.request.live_url_host

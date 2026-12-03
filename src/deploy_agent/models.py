@@ -56,6 +56,7 @@ class DeploymentRequest(BaseModel):
     pipeline_name: str = ""
     pipeline_folder: str = "/\\"
     workspace_repository: RepositoryRef | None = None
+    workspace_repository_type: Literal["azureReposGit", "bitbucket"] = "azureReposGit"
     service_connections: ServiceConnectionRefs = Field(default_factory=ServiceConnectionRefs)
     live_url_host: str = ""
 

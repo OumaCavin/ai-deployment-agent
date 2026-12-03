@@ -40,6 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--image-repository", default="")
     plan.add_argument("--host", default="", help="public host name for the ingress")
     plan.add_argument("--workspace-repo", default="", help="repository that holds generated artifacts")
+    plan.add_argument(
+        "--workspace-repo-type",
+        default="azureReposGit",
+        choices=["azureReposGit", "bitbucket"],
+        help="where the artifact repository lives",
+    )
     plan.add_argument("--source-endpoint", default="", help="Bitbucket Cloud service connection name")
     plan.add_argument("--registry-endpoint", default="", help="container registry service connection")
     plan.add_argument("--cluster-endpoint", default="", help="Kubernetes service connection name")
@@ -63,6 +69,13 @@ def build_parser() -> argparse.ArgumentParser:
     remediate.add_argument("--action", required=True)
     remediate.add_argument("--approver", required=True)
     remediate.add_argument("--output", default="")
+
+    repo = sub.add_parser("repo-create", help="create a repository in a Bitbucket Cloud workspace")
+    repo.add_argument("--repository", required=True, help="repository slug to create")
+    repo.add_argument("--workspace", default="", help="Bitbucket workspace slug")
+    repo.add_argument("--description", default="", help="repository description")
+    repo.add_argument("--public", action="store_true", help="create a public repository")
+    repo.add_argument("--output", default="")
 
     serve = sub.add_parser("serve", help="start the web portal")
     serve.add_argument("--host", default="127.0.0.1")
@@ -89,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             workspace_repository=(
                 RepositoryRef(provider="local", url=workspace) if workspace else None
             ),
+            workspace_repository_type=args.workspace_repo_type,
             service_connections={
                 "source": args.source_endpoint,
                 "registry": args.registry_endpoint,
@@ -135,6 +149,26 @@ def main(argv: list[str] | None = None) -> int:
         result = agent.remediate(job, args.action, args.approver)
         _save_json(args.output, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
+        return 0
+
+    if args.command == "repo-create":
+        from .integrations import BitbucketClient
+
+        if settings.bitbucket is None:
+            print(
+                "Bitbucket credentials are not configured. Set BITBUCKET_USERNAME and "
+                "BITBUCKET_APP_PASSWORD before creating a repository."
+            )
+            return 2
+        client = BitbucketClient(settings.bitbucket)
+        created = client.create_repository(
+            repository_slug=args.repository,
+            workspace=args.workspace,
+            description=args.description,
+            is_private=not args.public,
+        )
+        _save_json(args.output, created)
+        print(json.dumps(created, indent=2))
         return 0
 
     if args.command == "serve":

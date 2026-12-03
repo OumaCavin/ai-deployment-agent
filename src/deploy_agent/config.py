@@ -6,6 +6,10 @@ import os
 from dataclasses import dataclass
 from typing import Mapping
 
+# Bitbucket Cloud workspace that holds the application repositories and the
+# deployment workspace repository. Override it with BITBUCKET_WORKSPACE.
+DEFAULT_BITBUCKET_WORKSPACE = "oumacavin"
+
 
 @dataclass(frozen=True)
 class AzureDevOpsSettings:
@@ -81,7 +85,7 @@ class Settings:
             )
 
         bitbucket = None
-        workspace = env.get("BITBUCKET_WORKSPACE", "")
+        workspace = env.get("BITBUCKET_WORKSPACE", DEFAULT_BITBUCKET_WORKSPACE)
         repository = env.get("BITBUCKET_REPOSITORY", "")
         if workspace and repository:
             bitbucket = BitbucketSettings(
