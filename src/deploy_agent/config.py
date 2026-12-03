@@ -73,7 +73,9 @@ class Settings:
         """Build settings from environment variables.
 
         Secrets are read from the environment only. They are never persisted in
-        generated artifacts and never written to the audit log.
+        generated artifacts and never written to the audit log. The command line
+        and the portal load a local environment file before calling this, so a
+        value can come from the shell or from a `.env` file next to the command.
         """
         env = env if env is not None else os.environ
 
@@ -90,15 +92,21 @@ class Settings:
                 base_url=env.get("AZURE_DEVOPS_BASE_URL", "https://dev.azure.com").rstrip("/"),
             )
 
+        # A Bitbucket client is built as soon as any Bitbucket signal is
+        # present. The repository slug is optional because the caller states
+        # the target repository explicitly; the credential is what the agent
+        # actually needs, so a token alone is enough to be configured.
         bitbucket = None
-        workspace = env.get("BITBUCKET_WORKSPACE", DEFAULT_BITBUCKET_WORKSPACE)
-        repository = env.get("BITBUCKET_REPOSITORY", "")
-        if workspace and repository:
+        workspace = env.get("BITBUCKET_WORKSPACE", DEFAULT_BITBUCKET_WORKSPACE).strip()
+        repository = env.get("BITBUCKET_REPOSITORY", "").strip()
+        username = env.get("BITBUCKET_USERNAME", "").strip()
+        app_password = env.get("BITBUCKET_APP_PASSWORD", "").strip()
+        if app_password or username or repository:
             bitbucket = BitbucketSettings(
                 workspace=workspace,
                 repository=repository,
-                username=env.get("BITBUCKET_USERNAME", ""),
-                app_password=env.get("BITBUCKET_APP_PASSWORD", ""),
+                username=username,
+                app_password=app_password,
                 base_url=env.get("BITBUCKET_BASE_URL", "https://api.bitbucket.org/2.0").rstrip("/"),
                 auth_style=env.get("BITBUCKET_AUTH", "bearer").lower(),
             )

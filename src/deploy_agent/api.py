@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import Settings
+from .envfile import find_env_file, load_env_file
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 
@@ -41,7 +42,9 @@ class PublishPayload(BaseModel):
 
 def create_app(settings: Settings | None = None, agent: DeploymentAgent | None = None) -> FastAPI:
     """Build the FastAPI application."""
-    settings = settings or Settings.from_env()
+    if settings is None:
+        load_env_file(find_env_file())
+        settings = Settings.from_env()
     agent = agent or DeploymentAgent(settings)
 
     app = FastAPI(

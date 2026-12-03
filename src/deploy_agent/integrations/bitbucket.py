@@ -78,13 +78,16 @@ class BitbucketClient:
         carries the credential only for the duration of the clone. Any message
         that could contain the credential is redacted before it is raised.
         """
-        target_workspace = workspace or self._settings.workspace
+        target_workspace = workspace or self._settings.workspace or DEFAULT_BITBUCKET_WORKSPACE
         target_repository = repository_slug or self._settings.repository
         username, password = self._auth()
-        url = (
-            f"https://{username}:{quote(password, safe='')}@bitbucket.org/"
-            f"{target_workspace}/{target_repository}.git"
-        )
+        if password:
+            url = (
+                f"https://{username}:{quote(password, safe='')}@bitbucket.org/"
+                f"{target_workspace}/{target_repository}.git"
+            )
+        else:
+            url = f"https://bitbucket.org/{target_workspace}/{target_repository}.git"
         result = subprocess.run(
             [
                 "git",
@@ -102,7 +105,13 @@ class BitbucketClient:
             check=False,
         )
         if result.returncode != 0:
-            raise RuntimeError(self._redact(f"bitbucket clone failed: {result.stderr.strip()[:300]}"))
+            message = self._redact(f"bitbucket clone failed: {result.stderr.strip()[:300]}")
+            if not password:
+                message += (
+                    " (no credential was configured; set BITBUCKET_APP_PASSWORD in the"
+                    " environment or in a .env file to read a private repository)"
+                )
+            raise RuntimeError(message)
         return destination
 
     def create_repository(

@@ -19,6 +19,7 @@ from typing import Any, Sequence
 from .config import Settings
 from .detection import detect_stack
 from .diagnosis import build_actions, classify, extract_error_lines
+from .errors import ConfigurationError
 from .generators import render_dockerfile, render_manifests, render_pipeline
 from .integrations import (
     AzureDevOpsClient,
@@ -345,7 +346,14 @@ class DeploymentAgent:
             return files, contents, None
 
         if self._bitbucket is None:
-            raise RuntimeError("Bitbucket client is not configured")
+            raise ConfigurationError(
+                "Bitbucket credentials are not configured",
+                hint=(
+                    "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next to the"
+                    " command, then retry. Run 'deploy-agent doctor' to see what the agent"
+                    " found."
+                ),
+            )
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
         target_workspace, target_repository = parse_repository_reference(request.repository.url)
         root = self._bitbucket.clone_repository(
