@@ -391,7 +391,11 @@ class DeploymentAgent:
     def _validate(self, artifacts: Any, request: DeploymentRequest, stack: Any) -> list[str]:
         import yaml
 
+        from .validation import check_dockerfile
+
         findings: list[str] = []
+        for problem in check_dockerfile(artifacts.dockerfile):
+            findings.append(problem)
         for name, content in artifacts.manifests.items():
             try:
                 parsed = yaml.safe_load(content)
