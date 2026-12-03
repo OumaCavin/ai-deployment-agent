@@ -126,7 +126,11 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if job is None:
             raise HTTPException(status_code=404, detail="unknown job")
         try:
-            return agent.remediate(job, payload.action_id, payload.approver).model_dump()
+            action = agent.resolve_action(job, payload.action_id)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        try:
+            return agent.remediate(job, action.id, payload.approver).model_dump()
         except PermissionError as error:
             raise HTTPException(status_code=403, detail=str(error)) from error
 

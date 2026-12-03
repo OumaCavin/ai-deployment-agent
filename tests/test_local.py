@@ -31,6 +31,7 @@ def test_local_steps_describe_the_whole_loop(tmp_path):
         "load the image into the cluster",
         "create the namespace",
         "apply the manifests",
+        "read back the memory limit",
         "wait for the rollout",
     ]
     assert steps[0].command[0] == "docker"
@@ -39,7 +40,7 @@ def test_local_steps_describe_the_whole_loop(tmp_path):
     assert steps[1].command[:3] == ("kind", "load", "docker-image")
     assert steps[1].command[-2:] == ("--name", "kind-deploy-agent")
     assert steps[3].command[-1].endswith("k8s")
-    assert steps[4].command[:3] == ("kubectl", "rollout", "status")
+    assert steps[5].command[:3] == ("kubectl", "rollout", "status")
 
 
 def test_the_context_is_passed_to_every_kubectl_call(tmp_path):

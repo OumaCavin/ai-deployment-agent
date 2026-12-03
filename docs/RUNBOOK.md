@@ -75,13 +75,19 @@ deploy-agent observe --job job.json --plan plan.json --output job.json
 ```
 
 The observation reads the pod states, the events and the logs, classifies what
-it finds and proposes the allowlisted actions. A remediation runs only with an
-explicit approver:
+it finds and proposes the allowlisted actions. It prints the command that
+applies each action, identifier and all, so the command can be copied as it
+is. A remediation runs only with an explicit approver:
 
 ```bash
 deploy-agent remediate --job job.json --plan plan.json \
-  --action <action-id> --approver cavin.otieno
+  --action increase_memory_limit --approver cavin.otieno
 ```
+
+The kind of the action is enough to select it. The full identifier, for
+example out_of_memory-c98f39b202-increase_memory_limit, selects the same
+action, and an unknown identifier prints the available actions instead of a
+traceback.
 
 To watch the loop work, break the deployment first. Give the workload a
 memory limit it cannot live with:
@@ -107,12 +113,14 @@ the out of memory finding, and the action it proposes raises the limit again:
 
 ```bash
 deploy-agent remediate --job job.json --plan broken.json \
-  --action <action-id> --approver cavin.otieno
+  --action increase_memory_limit --approver cavin.otieno
 ```
 
 The rollout of the broken deployment never completes, so the deployment is
 reported as failed and the job is still written. That is the point: the
 observation loop exists to explain a deployment that did not become healthy.
+The rollout wait is 180 seconds by default, and --rollout-timeout 60 makes
+the loop quicker.
 
 Breaking the image reference does not work here. The agent pushes exactly the
 image the manifest names, so the cluster still finds it.
@@ -322,11 +330,12 @@ deploy-agent execute --plan plan.json --approver cavin.otieno --output job.json
 deploy-agent observe --job job.json --output job.json
 ```
 
-The observe step prints the findings and the proposed remediation actions. A
-remediation runs only with an explicit approver:
+The observe step prints the findings and the proposed remediation actions, and
+the command that applies each of them. A remediation runs only with an
+explicit approver:
 
 ```bash
-deploy-agent remediate --job job.json --action <action-id> --approver cavin.otieno
+deploy-agent remediate --job job.json --action increase_memory_limit --approver cavin.otieno
 ```
 
 ## Troubleshooting
@@ -340,3 +349,7 @@ deploy-agent remediate --job job.json --action <action-id> --approver cavin.otie
 | The build fails at the Docker task | the registry service connection cannot reach the registry | check the registry login and the image repository name |
 | The deploy task reports a manifest error | the published manifests are out of date | republish and rerun the pipeline |
 | The agent reports an image pull failure | the cluster cannot authenticate to the registry | create the image pull secret or attach the registry to the cluster |
+| The apply step fails and the workload is unchanged | the manifests did not reach the cluster | read the error lines of the apply step, then the memory limit of the read back step: it shows what the cluster really holds |
+| The apply step reports a resource as unchanged | the resource was already in the desired state | nothing to do, an unchanged resource is not a failure |
+| The remediation is refused | `DEPLOY_AGENT_DRY_RUN` is set | set it to false in the environment file and check `deploy-agent doctor` |
+| The remediation prints the available actions instead of running | the identifier does not match an action | copy the identifier from the observation, or name the kind of the action, for example `increase_memory_limit` |

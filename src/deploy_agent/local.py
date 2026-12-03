@@ -28,6 +28,69 @@ class Step:
     command: tuple[str, ...]
     ignore_failure: bool = False
     accepted_output: tuple[str, ...] = ()
+    allow_unchanged: bool = False
+    show_output: bool = False
+
+
+# The verbs kubectl prints when a resource was applied. A resource that was
+# already in the desired state is reported as unchanged, which is a success
+# and not a failure.
+APPLY_SUCCESS_VERBS = frozenset(
+    {
+        "created",
+        "configured",
+        "unchanged",
+        "serverside-applied",
+        "patched",
+        "replaced",
+        "deleted",
+        "pruned",
+        "annotated",
+    }
+)
+
+# Markers that turn an apply into a real failure.
+APPLY_ERROR_MARKERS = (
+    "error from server",
+    "error:",
+    "forbidden",
+    "invalid",
+    "the connection to the server",
+    "no matches for kind",
+    "failed",
+    "unable to recognize",
+)
+
+
+def apply_verbs(text: str) -> list[str]:
+    """Return the result verbs kubectl printed for the applied resources."""
+    verbs: list[str] = []
+    for line in (text or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[-1].lower() in APPLY_SUCCESS_VERBS:
+            verbs.append(parts[-1].lower())
+    return verbs
+
+
+def apply_outcome(stdout: str, stderr: str) -> str:
+    """Classify the result of a kubectl apply call.
+
+    kubectl reports one line per resource, and the exit code alone does not
+    tell the whole story: a run that changed some resources and left others
+    unchanged still describes a healthy cluster. The classification looks at
+    what the API server answered, so an unchanged resource is never mistaken
+    for a failure while a real error is never swallowed.
+    """
+    text = f"{stdout or ''}\n{stderr or ''}"
+    lowered = text.lower()
+    if any(marker in lowered for marker in APPLY_ERROR_MARKERS):
+        return "error"
+    verbs = apply_verbs(text)
+    if not verbs:
+        return "ok" if not text.strip() else "error"
+    if all(verb == "unchanged" for verb in verbs):
+        return "unchanged"
+    return "ok"
 
 
 @dataclass
@@ -63,6 +126,7 @@ def local_steps(
     docker: str = "docker",
     kind: str = "kind",
     kubectl: str = "kubectl",
+    rollout_timeout: int = 180,
 ) -> list[Step]:
     """Build the command list of a local deployment.
 
@@ -93,6 +157,26 @@ def local_steps(
         Step(
             "apply the manifests",
             kubectl_prefix + ("apply", "-f", str(manifests)),
+            # An unchanged resource is reported by kubectl as a non-zero exit
+            # code in some releases. The per-resource result decides.
+            allow_unchanged=True,
+            show_output=True,
+        ),
+        Step(
+            "read back the memory limit",
+            kubectl_prefix
+            + (
+                "get",
+                "deployment",
+                service,
+                "-n",
+                namespace,
+                "-o",
+                "jsonpath={.spec.template.spec.containers[0].resources.limits.memory}",
+            ),
+            # The live limit proves that the manifests reached the cluster,
+            # which is the question an unchanged apply leaves open.
+            show_output=True,
         ),
         Step(
             "wait for the rollout",
@@ -103,7 +187,7 @@ def local_steps(
                 f"deployment/{service}",
                 "-n",
                 namespace,
-                "--timeout=180s",
+                f"--timeout={rollout_timeout}s",
             ),
         ),
     ]
@@ -145,21 +229,36 @@ def run_steps(
                     "purpose": step.purpose,
                     "command": " ".join(step.command),
                     "returncode": 127,
+                    "exit_code": 127,
+                    "stdout": "",
+                    "stderr": output,
                     "output": output,
                 }
             )
             failures.append(f"{step.purpose}: {output}")
             break
-        output = (result.stdout or result.stderr or "").strip()
-        accepted = result.returncode != 0 and any(
-            marker in output for marker in step.accepted_output
-        )
+        stdout = (result.stdout or "").strip()
+        stderr = (result.stderr or "").strip()
+        # Both streams are kept: the error of a command often arrives on
+        # stderr while the result lines arrive on stdout, and dropping one
+        # of them hides the reason a deployment failed.
+        output = "\n".join(part for part in (stdout, stderr) if part)
+        accepted = False
+        if result.returncode != 0:
+            if step.allow_unchanged and apply_outcome(stdout, stderr) != "error":
+                accepted = True
+            elif any(marker in output for marker in step.accepted_output):
+                accepted = True
         transcript.append(
             {
                 "purpose": step.purpose,
                 "command": " ".join(step.command),
                 "returncode": 0 if accepted else result.returncode,
+                "exit_code": result.returncode,
+                "stdout": stdout[:600],
+                "stderr": stderr[:600],
                 "output": output[:600],
+                "show_output": step.show_output,
             }
         )
         if result.returncode != 0 and not accepted and not step.ignore_failure:

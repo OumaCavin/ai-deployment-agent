@@ -2,7 +2,7 @@
 
 from .azure_devops import AzureDevOpsClient, AzureDevOpsError
 from .bitbucket import BitbucketClient
-from .kubernetes import KubernetesClient
+from .kubernetes import KubernetesClient, KubernetesError
 from .llm import LLMClient, LLMUnavailable
 
 __all__ = [
@@ -10,6 +10,7 @@ __all__ = [
     "AzureDevOpsError",
     "BitbucketClient",
     "KubernetesClient",
+    "KubernetesError",
     "LLMClient",
     "LLMUnavailable",
 ]

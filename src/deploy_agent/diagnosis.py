@@ -134,7 +134,10 @@ def build_actions(
                 f"kubectl set resources deployment/{deployment_name} "
                 f"--limits=memory=1Gi --requests=memory=512Mi -n {namespace}"
             )
-            description = f"Double the memory limit of {deployment_name}."
+            description = (
+                f"Raise the memory limit of {deployment_name} to 1Gi and the"
+                " memory request to 512Mi."
+            )
             risk = "medium"
         elif kind == "relax_readiness_probe":
             patch = '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/periodSeconds","value":20}]'

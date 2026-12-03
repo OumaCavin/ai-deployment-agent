@@ -38,6 +38,24 @@ from .models import (
 )
 from .security import AuditLog, assert_allowed_remediation, sanitise_for_model
 
+
+def _without_namespace(arguments: Sequence[str]) -> list[str]:
+    """Remove an explicit namespace flag, because the client adds its own."""
+    cleaned: list[str] = []
+    skip = False
+    for argument in arguments:
+        if skip:
+            skip = False
+            continue
+        if argument in ("-n", "--namespace"):
+            skip = True
+            continue
+        if argument.startswith("--namespace="):
+            continue
+        cleaned.append(argument)
+    return cleaned
+
+
 READABLE_FILES = (
     "package.json",
     "requirements.txt",
@@ -306,24 +324,52 @@ class DeploymentAgent:
         job.remediation = actions
         return actions
 
+    def resolve_action(self, job: DeploymentJob, selector: str) -> RemediationAction:
+        """Find the remediation action a selector names.
+
+        The full identifier is the canonical way to select an action. The
+        kind of the action is accepted as a shortcut, because the identifier
+        carries a hash that nobody is meant to type by hand.
+        """
+        actions = job.remediation
+        if not actions:
+            raise ValueError(
+                "the job carries no remediation actions, so there is nothing to apply"
+            )
+        selector = (selector or "").strip()
+        if not selector:
+            raise ValueError("no remediation action was selected")
+        exact = [action for action in actions if action.id == selector]
+        if exact:
+            return exact[0]
+        by_kind = [action for action in actions if action.kind == selector]
+        if len(by_kind) == 1:
+            return by_kind[0]
+        if len(by_kind) > 1:
+            raise ValueError(
+                f"the action kind '{selector}' matches {len(by_kind)} actions, so the"
+                " full identifier is required"
+            )
+        raise ValueError(f"unknown remediation action: {selector}")
+
     def remediate(self, job: DeploymentJob, action_id: str, approver: str) -> DeploymentJob:
         """Execute one approved remediation action."""
         if not approver:
             raise PermissionError("remediation requires an approver")
         action = next((item for item in job.remediation if item.id == action_id), None)
         if action is None:
-            raise KeyError(f"unknown remediation action: {action_id}")
+            raise ValueError(f"unknown remediation action: {action_id}")
         assert_allowed_remediation(action.kind)
 
         if self._kube is None:
             raise RuntimeError("Kubernetes client is not configured")
         plan = self._plan_for(job)
-        output = self._kube.run_admin(
-            action.command.replace("kubectl ", "").split(),
-            namespace=plan.request.namespace,
-        )
+        output = self._run_action(action, plan.request.namespace)
         job.status = "remediated"
         job.updated_at = utc_now()
+        for finding in job.findings:
+            if finding.id and action.id.startswith(f"{finding.id}-"):
+                finding.status = "applied"
         self._audit.record(
             "remediation.applied",
             job_id=job.id,
@@ -333,6 +379,30 @@ class DeploymentAgent:
             output=output[:400],
         )
         return job
+
+    def _run_action(self, action: RemediationAction, namespace: str) -> str:
+        """Run the kubectl command of an action.
+
+        A command that still holds a placeholder needs values that only the
+        operator has, so it is reported instead of being run with a value
+        that does not exist.
+        """
+        command = action.command.strip()
+        if "<" in command and ">" in command:
+            raise ConfigurationError(
+                "the action needs values that only you can supply",
+                hint=f"Run the command yourself with the real values: {command}",
+            )
+        outputs: list[str] = []
+        for piece in command.split("&&"):
+            piece = piece.strip()
+            if not piece:
+                continue
+            arguments = _without_namespace(piece.removeprefix("kubectl ").split())
+            output = self._kube.run_admin(arguments, namespace=namespace)
+            if output:
+                outputs.append(output)
+        return "\n".join(outputs)
 
     # -- helpers ----------------------------------------------------------
 

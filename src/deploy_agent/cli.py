@@ -15,6 +15,7 @@ from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .integrations.azure_devops import AzureDevOpsError
 from .integrations.bitbucket import parse_repository_reference
+from .integrations.kubernetes import KubernetesError
 from .integrations.service_connections import (
     bitbucket_endpoint,
     docker_registry_endpoint,
@@ -42,6 +43,74 @@ def _save_json(path: str | None, payload: dict) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _transcript_lines(entry: dict) -> list[str]:
+    """Return the lines of a step that are worth showing.
+
+    The result lines of a command describe what the cluster did, and the
+    error lines describe what went wrong. Both are shown when the step
+    failed, when the command returned a non-zero code that was accepted,
+    or when the step is the one whose result matters.
+    """
+    failed = entry.get("returncode", 0) != 0
+    accepted_code = entry.get("exit_code", 0) not in (0, None)
+    if not (failed or accepted_code or entry.get("show_output")):
+        return []
+    lines: list[str] = []
+    for stream in ("stdout", "stderr"):
+        text = str(entry.get(stream) or "").strip()
+        if text:
+            lines.extend(text.splitlines())
+    return lines[:12]
+
+
+def _remediation_command(action, job_path: str, plan_path: str) -> list[str]:
+    """Return the copy-pasteable command that applies one action.
+
+    The identifier of an action carries a hash, so it is never typed by hand:
+    the whole command is printed and can be copied as it is.
+    """
+    return [
+        f"deploy-agent remediate --job {job_path} --plan {plan_path} \\",
+        f'  --action {action.id} --approver "$USER"',
+    ]
+
+
+def _print_remediation_commands(result, args) -> None:
+    """Print the command that applies every proposed remediation."""
+    actions = getattr(result, "remediation", []) or []
+    if not actions:
+        return
+    plan_path = args.plan or "<the plan file>"
+    print("", file=sys.stderr)
+    print("  a remediation is proposed. It needs an explicit approval:", file=sys.stderr)
+    for action in actions:
+        print(f"    {action.id}", file=sys.stderr)
+        print(f"      {action.description} (risk {action.risk})", file=sys.stderr)
+        for line in _remediation_command(action, args.job, plan_path):
+            print(f"      {line}", file=sys.stderr)
+        print("", file=sys.stderr)
+
+
+def _print_available_actions(job, args) -> None:
+    """Print every action the job knows, with the command that applies it."""
+    if not job.remediation:
+        print("  the job carries no remediation actions.", file=sys.stderr)
+        print(
+            "  run 'deploy-agent observe --job <the job file> --plan <the plan file>'"
+            " first, so the findings and their actions are recorded.",
+            file=sys.stderr,
+        )
+        return
+    plan_path = args.plan or "<the plan file>"
+    print("  the available actions are:", file=sys.stderr)
+    for action in job.remediation:
+        print(f"    {action.id}", file=sys.stderr)
+        print(f"      {action.description} (risk {action.risk})", file=sys.stderr)
+        for line in _remediation_command(action, args.job, plan_path):
+            print(f"      {line}", file=sys.stderr)
+        print("", file=sys.stderr)
 
 
 def _add_env_file_option(parser: argparse.ArgumentParser) -> None:
@@ -116,9 +185,21 @@ def build_parser() -> argparse.ArgumentParser:
     remediate = sub.add_parser("remediate", help="apply one approved remediation action")
     remediate.add_argument("--job", required=True)
     remediate.add_argument("--plan", default="", help="plan file the job was built from")
-    remediate.add_argument("--action", required=True)
-    remediate.add_argument("--approver", required=True)
-    remediate.add_argument("--output", default="")
+    remediate.add_argument(
+        "--action",
+        default="",
+        help=(
+            "identifier of the action to apply, for example"
+            " out_of_memory-ab12cd34ef-increase_memory_limit. The kind of the"
+            " action, for example increase_memory_limit, is accepted as well."
+        ),
+    )
+    remediate.add_argument("--approver", required=True, help="name of the person who approves")
+    remediate.add_argument(
+        "--output",
+        default="",
+        help="write the job record to this file (default: the job file)",
+    )
     _add_env_file_option(remediate)
 
     repo = sub.add_parser("repo-create", help="create a repository in a Bitbucket Cloud workspace")
@@ -195,6 +276,12 @@ def build_parser() -> argparse.ArgumentParser:
     local.add_argument("--port", type=int, default=8080, help="local port of the port forward")
     local.add_argument(
         "--dry-run", action="store_true", help="print the commands without running them"
+    )
+    local.add_argument(
+        "--rollout-timeout",
+        type=int,
+        default=180,
+        help="seconds to wait for the rollout before the step is a failure",
     )
     _add_env_file_option(local)
 
@@ -525,6 +612,7 @@ def _local_deploy(args, settings, agent) -> int:
         cluster=args.cluster,
         context=context,
         registry=request.image_registry,
+        rollout_timeout=args.rollout_timeout,
     )
 
     print(f"Local deployment of {service}")
@@ -547,8 +635,13 @@ def _local_deploy(args, settings, agent) -> int:
         state = "ok" if entry["returncode"] == 0 else "failed"
         print(f"  {index}. {entry['purpose']}: {state}")
         print(f"     {entry['command']}")
-        if entry["returncode"] != 0 and entry["output"]:
-            print(f"     {entry['output'][:300]}")
+        for line in _transcript_lines(entry):
+            print(f"     {line}")
+        if entry["returncode"] == 0 and entry.get("exit_code", 0) not in (0, None):
+            print(
+                "     the command exited with a non-zero code, but the result was"
+                " accepted"
+            )
     print()
 
     # The job is written even when the deployment failed: the observation
@@ -660,6 +753,7 @@ def _dispatch(
         agent.propose_remediation(result)
         _save_json(args.output, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
+        _print_remediation_commands(result, args)
         return 0
 
     if args.command == "remediate":
@@ -670,8 +764,14 @@ def _dispatch(
         agent = _agent_for(settings, str(job.extra.get("context", "")))
         if args.plan:
             agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
-        result = agent.remediate(job, args.action, args.approver)
-        _save_json(args.output, result.model_dump())
+        try:
+            action = agent.resolve_action(job, args.action)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            _print_available_actions(job, args)
+            return 2
+        result = agent.remediate(job, action.id, args.approver)
+        _save_json(args.output or args.job, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
         return 0
 
@@ -816,6 +916,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error.message}", file=sys.stderr)
         if error.hint:
             print(f"hint: {error.hint}", file=sys.stderr)
+        return 2
+    except KubernetesError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    except PermissionError as error:
+        print(f"error: {error}", file=sys.stderr)
         return 2
 
 

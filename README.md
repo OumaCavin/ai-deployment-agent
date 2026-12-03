@@ -296,13 +296,23 @@ Local deployment of hello-world
   2. push the image to the registry: ok
   3. create the namespace: ok
   4. apply the manifests: ok
-  5. wait for the rollout: ok
+     deployment.apps/hello-world configured
+     service/hello-world unchanged
+  5. read back the memory limit: ok
+     512Mi
+  6. wait for the rollout: ok
 
 The workload is running. Reach it with a port forward:
 
   kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
   then open http://localhost:8080
 ```
+
+The apply step reports one line per resource. A resource that was already in
+the desired state is reported as unchanged, and that is not a failure: the
+step only fails when the cluster answers with an error. The read back step
+shows the memory limit the cluster really holds, so a manifest that never
+reached the cluster cannot pass unnoticed.
 
 ### 6. Read the endpoint
 
@@ -340,9 +350,10 @@ deploy-agent local-deploy --plan broken.json --cluster kind-deploy-agent --outpu
 deploy-agent observe --job job.json --plan broken.json --output job.json
 ```
 
-The rollout never completes, so the deployment is reported as failed, and the
-job is still written. The observation reports the out of memory finding and
-the actions that would fix it:
+The rollout of a broken workload never completes, so the deployment is
+reported as failed and the job is still written. Use --rollout-timeout 60 to
+wait less. The observation reports the out of memory finding and the
+actions that would fix it:
 
 ```text
 "findings": [
@@ -357,17 +368,42 @@ the actions that would fix it:
 ]
 ```
 
+The identifier of an action carries a hash, so it is never typed by hand. The
+observation prints the whole command, and it can be copied as it is:
+
+```text
+  a remediation is proposed. It needs an explicit approval:
+    out_of_memory-c98f39b202-increase_memory_limit
+      Raise the memory limit of hello-world to 1Gi and the memory request to 512Mi. (risk medium)
+      deploy-agent remediate --job job.json --plan broken.json \
+        --action out_of_memory-c98f39b202-increase_memory_limit --approver "$USER"
+```
+
 A remediation runs only with an explicit approver, and the action is written
 to the audit log:
 
 ```bash
 deploy-agent remediate --job job.json --plan broken.json \
-  --action out_of_memory-<hash>-increase_memory_limit --approver cavin.otieno
+  --action out_of_memory-c98f39b202-increase_memory_limit --approver "$USER"
 ```
 
 ```text
-{"event": "remediation.applied", "approver": "cavin.otieno", "kind": "increase_memory_limit"}
+{"event": "remediation.applied", "approver": "cavin", "kind": "increase_memory_limit"}
 ```
+
+The kind of the action works as well, so the hash never has to be copied:
+
+```bash
+deploy-agent remediate --job job.json --plan broken.json \
+  --action increase_memory_limit --approver cavin.otieno
+```
+
+An unknown action prints the available ones instead of a traceback, and the
+job record is updated in place when no --output is given.
+
+The agent refuses to change anything while DEPLOY_AGENT_DRY_RUN is set, so
+the environment file needs DEPLOY_AGENT_DRY_RUN=false before a remediation.
+Run "deploy-agent doctor" to see which mode the agent is in.
 
 ### 8. What Azure DevOps adds
 
