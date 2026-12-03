@@ -89,6 +89,11 @@ class DeploymentAgent:
         return self._bitbucket is not None
 
     @property
+    def bitbucket(self) -> BitbucketClient | None:
+        """The Bitbucket client, when it is configured."""
+        return self._bitbucket
+
+    @property
     def azure_devops_configured(self) -> bool:
         """Whether Azure DevOps credentials are available."""
         return self._ado is not None

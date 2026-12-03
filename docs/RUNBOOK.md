@@ -3,20 +3,38 @@
 ## Local cluster
 
 A local cluster is the fastest way to validate the deployment half of the
-loop.
+loop. No cloud account and no registry are needed: the agent builds the image
+on the machine, loads it into the cluster and applies the same manifests the
+Azure DevOps pipeline would consume.
 
 ```bash
-kind create cluster --name deploy-agent
+kind create cluster --name kind-deploy-agent
 kubectl config use-context kind-deploy-agent
-kubectl create namespace apps
 ```
 
-The ingress controller is optional. Without it the agent still reports the
-workload status, and the endpoint is read through a port forward:
+Then plan and deploy:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --host app.example.com --output plan.json
+
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
+```
+
+The command clones the source, builds the generated container file, loads the
+image into the cluster so the node never has to pull it, applies the manifests
+and waits for the rollout. Add --dry-run to see the exact commands without
+running them.
+
+A kind cluster has no ingress controller, so the endpoint is read through a
+port forward:
 
 ```bash
 kubectl port-forward service/hello-world -n apps 8080:80
 ```
+
+Then open http://localhost:8080.
 
 ## Portal
 
@@ -150,6 +168,20 @@ deploy-agent repo-create --repository deployment-workspace --workspace oumacavin
 
 Accepted when `deploy-agent service-connection-list` shows the three
 connections.
+
+### Reaching a local cluster from the pipeline
+
+An Azure DevOps hosted agent cannot reach a kind cluster on a laptop. Two
+options close that gap without a cloud subscription:
+
+- Run a self-hosted agent on the machine that holds the cluster and point the
+  pipeline at it. The pipeline then reaches kind and a local registry.
+- Keep the pipeline on the hosted agent and deploy to a cluster that is
+  reachable from the internet, for example AKS.
+
+With a local registry the container registry connection points at
+http://localhost:5000, and the pipeline pushes the image there before the
+deployment stage applies the manifests.
 
 ## Publish, execute, observe
 

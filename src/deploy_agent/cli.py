@@ -6,12 +6,14 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from .config import Settings
 from .envfile import find_env_file, load_env_file
 from .errors import ConfigurationError
 from .integrations.azure_devops import AzureDevOpsError
+from .integrations.bitbucket import parse_repository_reference
 from .integrations.service_connections import (
     bitbucket_endpoint,
     docker_registry_endpoint,
@@ -169,6 +171,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(connection)
 
+    local = sub.add_parser(
+        "local-deploy",
+        help="build the image, load it into a local cluster and apply the manifests",
+    )
+    local.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    local.add_argument("--cluster", default="kind-deploy-agent", help="name of the local cluster")
+    local.add_argument("--namespace", default="", help="target namespace")
+    local.add_argument("--context", default="", help="kubeconfig context")
+    local.add_argument("--port", type=int, default=8080, help="local port of the port forward")
+    local.add_argument(
+        "--dry-run", action="store_true", help="print the commands without running them"
+    )
+    _add_env_file_option(local)
+
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
 
@@ -310,6 +326,127 @@ def _build_service_connection(args: argparse.Namespace) -> dict:
             ),
         )
     return bitbucket_endpoint(name=args.name, email=email, api_token=token)
+
+
+def _source_root(plan, agent) -> Path:
+    """Return a checkout of the application source the plan was built from."""
+    request = plan.request
+    if request.repository.provider == "local":
+        return Path(request.repository.url).resolve()
+    client = agent.bitbucket
+    if client is None:
+        raise ConfigurationError(
+            "Bitbucket credentials are not configured",
+            hint=(
+                "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next to the"
+                " command, then retry."
+            ),
+        )
+    workspace, repository = parse_repository_reference(request.repository.url)
+    target = Path(tempfile.mkdtemp(prefix="deploy-agent-source-"))
+    return client.clone_repository(
+        request.repository.branch,
+        target / "source",
+        workspace=workspace,
+        repository_slug=repository,
+    )
+
+
+def _image_reference(plan) -> str:
+    """Read the image reference out of the generated deployment manifest."""
+    import yaml
+
+    manifest = plan.artifacts.manifests.get("k8s/deployment.yaml", "")
+    try:
+        document = yaml.safe_load(manifest) or {}
+    except yaml.YAMLError:
+        return ""
+    containers = (
+        document.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+    )
+    if containers:
+        return str(containers[0].get("image", ""))
+    return ""
+
+
+def _local_deploy(args, settings, agent) -> int:
+    """Build the image, load it into a local cluster and apply the manifests."""
+    from .local import local_steps, port_forward_command, run_steps
+    from .models import DeploymentPlan
+
+    plan = DeploymentPlan.model_validate(_load_json(args.plan))
+    request = plan.request
+    namespace = args.namespace or request.namespace
+    service = request.service_name
+    context = args.context or settings.kubernetes.context
+    image = _image_reference(plan)
+    if not image:
+        raise ConfigurationError(
+            "the plan carries no image reference",
+            hint="Regenerate the plan with 'deploy-agent plan' and try again.",
+        )
+
+    source_root = _source_root(plan, agent)
+    dockerfile = source_root / "Dockerfile.agent"
+    dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
+
+    work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-local-"))
+    agent.publish(plan, work_dir)
+    manifests = work_dir / "k8s"
+
+    steps = local_steps(
+        image=image,
+        source_root=source_root,
+        dockerfile=dockerfile,
+        manifests=manifests,
+        namespace=namespace,
+        service=service,
+        cluster=args.cluster,
+        context=context,
+    )
+
+    print(f"Local deployment of {service}")
+    print()
+    print(f"  image      : {image}")
+    print(f"  namespace  : {namespace}")
+    print(f"  cluster    : {args.cluster}")
+    print(f"  source     : {source_root}")
+    print()
+
+    if args.dry_run:
+        for index, step in enumerate(steps, start=1):
+            print(f"  {index}. {step.purpose}: {' '.join(step.command)}")
+        print()
+        print("Dry run, nothing was executed.")
+        return 0
+
+    transcript, failures = run_steps(steps)
+    for index, entry in enumerate(transcript, start=1):
+        state = "ok" if entry["returncode"] == 0 else "failed"
+        print(f"  {index}. {entry['purpose']}: {state}")
+        print(f"     {entry['command']}")
+        if entry["returncode"] != 0 and entry["output"]:
+            print(f"     {entry['output'][:300]}")
+    print()
+
+    if failures:
+        for failure in failures:
+            print(f"error: {failure}")
+        if any("load the image" in failure for failure in failures):
+            print(
+                "hint: create the cluster first with 'kind create cluster --name"
+                f" {args.cluster}'"
+            )
+        return 1
+
+    forward = port_forward_command(
+        service=service, namespace=namespace, port=args.port, context=context
+    )
+    print("The workload is running. Reach it with a port forward:")
+    print()
+    print(f"  {forward}")
+    print(f"  then open http://localhost:{args.port}")
+    return 0
 
 
 def _dispatch(
@@ -490,6 +627,9 @@ def _dispatch(
             )
         )
         return 0
+
+    if args.command == "local-deploy":
+        return _local_deploy(args, settings, agent)
 
     if args.command == "doctor":
         return _doctor(settings, agent, env_file)

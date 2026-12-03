@@ -124,6 +124,14 @@ deploy-agent plan \
   --output plan.json
 ```
 
+Validate the whole loop locally, without a cloud account. The agent builds
+the image, loads it into a kind cluster and applies the generated manifests:
+
+```bash
+kind create cluster --name kind-deploy-agent
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
+```
+
 Publish the generated artifacts into a workspace repository checkout, then
 execute the pipeline under an approval:
 

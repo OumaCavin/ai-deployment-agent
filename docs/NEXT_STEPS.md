@@ -79,14 +79,19 @@ a finding with a proposed action instead of a silent no-op.
 
 ## 5. Local cluster path
 
-Owner: anyone with Docker. About 15 minutes, no cloud account needed.
+Owner: anyone with Docker. About 15 minutes, no cloud account needed. This is
+the path to take first, because it validates the whole loop before any Azure
+DevOps project exists.
 
 ```bash
-kind create cluster --name deploy-agent
+kind create cluster --name kind-deploy-agent
 kubectl config use-context kind-deploy-agent
-kubectl create namespace apps
-kubectl apply -f ../deployment-workspace/k8s/deployment.yaml
-kubectl apply -f ../deployment-workspace/k8s/service.yaml
+
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --host app.example.com --output plan.json
+
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
 kubectl port-forward service/hello-world -n apps 8080:80
 ```
 
