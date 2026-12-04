@@ -46,6 +46,7 @@ class StackSpec(BaseModel):
     install_command: str = ""
     build_stage_command: str = ""
     manifest_files: list[str] = Field(default_factory=list)
+    runtime_note: str = ""
 
 
 class RepositoryRef(BaseModel):
@@ -87,6 +88,8 @@ class DeploymentRequest(BaseModel):
     service_connections: ServiceConnectionRefs = Field(default_factory=ServiceConnectionRefs)
     live_url_host: str = ""
     workspace_path: str = ""
+    kubeconfig: str = ""
+    context: str = ""
 
     @property
     def workspace_folder(self) -> str:

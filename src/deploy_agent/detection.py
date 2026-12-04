@@ -193,15 +193,18 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             "",
         )
         assembly = Path(project).stem if project else "app"
+        target = _dotnet_target(contents)
+        dotnet_version, dotnet_note = _dotnet_image_version(target)
         return StackSpec(
             language="dotnet",
             framework=_dotnet_framework(names),
-            runtime_version=_dotnet_version(contents),
+            runtime_version=target or f"net{dotnet_version}",
             package_manager="nuget",
             port=detect_port(contents) or _DEFAULT_PORTS["dotnet"],
             build_command="dotnet publish -c Release -o /app",
             start_command=f"dotnet {assembly}.dll",
-            base_image="mcr.microsoft.com/dotnet/sdk:8.0",
+            base_image=f"mcr.microsoft.com/dotnet/sdk:{dotnet_version}",
+            runtime_note=dotnet_note,
             evidence=evidence,
             confidence="high",
             build_stage_command="dotnet publish -c Release -o /app",
@@ -233,9 +236,10 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         install_command = _node_install_command(package_manager, has_lockfile)
         has_build_script = "build" in package.get("scripts", {})
         build_stage_command = _NODE_BUILD_COMMANDS[package_manager] if has_build_script else ""
+        node_version, node_note = _node_version(package)
         return StackSpec(
             language="node",
-            runtime_version=str(package.get("engines", {}).get("node", "")) or "20",
+            runtime_version=node_version,
             framework=framework,
             package_manager=package_manager,
             port=detect_port(contents) or _DEFAULT_PORTS["node"],
@@ -245,7 +249,8 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
                 else f"{install_command} --omit=dev"
             ),
             start_command=_node_start_command(package, package_manager, names),
-            base_image="node:20-alpine",
+            base_image=f"node:{node_version}-alpine",
+            runtime_note=node_note,
             evidence=evidence,
             confidence="high",
             install_command=install_command,
@@ -270,15 +275,17 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             if marker == "pyproject.toml"
             else "pip install --no-cache-dir -r requirements.txt"
         )
+        python_version, python_note = _python_version(contents)
         return StackSpec(
             language="python",
             framework=framework,
-            runtime_version="3.11",
+            runtime_version=python_version,
             package_manager="pip",
             port=detect_port(contents) or _DEFAULT_PORTS["python"],
             build_command=install_command,
             start_command=_python_start_command(framework, names),
-            base_image="python:3.11-slim",
+            base_image=f"python:{python_version}-slim",
+            runtime_note=python_note,
             evidence=[marker],
             confidence="high",
             install_command=install_command,
@@ -287,15 +294,17 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
 
     if "pom.xml" in names:
         artifact = _maven_artifact(contents)
+        java_version, java_note = _java_version(contents)
         return StackSpec(
             language="java",
             framework="maven",
-            runtime_version="17",
+            runtime_version=java_version,
             package_manager="maven",
             port=detect_port(contents) or _DEFAULT_PORTS["java"],
             build_command="mvn -B package -DskipTests",
             start_command=f"java -jar target/{artifact}.jar" if artifact else "",
-            base_image="eclipse-temurin:17-jdk",
+            base_image=f"eclipse-temurin:{java_version}-jdk",
+            runtime_note=java_note,
             evidence=["pom.xml"],
             confidence="high",
             install_command="mvn -B dependency:go-offline",
@@ -305,15 +314,17 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
 
     if "build.gradle" in names or "build.gradle.kts" in names:
         project = _gradle_project_name(contents)
+        java_version, java_note = _java_version(contents)
         return StackSpec(
             language="java",
             framework="gradle",
-            runtime_version="17",
+            runtime_version=java_version,
             package_manager="gradle",
             port=detect_port(contents) or _DEFAULT_PORTS["java"],
             build_command="./gradlew build -x test",
             start_command=f"java -jar build/libs/{project}.jar" if project else "",
-            base_image="eclipse-temurin:17-jdk",
+            base_image=f"eclipse-temurin:{java_version}-jdk",
+            runtime_note=java_note,
             evidence=["build.gradle"],
             confidence="high",
             build_stage_command="./gradlew build -x test",
@@ -321,15 +332,17 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         )
 
     if "go.mod" in names:
+        go_version, go_note = _go_version(contents)
         return StackSpec(
             language="go",
             framework="go",
-            runtime_version="1.22",
+            runtime_version=go_version,
             package_manager="go",
             port=detect_port(contents) or _DEFAULT_PORTS["go"],
             build_command="go build -o /app/server ./...",
             start_command="/app/server",
-            base_image="golang:1.22",
+            base_image=f"golang:{go_version}",
+            runtime_note=go_note,
             evidence=["go.mod"],
             confidence="high",
             install_command="go mod download",
@@ -392,6 +405,195 @@ def _dotnet_version(contents: Mapping[str, str]) -> str:
             if match:
                 return match.group(1)
     return "8.0"
+
+
+# The versions that have an image the agent may use. A project that asks
+# for a version outside the table gets the nearest one inside it, and
+# the plan says which version the image carries and why.
+_NODE_IMAGE_VERSIONS = ("20", "22", "24")
+_PYTHON_IMAGE_VERSIONS = ("3.9", "3.10", "3.11", "3.12", "3.13")
+_JAVA_IMAGE_VERSIONS = ("8", "11", "17", "21")
+_GO_IMAGE_VERSIONS = ("1.21", "1.22", "1.23", "1.24")
+_DOTNET_IMAGE_VERSIONS = ("6.0", "7.0", "8.0", "9.0")
+
+
+def _nearest_version(requested: str, table: Sequence[str], default: str) -> tuple[str, str]:
+    """Return the image version for a requested version.
+
+    The smallest version of the table that is not older than the one the
+    project asks for is used, so the image can run the project. When the
+    requested version is outside the table, the note says so.
+    """
+    if not requested:
+        return default, ""
+    if requested in table:
+        return requested, ""
+    for version in table:
+        if _version_key(version) >= _version_key(requested):
+            return version, (
+                f"the project asks for {requested}, the image carries {version}"
+            )
+    return table[-1], (
+        f"the project asks for {requested}, the image carries {table[-1]}, which is"
+        " the newest one the agent uses"
+    )
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    """Return a comparable form of a version."""
+    parts = []
+    for piece in str(version).split("."):
+        try:
+            parts.append(int(piece))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
+
+
+def _node_version(
+    package: Mapping[str, object], default: str = "20"
+) -> tuple[str, str]:
+    """Return the node version the image has to carry.
+
+    The declared range is a minimum, so the image has to be at least
+    that version. A project that asks for an old version still gets an
+    image that is maintained.
+    """
+    engines = package.get("engines") or {}
+    if not isinstance(engines, Mapping):
+        return default, ""
+    raw = str(engines.get("node", "") or "")
+    match = re.search(r"(\d+)", raw)
+    if not match:
+        return default, ""
+    version, note = _nearest_version(match.group(1), _NODE_IMAGE_VERSIONS, default)
+    if note:
+        note = f"the project asks for node {raw} and the image carries {version}"
+    return version, note
+
+
+def _python_version(
+    contents: Mapping[str, str], default: str = "3.11"
+) -> tuple[str, str]:
+    """Return the python version the image has to carry."""
+    text = _read_text(contents, "pyproject.toml")
+    match = re.search(r"requires-python\s*=\s*[\"\']([^\"\']+)[\"\']", text)
+    if not match:
+        return default, ""
+    found = re.search(r"(\d+)\.(\d+)", match.group(1))
+    if not found:
+        return default, ""
+    requested = f"{found.group(1)}.{found.group(2)}"
+    return _nearest_version(requested, _PYTHON_IMAGE_VERSIONS, default)
+
+
+def _java_version(
+    contents: Mapping[str, str], default: str = "17"
+) -> tuple[str, str]:
+    """Return the java version the project builds for."""
+    text = _read_text(contents, "pom.xml")
+    for pattern in (
+        r"<maven\.compiler\.source>(\d+)</maven\.compiler\.source>",
+        r"<maven\.compiler\.release>(\d+)</maven\.compiler\.release>",
+        r"<release>(\d+)</release>",
+        r"<source>(\d+)</source>",
+        r"<target>(\d+)</target>",
+    ):
+        match = re.search(pattern, text)
+        if match:
+            return _nearest_version(match.group(1), _JAVA_IMAGE_VERSIONS, default)
+    return default, ""
+
+
+def _go_version(
+    contents: Mapping[str, str], default: str = "1.22"
+) -> tuple[str, str]:
+    """Return the go version the module asks for."""
+    text = _read_text(contents, "go.mod")
+    match = re.search(r"^go\s+(\d+\.\d+)", text, re.M)
+    if match:
+        return _nearest_version(match.group(1), _GO_IMAGE_VERSIONS, default)
+    return default, ""
+
+
+def _dotnet_target(contents: Mapping[str, str]) -> str:
+    """Return the framework the project targets, as it is written.
+
+    A repository may hold several projects. The application is the one a
+    container can run, so a project that targets a supported framework
+    is preferred over a library.
+    """
+    targets: list[str] = []
+    for name, text in contents.items():
+        if not name.lower().endswith((".csproj", ".fsproj")):
+            continue
+        for pattern in (
+            r"<TargetFramework>([^<]+)</TargetFramework>",
+            r"<TargetFrameworks>([^<]+)</TargetFrameworks>",
+        ):
+            match = re.search(pattern, text, re.I)
+            if not match:
+                continue
+            for part in match.group(1).split(";"):
+                if part.strip():
+                    targets.append(part.strip())
+            break
+    if not targets:
+        return ""
+    for target in targets:
+        lowered = target.lower()
+        if lowered.startswith("netstandard"):
+            continue
+        match = re.match(r"net(\d+)(?:\.(\d+))?", lowered)
+        if match and int(match.group(1)) >= 5:
+            return target
+    return targets[0]
+
+
+def _dotnet_image_version(
+    target: str, default: str = "8.0"
+) -> tuple[str, str]:
+    """Return the version of the image that runs the target framework.
+
+    The .NET Framework and the standard library do not run in a Linux
+    container, and the versions that are out of support have no image
+    the agent should use, so the project gets the default image and a
+    note that says why.
+    """
+    if not target:
+        return default, ""
+    lowered = target.lower()
+    if lowered.startswith("netstandard"):
+        return default, (
+            f"the project targets {target}, which is a library and not an"
+            f" application; the image carries .NET {default}"
+        )
+    match = re.match(r"net(coreapp)?(\d+)(?:\.(\d+))?", lowered)
+    if not match:
+        return default, ""
+    digits = match.group(2)
+    minor = match.group(3)
+    if match.group(1):
+        return default, (
+            f"the project targets {target}, which is out of support; the image"
+            f" carries .NET {default}"
+        )
+    if minor is None and len(digits) > 1 and digits[0] == "4":
+        # net46, net472, net48: the .NET Framework, where the first
+        # digit is the major version.
+        return default, (
+            f"the project targets {target}, which is the .NET Framework and does"
+            f" not run in a Linux container; the image carries .NET {default}"
+        )
+    major = int(digits)
+    minor = int(minor or 0)
+    if major < 5:
+        return default, (
+            f"the project targets {target}, which is out of support; the image"
+            f" carries .NET {default}"
+        )
+    requested = f"{major}.{minor}" if minor else f"{major}.0"
+    return _nearest_version(requested, _DOTNET_IMAGE_VERSIONS, default)
 
 
 def _read_text(contents: Mapping[str, str], name: str) -> str:

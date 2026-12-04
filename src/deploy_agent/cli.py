@@ -177,6 +177,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--host", default="", help="public host name for the ingress")
     plan.add_argument(
+        "--kubeconfig",
+        default="",
+        help="path of the kubeconfig of the target cluster",
+    )
+    plan.add_argument(
+        "--context",
+        default="",
+        help="kubeconfig context of the target cluster",
+    )
+    plan.add_argument(
         "--target-environment",
         default="",
         help="name of the target environment (default: the ENVIRONMENT variable)",
@@ -219,6 +229,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="plan file the job was built from, needed to find the target workload",
     )
     observe.add_argument("--output", default="")
+    observe.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    observe.add_argument(
+        "--log-tail",
+        type=int,
+        default=500,
+        help="number of log lines the observation reads",
+    )
     _add_env_file_option(observe)
 
     remediate = sub.add_parser("remediate", help="apply one approved remediation action")
@@ -335,6 +356,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     local.add_argument("--namespace", default="", help="target namespace")
     local.add_argument("--context", default="", help="kubeconfig context")
+    local.add_argument(
+        "--kubeconfig",
+        default="",
+        help="path of the kubeconfig of the target cluster",
+    )
     local.add_argument(
         "--token-env",
         default="",
@@ -921,7 +947,12 @@ def _local_deploy(args, settings, agent) -> int:
     service = request.service_name
     cluster = args.cluster or settings.local.cluster
     port = args.port or settings.local.port
-    context = _resolve_context(agent, settings, args.context)
+    kubeconfig = args.kubeconfig or request.kubeconfig or settings.local.kubeconfig or ""
+    context = _resolve_context(
+        agent.bound_to(context=args.context or request.context, kubeconfig=kubeconfig),
+        settings,
+        args.context or request.context,
+    )
     image = _image_reference(plan)
     if not image:
         raise ConfigurationError(
@@ -1112,6 +1143,8 @@ def _dispatch(
             or (settings.local.registry if args.target == "local" else ""),
             live_url_host=args.host,
             target_environment=args.target_environment or settings.target_environment,
+            kubeconfig=args.kubeconfig,
+            context=args.context,
             workspace_repository=(
                 RepositoryRef(provider="local", url=workspace) if workspace else None
             ),
@@ -1161,9 +1194,15 @@ def _dispatch(
             str(job.extra.get("context", "")),
             str(job.extra.get("kubeconfig", "")),
         )
+        plan = None
         if args.plan:
-            agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
-        result = agent.observe(job)
+            plan = DeploymentPlan.model_validate(_load_json(args.plan))
+            agent.register_plan(plan)
+        result = agent.observe(
+            job,
+            _token_from(args.token_env, plan.request.repository.provider) if plan else "",
+            log_tail=args.log_tail,
+        )
         agent.propose_remediation(result)
         _save_json(args.output, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))

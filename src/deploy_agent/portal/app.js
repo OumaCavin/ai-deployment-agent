@@ -1,5 +1,24 @@
 const state = { planId: null, jobId: null, provider: "auto" };
 
+async function loadPrompts() {
+  try {
+    const result = await get("/api/prompts");
+    const lines = [];
+    Object.entries(result.prompts || {}).forEach(([name, prompt]) => {
+      lines.push(name + " - " + prompt.purpose);
+      lines.push("used by: " + prompt.used_by);
+      lines.push(prompt.system);
+      lines.push("instruction: " + prompt.instruction);
+      lines.push("");
+    });
+    promptsOutput.textContent = lines.join("\n");
+  } catch (error) {
+    promptsOutput.textContent = "the prompts could not be read: " + error.message;
+  }
+}
+
+loadPrompts();
+
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
 const findingsOutput = document.getElementById("findings-output");
@@ -10,6 +29,7 @@ const observeButton = document.getElementById("observe-button");
 const tokenInput = document.getElementById("portal-token");
 const checkButton = document.getElementById("check-button");
 const checkOutput = document.getElementById("check-output");
+const promptsOutput = document.getElementById("prompts-output");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -108,6 +128,8 @@ planForm.addEventListener("submit", async (event) => {
       ? { provider: "local", url: value(planForm, "workspaceRepo"), branch: "main" }
       : null,
     workspace_path: value(planForm, "workspacePath"),
+    kubeconfig: value(planForm, "kubeconfig"),
+    context: value(planForm, "context"),
     service_connections: {
       source: value(planForm, "sourceEndpoint"),
       registry: value(planForm, "registryEndpoint"),

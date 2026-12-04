@@ -145,6 +145,11 @@ approver identity is recorded on the job and in the audit log.
 
 ## Artifact topology
 
+What the agent writes is Infrastructure as Code: the container file, the
+pipeline and the manifests are generated, reviewed and committed like any
+other code. They are the artefacts of a deployment, and they are read by a
+reviewer before a pipeline is created.
+
 The application source stays where the developers keep it, in the oumacavin
 Bitbucket Cloud workspace. The generated artifacts live in a deployment
 workspace repository that the platform team owns. That repository may sit in

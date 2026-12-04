@@ -57,6 +57,19 @@ def test_the_api_asks_for_the_token_when_one_is_set(tmp_path, sample_app):
     assert accepted.status_code == 200
 
 
+def test_the_prompts_of_the_agent_are_readable(tmp_path, sample_app):
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.get("/api/prompts")
+
+    assert response.status_code == 200
+    prompts = response.json()["prompts"]
+    assert "troubleshooting" in prompts
+    assert "Kubernetes troubleshooting assistant" in prompts["troubleshooting"]["system"]
+    assert prompts["troubleshooting"]["used_by"]
+
+
 def test_plan_endpoint_returns_generated_artifacts(tmp_path, sample_app):
     ado = FakeAzureDevOps()
     app = create_app()

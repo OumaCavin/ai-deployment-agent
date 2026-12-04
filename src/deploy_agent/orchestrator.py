@@ -26,7 +26,13 @@ from .config import (
 )
 
 from .detection import detect_stack
-from .diagnosis import build_actions, classify, extract_error_lines
+from .diagnosis import (
+    build_actions,
+    classify,
+    extract_code_references,
+    extract_error_lines,
+    finding_id,
+)
 from .errors import ConfigurationError
 from .generators import (
     render_dockerfile,
@@ -50,6 +56,7 @@ from .repositories import (
     RepositoryReference,
     parse_repository_url,
 )
+from .prompts import TROUBLESHOOTING_INSTRUCTION, TROUBLESHOOTING_SYSTEM
 from .models import (
     DeploymentJob,
     DeploymentPlan,
@@ -518,8 +525,16 @@ class DeploymentAgent:
 
     # -- observation ------------------------------------------------------
 
-    def observe(self, job: DeploymentJob) -> DeploymentJob:
-        """Collect cluster signals and attach diagnosed findings."""
+    def observe(
+        self, job: DeploymentJob, token: str = "", log_tail: int = 500
+    ) -> DeploymentJob:
+        """Collect cluster signals and attach diagnosed findings.
+
+        The logs of a failing container name the place in the code that
+        failed. When the source of the application can be read, the code
+        around that place is attached to the finding, so the developer
+        sees the origin of the failure and not only the log.
+        """
         if self._kube is None:
             raise RuntimeError("Kubernetes client is not configured")
         plan = self._plan_for(job)
@@ -530,13 +545,33 @@ class DeploymentAgent:
         events = self._kube.events(namespace, selector)
         logs: list[str] = []
         for state in states:
-            logs.append(self._kube.logs(namespace, state["name"], previous=True))
-            logs.append(self._kube.logs(namespace, state["name"]))
+            logs.append(
+                self._kube.logs(namespace, state["name"], previous=True, tail=log_tail)
+            )
+            logs.append(self._kube.logs(namespace, state["name"], tail=log_tail))
 
         findings = classify(states, events, logs)
         for finding in findings:
             finding.evidence.extend(extract_error_lines(logs))
-        advisory = self._advisory_summary(findings, logs)
+
+        sections = self._code_sections(plan, logs, token)
+        if sections:
+            findings.append(
+                Finding(
+                    id=finding_id("code_origin", sections[0]),
+                    signature="code_origin",
+                    severity="warning",
+                    summary=(
+                        "The logs name the place the failure starts. The code around"
+                        " it is attached to this finding, and the advisory step"
+                        " names the change that would fix it."
+                    ),
+                    evidence=sections,
+                    proposed_actions=[],
+                    status="open",
+                )
+            )
+        advisory = self._advisory_summary(findings, logs, sections)
         if advisory:
             findings.append(
                 Finding(
@@ -930,6 +965,8 @@ class DeploymentAgent:
 
         if "__" in artifacts.pipeline_yaml:
             findings.append("pipeline definition still contains unresolved placeholders")
+        if stack.runtime_note:
+            findings.append(stack.runtime_note)
         if stack.confidence == "low":
             findings.append("stack detection is uncertain; confirm the runtime and start command")
         elif not stack.start_command:
@@ -1025,7 +1062,66 @@ class DeploymentAgent:
             return host
         return f"https://{host}"
 
-    def _advisory_summary(self, findings: Sequence[Finding], logs: Sequence[str]) -> str:
+    def _code_sections(
+        self, plan: DeploymentPlan, logs: Sequence[str], token: str = ""
+    ) -> list[str]:
+        """Return the code around the places the logs named.
+
+        The checkout of the plan is gone by the time the workload is
+        observed, so the source is read again for the observation. A
+        source that cannot be read is not an error: the observation
+        reports what the cluster says.
+        """
+        references = extract_code_references(logs)
+        if not references:
+            return []
+        workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-source-"))
+        try:
+            root = self.checkout_source(plan.request, workspace / "source", token)
+        except Exception:  # noqa: BLE001 - the observation continues
+            self._cleanup(workspace)
+            return []
+        try:
+            return self._read_code_sections(root, references)
+        finally:
+            self._cleanup(workspace)
+
+    def _read_code_sections(
+        self, root: Path, references: Sequence[tuple[str, int]]
+    ) -> list[str]:
+        """Return the lines around every place the logs named."""
+        sections: list[str] = []
+        for path, line in references:
+            relative = path
+            for prefix in ("/app/", "./"):
+                if relative.startswith(prefix):
+                    relative = relative[len(prefix) :]
+                    break
+            candidate = root / relative
+            if not candidate.is_file():
+                candidate = root / Path(relative).name
+            if not candidate.is_file():
+                continue
+            try:
+                content = candidate.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            if not content:
+                continue
+            start = max(1, line - 2)
+            end = min(len(content), line + 2)
+            excerpt = "\n".join(
+                f"{number:>4} {content[number - 1]}" for number in range(start, end + 1)
+            )
+            sections.append(f"{relative}:{line}\n{excerpt}")
+        return sections
+
+    def _advisory_summary(
+        self,
+        findings: Sequence[Finding],
+        logs: Sequence[str],
+        code_sections: Sequence[str] = (),
+    ) -> str:
         if not self._llm.available or not findings:
             return ""
         payload = {
@@ -1035,14 +1131,12 @@ class DeploymentAgent:
             ],
             "log_excerpt": "\n".join(str(entry) for entry in logs)[:8000],
         }
+        if code_sections:
+            payload["code"] = list(code_sections)[:3]
         result = self._llm.complete_json(
-            system=(
-                "You are a Kubernetes troubleshooting assistant. Explain the failure in plain "
-                "language for a developer. Do not propose commands and do not change the "
-                "classification of the finding."
-            ),
+            system=TROUBLESHOOTING_SYSTEM,
             payload=payload,
-            instruction="Summarise the likely cause in at most three sentences.",
+            instruction=TROUBLESHOOTING_INSTRUCTION,
         )
         if not result:
             return ""

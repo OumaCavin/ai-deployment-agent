@@ -20,6 +20,7 @@ from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
+from . import prompts
 from .repositories import parse_repository_url
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
@@ -135,6 +136,16 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "bitbucket_configured": agent.bitbucket_configured,
             "llm_available": agent.llm_available,
         }
+
+    @app.get("/api/prompts", dependencies=guard)
+    def list_prompts() -> dict:
+        """Return the predefined prompts of the agent.
+
+        The prompts are reviewed code, and the portal shows them, so a
+        developer sees how the agent is told to answer before the agent
+        answers.
+        """
+        return {"prompts": prompts.as_dict()}
 
     @app.post("/api/repositories/validate", dependencies=guard)
     def validate_repository(payload: RepositoryPayload) -> dict:

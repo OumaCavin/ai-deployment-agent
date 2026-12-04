@@ -55,13 +55,14 @@ def _node_dockerfile(stack: StackSpec) -> str:
     manifest = _copy(stack.manifest_files) if stack.manifest_files else ""
     start = stack.start_command
     command = _command(start)
-    return f"""FROM node:20-alpine AS build
+    image = stack.base_image or "node:20-alpine"
+    return f"""FROM {image} AS build
 WORKDIR /src
 {manifest}
 {install}
 COPY . .
 {build}
-FROM node:20-alpine AS runtime
+FROM {image} AS runtime
 ENV NODE_ENV=production
 ENV PORT={stack.port}
 WORKDIR /app
@@ -77,7 +78,8 @@ def _python_dockerfile(stack: StackSpec) -> str:
     install = f"RUN {stack.install_command}\n" if stack.install_command else ""
     start = stack.start_command
     command = _command(start)
-    return f"""FROM python:3.11-slim
+    image = stack.base_image or "python:3.11-slim"
+    return f"""FROM {image}
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PORT={stack.port}
@@ -94,12 +96,14 @@ EXPOSE {stack.port}
 def _dotnet_dockerfile(stack: StackSpec) -> str:
     publish = stack.build_stage_command or "dotnet publish -c Release -o /app"
     command = _command(stack.start_command)
-    return f"""FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+    sdk_image = stack.base_image or "mcr.microsoft.com/dotnet/sdk:8.0"
+    runtime_image = sdk_image.replace("/sdk:", "/aspnet:")
+    return f"""FROM {sdk_image} AS build
 WORKDIR /src
 COPY . .
 RUN {publish}
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM {runtime_image} AS runtime
 ENV PORT={stack.port}
 ENV ASPNETCORE_URLS=http://+:{stack.port}
 WORKDIR /app
@@ -113,14 +117,15 @@ EXPOSE {stack.port}
 def _java_maven_dockerfile(stack: StackSpec) -> str:
     install = stack.install_command or "mvn -B dependency:go-offline"
     package = stack.build_stage_command or "mvn -B package -DskipTests"
-    return f"""FROM maven:3.9-eclipse-temurin-17 AS build
+    version = stack.runtime_version or "17"
+    return f"""FROM maven:3.9-eclipse-temurin-{version} AS build
 WORKDIR /src
 {_copy(stack.manifest_files or ["pom.xml"])}
 RUN {install}
 COPY . .
 RUN {package}
 
-FROM eclipse-temurin:17-jre AS runtime
+FROM eclipse-temurin:{version}-jre AS runtime
 RUN useradd --create-home --uid 1000 app
 ENV PORT={stack.port}
 WORKDIR /app
@@ -133,12 +138,13 @@ CMD ["sh", "-c", "java -jar app.jar"]
 
 def _java_gradle_dockerfile(stack: StackSpec) -> str:
     build = stack.build_stage_command or "./gradlew build -x test"
-    return f"""FROM gradle:8.7-jdk17 AS build
+    version = stack.runtime_version or "17"
+    return f"""FROM gradle:8.7-jdk{version} AS build
 WORKDIR /src
 COPY . .
 RUN {build}
 
-FROM eclipse-temurin:17-jre AS runtime
+FROM eclipse-temurin:{version}-jre AS runtime
 RUN useradd --create-home --uid 1000 app
 ENV PORT={stack.port}
 WORKDIR /app
@@ -152,7 +158,8 @@ CMD ["sh", "-c", "java -jar app.jar"]
 def _go_dockerfile(stack: StackSpec) -> str:
     install = stack.install_command or "go mod download"
     build = stack.build_stage_command or "CGO_ENABLED=0 GOOS=linux go build -o /app/server ./..."
-    return f"""FROM golang:1.22 AS build
+    version = stack.runtime_version or "1.22"
+    return f"""FROM golang:{version} AS build
 WORKDIR /src
 {_copy(stack.manifest_files or ["go.mod"])}
 RUN {install}

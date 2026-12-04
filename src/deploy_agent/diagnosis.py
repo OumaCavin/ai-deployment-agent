@@ -23,6 +23,15 @@ def _finding_id(signature: str, detail: str) -> str:
     return f"{signature}-{digest}"
 
 
+def finding_id(signature: str, detail: str) -> str:
+    """Return the identifier of a finding.
+
+    The identifier is derived from the signature and the detail, so the
+    same failure carries the same identifier in every run.
+    """
+    return _finding_id(signature, detail)
+
+
 def classify(
     states: Sequence[dict],
     events: Sequence[str],
@@ -173,6 +182,66 @@ def build_actions(
             )
         )
     return actions
+
+
+# The ways a stack trace names the place it failed. The extensions are
+# the ones of the languages the agent detects, so a port in a URL or a
+# timestamp is not read as a place in the code.
+_CODE_EXTENSIONS = (
+    "py",
+    "js",
+    "mjs",
+    "cjs",
+    "jsx",
+    "ts",
+    "tsx",
+    "java",
+    "kt",
+    "cs",
+    "go",
+    "rb",
+    "php",
+    "rs",
+)
+_CODE_FILE = r"[\w./\\-]+\.(?:" + "|".join(_CODE_EXTENSIONS) + r")"
+
+_CODE_REFERENCE_PATTERNS = (
+    # Python: File "/app/main.py", line 42, in handler
+    re.compile(r'File "([^"]+)", line (\d+)'),
+    # Node: at Object.<anonymous> (/app/server.js:12:9)
+    re.compile(r"\((" + _CODE_FILE + r"):(\d+)(?::\d+)?\)"),
+    # .NET: in /app/Program.cs:line 21
+    re.compile(r"in (" + _CODE_FILE + r"):line (\d+)"),
+    # Java and the rest: (Service.java:42)
+    re.compile("(" + _CODE_FILE + r"):(\d+)"),
+)
+
+
+def extract_code_references(
+    logs: Sequence[str], limit: int = 8
+) -> list[tuple[str, int]]:
+    """Return the places in the code that the logs name.
+
+    A stack trace carries the file and the line it failed at. Those are
+    the origins of a failure, and they are what a developer needs to see
+    instead of the whole log.
+    """
+    found: list[tuple[str, int]] = []
+    for entry in logs:
+        for line in str(entry).splitlines():
+            for pattern in _CODE_REFERENCE_PATTERNS:
+                for match in pattern.finditer(line):
+                    path = match.group(1)
+                    try:
+                        number = int(match.group(2))
+                    except ValueError:
+                        continue
+                    if number < 1 or (path, number) in found:
+                        continue
+                    found.append((path, number))
+                    if len(found) >= limit:
+                        return found
+    return found
 
 
 def extract_error_lines(logs: Sequence[str], limit: int = 12) -> list[str]:

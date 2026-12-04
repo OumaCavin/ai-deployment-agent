@@ -14,6 +14,11 @@ Author: Cavin Otieno (OumaCavin)
 
 ## Design stance
 
+What the agent writes is Infrastructure as Code. The container file, the
+pipeline and the manifests are generated, reviewed and committed like any
+other code, and every one of them is checked against the practices of the
+platform before it is published.
+
 The agent is a deterministic artifact compiler with a narrow advisory model
 step, not an autonomous decision maker.
 
@@ -162,6 +167,13 @@ the agent works out the rest:
   carries, so the image never starts an entry point that is not there.
   A repository without a runtime is reported as such, with a finding that
   asks for the runtime, instead of being given a guessed one.
+- The base image carries the version the project asks for: the node range
+  of the `engines` block, the `requires-python` of the project, the target
+  framework of the .NET project, the compiler release of the maven build
+  or the `go` directive of the module. A project that asks for a version
+  that has no image, such as a .NET Framework project, gets the nearest
+  one that runs in a container, and the plan says which version the image
+  carries and why.
 - The credential of a private repository travels with the request. It is read
   from a password field in the portal or from an environment variable on the
   command line, it is used for the check and for the clone, and it never
@@ -588,7 +600,28 @@ pushed to a registry, because the machine pulls it from there. The
 command prints every step before it runs it, and `--dry-run` prints them
 without touching the machine.
 
+## The origin of a failure
+
+The observation of a workload does more than count the restarts. The logs
+of a failing container carry the place the failure starts, and the agent
+reads that place in the source of the application:
+
+```text
+main.py:42
+   40 def handler(request):
+   41     payload = read(request)
+   42     raise ValueError("boom")
+```
+
+The code around it is attached to the finding, and the advisory step names
+the change that would fix the failure. The agent never edits the source of
+the application: it proposes, and a person applies.
+
 ## The advisory language model
+
+The prompts of the agent are reviewed code in `src/deploy_agent/prompts.py`,
+and the portal shows them, so a developer sees how the agent is told to
+answer before the agent answers.
 
 The agent works without a language model. Every artifact it produces comes
 from the deterministic templates, and every cluster change comes from an

@@ -51,3 +51,63 @@ error that appears in a build.
 Each target carries its own configuration and refuses a plan of another one.
 The source of the application, the Bitbucket credentials, the advisory model
 and the dry run switch are shared by the three.
+
+## The requirements of the second review
+
+A second review added sixteen requirements. Most of them were already
+carried by the platform; the ones that were not are marked in the last
+column.
+
+| # | Requirement | Where it lives | What the review changed |
+| --- | --- | --- | --- |
+| 1 | Automate the pipeline, the containerization and the deployment | `orchestrator.py` | nothing |
+| 2 | Read the source without manual parameters | `detection.py` | nothing |
+| 3 | The developer provides the repository and the connection of the cluster | `models.py`, the portal | the kubeconfig and the context are now fields of the request, not only of the environment file |
+| 4 | Generate the container files and the scripts of the language | `generators/dockerfile.py`, `generators/vm.py` | nothing |
+| 5 | Produce pipeline templates, build definitions, deployment scripts and manifests | `generators/` | nothing |
+| 6 | Kubernetes is the primary target | `local.py`, `integrations/kubernetes.py` | nothing |
+| 7 | The portal removes the queue in front of the DevOps team | `portal/` | nothing |
+| 8 | The detection decides the dependencies, the base image and the runtime flags | `detection.py` | the base image now carries the version the project declares, for every language |
+| 9 | The generation of the files is automated Infrastructure as Code | `docs/ARCHITECTURE.md` | the term is named and the artefacts are described as the code they are |
+| 10 | The generated configurations meet the requirements of the platform | `validation.py` | nothing |
+| 11 | The connection of the cluster carries the credentials and the endpoints | `models.py`, `integrations/vm.py` | the connection is a request field, and the machine path states what it carries |
+| 12 | The log analysis correlates the stack traces with the code and proposes the change | `diagnosis.py`, `orchestrator.py` | the observation now reads the code around the place the logs name, and the advisory step names the change |
+| 13 | The portal carries the prompts, the connection parameters and the state | `portal/`, `prompts.py` | the portal shows the predefined prompts of the agent |
+| 14 | Azure DevOps executes the build and releases the image | `generators/pipeline.py` | nothing |
+| 15 | The self-service removes the repetitive provisioning | `docs/RUNBOOK.md` | nothing |
+| 16 | The inspection reads a large log set without manual filtering | `orchestrator.py` | the observation reads five hundred lines by default, and the amount is a parameter |
+| 17 | After the container files, the build definitions reach the engine | `orchestrator.py`: `publish` and `execute` | nothing |
+| 18 | A runtime fix waits for a confirmation | `orchestrator.py`: `remediate` | nothing |
+| 19 | Without guidance the agent follows the standard practices | `generators/` | nothing |
+| 20 | The agent generates its own infrastructure for distinct estates | `orchestrator.py` | nothing |
+| 21 | Between the detection and the deployment the image is built and pushed | `generators/pipeline.py` | nothing |
+| 22 | The build tools are decided from the extensions, the manifests and the syntax | `detection.py` | nothing |
+| 23 | The observability isolates the errors and proposes the update that resolves the downtime | `orchestrator.py`, `prompts.py` | the origin of the failure is named, with the code around it |
+
+## The origin of a failure
+
+The observation of a workload does more than count the restarts. The logs of
+a failing container carry the place the failure starts:
+
+```text
+Traceback (most recent call last):
+  File "/app/main.py", line 42, in handler
+    raise ValueError("boom")
+ValueError: boom
+```
+
+The agent reads that place, looks for the file in the source of the
+application and attaches the code around it to the finding:
+
+```text
+main.py:42
+   40 def handler(request):
+   41     payload = read(request)
+   42     raise ValueError("boom")
+   43 def other():
+```
+
+The advisory step receives that code and names the change that would fix
+the failure. It still never edits the source of the application: the agent
+proposes, and a person applies.
+
