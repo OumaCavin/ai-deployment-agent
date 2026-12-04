@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -288,6 +289,27 @@ def build_parser() -> argparse.ArgumentParser:
     repo.add_argument("--public", action="store_true", help="create a public repository")
     repo.add_argument("--output", default="")
     _add_env_file_option(repo)
+
+    repo_clone = sub.add_parser(
+        "repo-clone", help="clone a repository into a checkout of the workspace"
+    )
+    repo_clone.add_argument("--repo", required=True, help="repository address")
+    repo_clone.add_argument(
+        "--destination", required=True, help="directory the checkout is written to"
+    )
+    repo_clone.add_argument("--branch", default="", help="branch to check out")
+    repo_clone.add_argument(
+        "--provider",
+        default="auto",
+        choices=["auto", "bitbucket", "github"],
+        help="where the source lives (default: read from the address)",
+    )
+    repo_clone.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    _add_env_file_option(repo_clone)
 
     project_list = sub.add_parser("project-list", help="list the projects of the organization")
     _add_env_file_option(project_list)
@@ -604,6 +626,71 @@ def _validate_repository(args, settings: Settings, agent: DeploymentAgent) -> in
     lines.append(f"  access      : no ({outcome['reason']})")
     print("\n".join(lines))
     return 1
+
+
+def _clone_repository(args, settings: Settings) -> int:
+    """Clone a repository into a checkout, with the credential out of the arguments.
+
+    The workspace repository holds the generated artifacts, and it has to be
+    a git checkout before the artifacts can be committed and pushed. The
+    credential travels through an askpass helper, so it reaches neither the
+    address of the clone, nor the arguments of a process, nor the history
+    of the shell.
+    """
+    from .integrations.git import branch_of, clone as git_clone
+
+    provider = _resolve_provider(args.provider, args.repo, settings)
+    try:
+        reference = parse_repository_url(args.repo)
+    except ValueError as error:
+        raise ConfigurationError(
+            f"the repository address could not be read: {error}",
+            hint="Use a Bitbucket Cloud or a GitHub address.",
+        ) from error
+
+    token = _token_from(args.token_env, provider)
+    username = (
+        "x-bitbucket-api-token-auth" if provider == "bitbucket" else "x-access-token"
+    )
+    url = f"https://{reference.clone_host}/{reference.slug}.git"
+    destination = Path(args.destination)
+    result = git_clone(
+        url, args.branch, destination, username=username, token=token
+    )
+    if result.returncode != 0:
+        print(f"error: the clone of {args.repo} failed", file=sys.stderr)
+        for line in (result.stderr or result.stdout or "").splitlines()[:10]:
+            print(f"  {line}", file=sys.stderr)
+        if not token:
+            print(
+                "hint: no credential was found, so a private repository cannot be"
+                " read. Set BITBUCKET_APP_PASSWORD or GITHUB_TOKEN in the"
+                " environment file, or pass --token-env.",
+                file=sys.stderr,
+            )
+        return 1
+
+    _configure_push_credential(destination, username, provider)
+    print(f"cloned {reference.slug} into {destination}")
+    print(f"  branch      : {branch_of(destination) or 'unknown'}")
+    print("  a later push reads the credential from the environment")
+    return 0
+
+
+def _configure_push_credential(destination: Path, username: str, provider: str) -> None:
+    """Let a later push authenticate without a credential in the arguments.
+
+    The helper reads the token from the environment when the push runs, so
+    nothing is written to disk and the shell history holds no secret.
+    """
+    variable = "BITBUCKET_APP_PASSWORD" if provider == "bitbucket" else "GITHUB_TOKEN"
+    helper = f'!f() {{ echo username={username}; echo password="${variable}"; }}; f'
+    subprocess.run(
+        ["git", "-C", str(destination), "config", "credential.helper", helper],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def _machine_detail(settings: Settings) -> str:
@@ -1256,6 +1343,9 @@ def _dispatch(
         _save_json(args.output, created)
         print(json.dumps(created, indent=2))
         return 0
+
+    if args.command == "repo-clone":
+        return _clone_repository(args, settings)
 
     if args.command == "project-list":
         client = _azure_devops_client(settings)

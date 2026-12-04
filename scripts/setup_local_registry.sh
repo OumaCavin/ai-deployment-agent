@@ -122,6 +122,7 @@ echo
 echo "Plan and deploy against it:"
 echo
 echo "    deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \\"
+echo "      --target local \\"
 echo "      --service hello-world --namespace apps --image-repository helloworld \\"
 echo "      --registry localhost:${REGISTRY_PORT} --registry-endpoint local-registry \\"
 echo "      --output plan.json"

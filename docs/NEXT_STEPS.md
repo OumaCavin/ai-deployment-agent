@@ -47,6 +47,8 @@ deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world --provider 
   --registry-endpoint acr-service-connection --cluster-endpoint kubernetes-service-connection \
   --output plan.json
 
+deploy-agent repo-clone --repo https://bitbucket.org/oumacavin/deployment-workspace \
+  --destination ../deployment-workspace
 deploy-agent publish --plan plan.json --destination ../deployment-workspace
 git -C ../deployment-workspace add .
 git -C ../deployment-workspace commit -m "feat(pipeline): add generated deployment pipeline"
@@ -74,7 +76,7 @@ and build identifiers.
 ## 4. Verify the runtime
 
 ```bash
-deploy-agent observe --job job.json --output job.json
+deploy-agent observe --job job.json --plan plan.json --output job.json
 ```
 
 Accepted when the pods are running, the ingress host resolves and the endpoint
@@ -89,7 +91,7 @@ DevOps project exists.
 
 ```bash
 kind create cluster --name kind-deploy-agent
-kubectl config use-context kind-deploy-agent
+kubectl config use-context kind-kind-deploy-agent
 
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
   --target local \
@@ -97,7 +99,7 @@ deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
   --host app.example.com --output plan.json
 
 deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
-kubectl port-forward service/hello-world -n apps 8080:80
+kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
 ```
 
 Accepted when the forwarded port answers the hello world response.
@@ -131,7 +133,7 @@ deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent
 | --- | --- | --- |
 | Continuous log monitoring with the revision-aware rollback | closes the loop the transcript describes | medium |
 | Policy layer that maps roles to the remediation kinds each may approve | turns the allowlist into an organisational rule | small |
-| Virtual machine targets and image baking | covers the second target from the deck | large |
+| Image baking for the machine path | takes the push to the registry out of the deployment to a machine | medium |
 | A language model that drafts the remediation patch as a pull request | keeps the agent out of application source | small |
 
 ## Definition of done for the proof of concept

@@ -2,10 +2,11 @@
 
 ## The deployment paths
 
-The agent deploys in two ways. The local path runs on this machine: it
+The agent deploys in three ways. The local path runs on this machine: it
 builds the image, pushes it to a registry on the same machine and applies
 the manifests to a kind cluster. The cloud path creates a pipeline in Azure
-DevOps that deploys to a cluster of the cloud.
+DevOps that deploys to a cluster of the cloud. The machine path runs the
+container on a virtual machine the agent reaches over SSH.
 
 Each path carries its own configuration and never reads the configuration
 of the other one:
@@ -24,6 +25,10 @@ of the other one:
 | the connections of the pipeline | `DEPLOY_AGENT_CLOUD_*_CONNECTION` |
 | the cluster of the cloud path | `DEPLOY_AGENT_CLOUD_KUBECONFIG`, `DEPLOY_AGENT_CLOUD_CONTEXT` |
 | the namespace of the cloud deployment | `DEPLOY_AGENT_CLOUD_NAMESPACE` |
+| the machine of the machine path | `DEPLOY_AGENT_VM_HOST`, `DEPLOY_AGENT_VM_USER` |
+| the key of the machine path | `DEPLOY_AGENT_VM_IDENTITY_FILE` |
+| the registry the machine pulls from | `DEPLOY_AGENT_VM_REGISTRY` |
+| the directory of the machine path | `DEPLOY_AGENT_VM_DIRECTORY` |
 
 KUBECONFIG, KUBECONFIG_CONTEXT and KUBERNETES_NAMESPACE are the older names
 of the three local values and still work. The kubeconfig of the local path
@@ -61,6 +66,8 @@ deploy-agent doctor
     ready to deploy locally: yes
   cloud path       : organization my-org, project my-project, token present, connections bitbucket-cloud / acr-service-connection / kubernetes-service-connection, namespace production, context aks-production
     ready to deploy to the cloud: yes
+  machine path     : host 203.0.113.10, user deploy, port 22, runtime docker, registry registry.example.com, directory /opt/deploy-agent
+    ready to deploy to the machine: yes
 ```
 
 ## Local cluster
@@ -76,8 +83,13 @@ anything.
 
 ```bash
 kind create cluster --name kind-deploy-agent
-kubectl config use-context kind-deploy-agent
+kubectl config use-context kind-kind-deploy-agent
 ```
+
+kind names the context after the cluster, so the cluster kind-deploy-agent
+gives the context kind-kind-deploy-agent. The --cluster flag of the
+deployment takes the name of the cluster and kubectl takes the name of the
+context.
 
 Then plan and deploy:
 
@@ -196,7 +208,7 @@ A kind cluster has no ingress controller, so the endpoint is read through a
 port forward:
 
 ```bash
-kubectl port-forward service/hello-world -n apps 8080:80
+kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
 ```
 
 Then open http://localhost:8080.
@@ -317,12 +329,21 @@ Create the repositories in the workspace, then push the sample application:
 deploy-agent repo-create --repository hello-world --workspace oumacavin
 deploy-agent repo-create --repository deployment-workspace --workspace oumacavin
 
-git clone https://x-bitbucket-api-token-auth:$BITBUCKET_APP_PASSWORD@bitbucket.org/oumacavin/hello-world.git
-cd hello-world
+deploy-agent repo-clone --repo https://bitbucket.org/oumacavin/hello-world \
+  --destination ../hello-world
+cd ../hello-world
 git config user.name "OumaCavin"
 git config user.email "cavin.otieno012@gmail.com"
 git add . && git commit -m "feat(app): add hello world sample service for the proof of concept"
 git push -u origin main
+```
+
+The clone carries the credential through an askpass helper, so the token
+reaches neither the address of the clone nor the history of the shell. The
+push reads it from the environment, so load the environment file before it:
+
+```bash
+set -a; . ./.env; set +a
 ```
 
 ## The virtual machine path
@@ -652,27 +673,44 @@ deployment stage applies the manifests.
 ## Publish, execute, observe
 
 ```bash
-deploy-agent plan --repo <bitbucket-url> --service hello-world \
+deploy-agent plan --repo <bitbucket-url> --target cloud --service hello-world \
   --namespace apps --image-repository helloworld --host app.example.com \
   --workspace-repo oumacavin/deployment-workspace \
   --workspace-repo-type bitbucket \
   --source-endpoint bitbucket-cloud --registry-endpoint acr \
   --cluster-endpoint aks --output plan.json
 
+deploy-agent repo-clone --repo <workspace-url> \
+  --destination ../deployment-workspace
 deploy-agent publish --plan plan.json --destination ../deployment-workspace
 git -C ../deployment-workspace add . && git -C ../deployment-workspace commit -m "feat(pipeline): add generated deployment pipeline"
 git -C ../deployment-workspace push
 
 deploy-agent execute --plan plan.json --approver cavin.otieno --output job.json
-deploy-agent observe --job job.json --output job.json
+deploy-agent observe --job job.json --plan plan.json --output job.json
 ```
+
+The project and the three service connections have to exist before the
+pipeline is created, and the artifacts have to be pushed before it is
+created, because Azure DevOps reads the definition from the repository. The
+push reads the credential from the environment, so load the environment file
+before it:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+The observation needs the plan as well as the job. A new process holds the
+plan only when the file is given, because the plan names the namespace and
+the service the observation reads.
 
 The observe step prints the findings and the proposed remediation actions, and
 the command that applies each of them. A remediation runs only with an
 explicit approver:
 
 ```bash
-deploy-agent remediate --job job.json --action increase_memory_limit --approver cavin.otieno
+deploy-agent remediate --job job.json --plan plan.json \
+  --action increase_memory_limit --approver cavin.otieno
 ```
 
 ## Troubleshooting
@@ -697,3 +735,7 @@ deploy-agent remediate --job job.json --action increase_memory_limit --approver 
 | The container on the machine does not start | the image is not in the registry | run `docker pull` on the machine with the same reference |
 | The remediation is refused | `DEPLOY_AGENT_DRY_RUN` is set | set it to false in the environment file and check `deploy-agent doctor` |
 | The remediation prints the available actions instead of running | the identifier does not match an action | copy the identifier from the observation, or name the kind of the action, for example `increase_memory_limit` |
+| The observation or the remediation refuses with "the plan of the job is not loaded" | the plan of the job is not in memory of the new process | pass `--plan` with the plan file the job was built from |
+| The deployment refuses the plan | the plan was built for the other path | the plan command builds a cloud plan when `--target` is left out, so pass `--target local` or `--target cloud` |
+| The pipeline is created and the build reports that the definition is missing | the artifacts were published but not pushed | commit and push the folder of the application in the workspace repository, then create the pipeline again |
+| The push asks for a password | the credential is not in the environment | load the environment file with `set -a; . ./.env; set +a` before the push |

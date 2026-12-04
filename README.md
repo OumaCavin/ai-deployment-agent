@@ -114,9 +114,53 @@ deploy-agent doctor
 The report never prints a secret. It states which integrations are configured
 and, when a credential is missing, the exact variables to add.
 
-Plan a deployment without touching any cloud system:
+There are two ways to deploy, and they do not read the configuration of each
+other. Take the one that matches the cluster you have.
+
+| | the local path | the cloud path |
+| --- | --- | --- |
+| needs | Docker, kind and kubectl | an Azure DevOps organization and a token |
+| needs a cloud account | no | yes |
+| plan | `deploy-agent plan --target local ...` | `deploy-agent plan --target cloud ...` |
+| deploy | `deploy-agent local-deploy --plan plan.json` | `deploy-agent execute --plan plan.json --approver <name>` |
+| guide | [Validate the whole agent locally](#validate-the-whole-agent-locally) | [Azure DevOps setup](#azure-devops-setup) |
+
+### The local path first
+
+The local path needs no cloud account and no Azure subscription, so it is the
+one to take first. Every step of it is in
+[Validate the whole agent locally](#validate-the-whole-agent-locally), and the
+shortest version of it is:
 
 ```bash
+# 1. the cluster and the registry on this machine
+./scripts/setup_local_registry.sh
+
+# 2. the plan: the target decides which path the plan belongs to
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
+  --service hello-world --namespace apps --image-repository helloworld \
+  --registry localhost:5000 --registry-endpoint local-registry \
+  --output plan.json
+
+# 3. build the image, push it and apply the manifests
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+
+# 4. the endpoint
+kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
+
+# 5. the diagnosis of the workload
+deploy-agent observe --job job.json --plan plan.json --output job.json
+```
+
+### The cloud path
+
+The cloud path needs an Azure DevOps organization, a personal access token and
+the three service connections. Create them once with the commands in
+[Azure DevOps setup](#azure-devops-setup).
+
+```bash
+# 1. the plan
 deploy-agent plan \
   --repo https://bitbucket.org/oumacavin/hello-world \
   --target cloud \
@@ -130,18 +174,34 @@ deploy-agent plan \
   --registry-endpoint acr-service-connection \
   --cluster-endpoint kubernetes-service-connection \
   --output plan.json
+
+# 2. the workspace repository, which holds the artifacts of every application
+deploy-agent repo-clone \
+  --repo https://bitbucket.org/oumacavin/deployment-workspace \
+  --destination ../deployment-workspace
+
+# 3. the artifacts into the workspace repository
+deploy-agent publish --plan plan.json --destination ../deployment-workspace
+
+# 4. commit and push them: Azure DevOps reads the definition from the repository
+git -C ../deployment-workspace add .
+git -C ../deployment-workspace commit -m "feat(pipeline): add the generated deployment pipeline"
+git -C ../deployment-workspace push
+
+# 5. create the pipeline, queue the run and poll it, under an approval
+deploy-agent execute --plan plan.json --approver cavin.otieno --output job.json
+
+# 6. the diagnosis of the workload
+deploy-agent observe --job job.json --plan plan.json --output job.json
 ```
 
-To validate the whole agent end to end on your own machine, with no cloud
-account and no Azure subscription, follow
-[Validate the whole agent locally](#validate-the-whole-agent-locally).
-
-Publish the generated artifacts into a workspace repository checkout, then
-execute the pipeline under an approval:
+The clone of step 2 carries the credential through an askpass helper, so the
+token reaches neither the address of the clone nor the history of the shell.
+The push of step 4 reads it from the environment, so load the environment
+file before it:
 
 ```bash
-deploy-agent publish --plan plan.json --destination ../deployment-workspace
-deploy-agent execute --plan plan.json --approver cavin.otieno --output job.json
+set -a; . ./.env; set +a
 ```
 
 Start the portal:
@@ -263,25 +323,27 @@ runs the container on a virtual machine that the agent reaches over SSH.
 | registry | the registry of this machine, or none | the registry of the service connection | the registry the machine pulls from |
 | configuration | `DEPLOY_AGENT_LOCAL_*` | `AZURE_DEVOPS_*` and `DEPLOY_AGENT_CLOUD_*` | `DEPLOY_AGENT_VM_*` |
 
-Neither path reads the configuration of the other one. The kubeconfig of the
-local path cannot end up in the Kubernetes service connection of the cloud
-path, and the connections of the cloud path cannot change what the local
-path applies. A plan carries the path it belongs to, and every command
-refuses a plan of the other path:
+No path reads the configuration of another one. The kubeconfig of the local
+path cannot end up in the Kubernetes service connection of the cloud path,
+and the connections of the cloud path cannot change what the local path
+applies. A plan carries the path it belongs to, and every command refuses a
+plan of another path:
 
 ```text
 error: the plan was built for the cloud path
 hint: the local path deploys a plan built with --target local. Regenerate the plan with 'deploy-agent plan --target local ...' and try again.
 ```
 
-Both paths can be configured at the same time, and the report says what
-each one is ready for:
+All of the paths can be configured at the same time, and the report says
+what each one is ready for:
 
 ```text
   local path       : cluster kind-deploy-agent, namespace apps, registry localhost:5000, port 8080
     ready to deploy locally: yes
   cloud path       : organization my-org, project my-project, token present, connections bitbucket-cloud / acr-service-connection / kubernetes-service-connection, namespace production, context aks-production
     ready to deploy to the cloud: yes
+  machine path     : host 203.0.113.10, user deploy, port 22, runtime docker, registry registry.example.com, directory /opt/deploy-agent
+    ready to deploy to the machine: yes
 ```
 
 The source of the application, the Bitbucket credentials, the advisory
@@ -376,12 +438,23 @@ Deployment agent configuration report
 
   environment file : /home/cavin/projects/BCS/ai-deployment-agent/.env
   bitbucket cloud  : configured (workspace oumacavin, bearer authentication, default repository hello-world, token present, account email present)
+  github           : no token, a public repository is read without one
   azure devops     : not configured
-  kubernetes       : namespace default, kubectl context kind-kind-deploy-agent
+
+  local path       : cluster kind-deploy-agent, namespace default, registry none, the image is loaded into the cluster, port 8080
+    ready to deploy locally: no (no kubeconfig context was found)
+  cloud path       : organization not configured, connections bitbucket-cloud / acr-service-connection / kubernetes-service-connection, namespace default
+    ready to deploy to the cloud: no (AZURE_DEVOPS_ORG and AZURE_DEVOPS_PAT are missing)
+  machine path     : no machine configured
+    ready to deploy to the machine: no (DEPLOY_AGENT_VM_HOST is missing)
   language model   : disabled
+  environment       : dev
+  config store     : not configured
+  portal token     : not required
   dry run          : off
 
   ready to plan against Bitbucket: yes
+  ready to plan against any repository: yes
 ```
 
 ### 3. The registry and the cluster
@@ -412,6 +485,11 @@ The script is safe to run again. A cluster that was created without the
 registry mirror cannot pull from the registry, so the script says so and
 offers to recreate it.
 
+The name of the cluster and the name of its context are not the same. kind
+names the context after the cluster, so the cluster kind-deploy-agent gives
+the context kind-kind-deploy-agent. The --cluster flag of the deployment
+takes the name of the cluster, and kubectl takes the name of the context.
+
 ### 4. Plan against the registry
 
 ```bash
@@ -425,6 +503,11 @@ deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
 
 The --registry flag makes the image reference in the manifest carry the
 registry host, so the cluster pulls the image that was pushed.
+
+The names of the service connections are read from the environment, and the
+plan carries them into the pipeline definition. The local path builds the
+image and applies the manifests itself, so it does not need a connection to
+exist: the names only matter when that pipeline runs in the cloud path.
 
 ### 5. Build, push and deploy
 
@@ -467,8 +550,11 @@ kind has no ingress controller, so the endpoint is read through a port
 forward:
 
 ```bash
-kubectl port-forward service/hello-world -n apps 8080:80
+kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n apps 8080:80
 ```
+
+The context names the cluster, so the forward reaches the cluster the
+deployment wrote to and not the one kubectl happens to point at.
 
 Then open http://localhost:8080 and the application answers:
 
@@ -595,10 +681,11 @@ DEPLOY_AGENT_VM_DIRECTORY=/opt/deploy-agent
 ```
 
 The credential is the private key of the operator, and only its path is
-configured, so no secret ever reaches a command line. The image has to be
-pushed to a registry, because the machine pulls it from there. The
-command prints every step before it runs it, and `--dry-run` prints them
-without touching the machine.
+configured, so no secret ever reaches a command line. The registry is not
+optional: the agent builds the image, pushes it to that registry, copies
+the compose file to the machine and starts the container, so the machine
+pulls the image that was pushed. The command prints every step before it
+runs it, and `--dry-run` prints them without touching the machine.
 
 ## The origin of a failure
 
