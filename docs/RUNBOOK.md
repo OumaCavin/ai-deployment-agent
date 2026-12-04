@@ -420,19 +420,86 @@ default.
 
 ### In the browser, once
 
-1. Create the organization at https://dev.azure.com if there is none yet.
-2. Create a personal access token with the scopes the agent needs:
-   - Manage projects, `vso.project_manage`
-   - Manage service connections, `vso.serviceendpoint_manage`
-   - Read and execute builds, `vso.build_execute`
-   - Read projects, `vso.project`
-3. Put the organization, the project name and the token in the environment file:
+#### 1. The organization
+
+Create the organization at [dev.azure.com](https://dev.azure.com) with a
+Microsoft account. The name you choose is part of its address:
+
+```text
+https://dev.azure.com/<organization>
+```
+
+That name is the `AZURE_DEVOPS_ORG` value. It cannot be changed later, so
+choose it once and keep it in the environment file. The REST API starts at
+the project level, so the organization itself is the one step the browser
+owns: the agent creates the project and the connections, not the
+organization.
+
+The free tier of every organization carries the first five users with a Basic
+license, one Microsoft-hosted pipeline job with 1,800 minutes a month, one
+self-hosted job with unlimited minutes, unlimited private Git repositories and
+2 GiB of Artifacts. Nothing has to be bought for this project. The prices
+after the free tier are on the
+[pricing page](https://azure.microsoft.com/en-us/pricing/details/devops/azure-devops-services/).
+
+Two of those grants differ in what they ask for. The free self-hosted job
+is granted automatically. The free Microsoft-hosted minutes need billing set
+up, which means linking a valid Azure subscription to the organization;
+that subscription is also where anything beyond the free tier is billed. A
+pipeline that runs on the self-hosted agent of your machine, which is the
+shape of the local path, needs neither.
+
+#### 2. The personal access token
+
+1. Sign in to `https://dev.azure.com/<organization>`.
+2. Open the user settings icon in the top right corner, then
+   **Personal access tokens**, then **+ New Token**.
+3. Give the token a name that says what it is for, for example
+   `deployment-agent`, select the one organization, and set the expiry.
+4. Choose these four scopes and nothing else:
+
+   | Scope in the interface | Code | Why the agent needs it |
+   | --- | --- | --- |
+   | Project and team (read, write, and manage) | `vso.project_manage` | creating the target project |
+   | Service endpoints (read, query, and manage) | `vso.serviceendpoint_manage` | creating the three service connections |
+   | Build (read and execute) | `vso.build_execute` | creating and running the pipeline |
+   | Project and team (read) | `vso.project` | reading the projects and the connections |
+
+   The scope names are the ones the interface shows. The codes are the values
+   an administrator allow list expects.
+5. Press **Create** and copy the token. The value is shown once and never
+   again, so put it in the environment file straight away.
+
+#### 3. The environment file
 
 ```bash
 AZURE_DEVOPS_ORG=your-organization
 AZURE_DEVOPS_PROJECT=DeploymentPlatform
 AZURE_DEVOPS_PAT=your-personal-access-token
 ```
+
+The project name in the file is the name the agent creates. Keep the two the
+same.
+
+#### 4. The check that the token works
+
+```bash
+deploy-agent project-list
+```
+
+The command makes one call to the organization and prints the projects it can
+see. An empty list is the correct answer for a new organization, because the
+project has not been created yet. A refusal means the organization name or
+the token is wrong.
+
+#### 5. When the token expires
+
+The interface offers a maximum lifetime of one year and commonly offers 90
+days. An organization that is backed by Microsoft Entra also makes a token
+inactive when it is not used to sign in for 90 days. When the cloud path
+stops working, create a new token and replace the value in the environment
+file. Nothing else has to change, and the old token keeps working until it
+is revoked in the personal access token list.
 
 ### The project and the three service connections
 
@@ -525,6 +592,10 @@ deploy-agent remediate --job job.json --action increase_memory_limit --approver 
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | The agent reports that the Bitbucket client is not configured | no credential was found in the shell or in the environment file | add `BITBUCKET_APP_PASSWORD` to `.env` and run `deploy-agent doctor` |
+| `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |
+| `project-list` is refused with 404 | the organization name does not match the address | the name is the part after `dev.azure.com/` in the browser address |
+| `project-list` prints nothing | the organization has no project yet | create one with `deploy-agent project-create --name <project>` |
+| The cloud path stops working after some weeks | the token expired, or an Entra backed organization made it inactive | create a new token, replace `AZURE_DEVOPS_PAT`, and sign in with it |
 | The clone of a private repository is rejected | the token has expired or lacks the read scope | rotate the token and confirm the read:repository:bitbucket scope |
 | Pipeline creation returns 400 | the definition is not in a repository the organization can read | publish the artifacts first, then create the pipeline |
 | The build fails at the checkout step | the Bitbucket Cloud service connection is missing or expired | refresh the service connection |

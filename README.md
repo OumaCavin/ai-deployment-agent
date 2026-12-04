@@ -698,9 +698,86 @@ repository URL of the request.
 
 ## Azure DevOps setup
 
+Azure DevOps is the cloud path of the agent: it holds the pipeline, runs the
+build and applies the manifests. You obtain it with a Microsoft account, and
+the free tier is enough for this project.
+
+The local path needs none of it. Everything in this section belongs to the
+cloud path, and the agent runs the whole local validation without an
+Azure DevOps organization.
+
+### What it costs
+
+The free tier of every organization carries:
+
+| What | Free allowance |
+| --- | --- |
+| Users | the first 5 with a Basic license |
+| Pipelines | 1 Microsoft-hosted job, 1,800 minutes a month, 60 minutes a run |
+| Self-hosted agents | 1 parallel job, unlimited minutes |
+| Repos | unlimited private Git repositories |
+| Artifacts | 2 GiB |
+
+The free self-hosted job is granted automatically. The free Microsoft-hosted
+minutes need billing set up: the organization has to be linked to a valid
+Azure subscription, which is where anything beyond the free tier is billed
+as well.
+
+Beyond that the organization is billed: $6 a user a month after the fifth,
+and $40 a month for a second parallel job. The prices are from the
+[Azure DevOps pricing page](https://azure.microsoft.com/en-us/pricing/details/devops/azure-devops-services/)
+and the free tier is described in the
+[billing FAQ](https://learn.microsoft.com/en-us/azure/devops/organizations/billing/billing-faq).
+
+### In the browser, once
+
+1. Create the organization at [dev.azure.com](https://dev.azure.com). The name
+   you choose becomes part of its address, `https://dev.azure.com/<organization>`,
+   and it is the `AZURE_DEVOPS_ORG` value. An organization name cannot be
+   changed later, so choose it once. This is the one step the browser owns:
+   the REST API starts at the project level, so the agent can create the
+   project and the connections but never the organization.
+2. Create a personal access token: the user settings icon in the top right
+   corner, then **Personal access tokens**, then **+ New Token**. Scope it to
+   the organization, set the expiry, and choose these four scopes:
+
+   | Scope in the interface | Code | Why the agent needs it |
+   | --- | --- | --- |
+   | Project and team (read, write, and manage) | `vso.project_manage` | creating the target project |
+   | Service endpoints (read, query, and manage) | `vso.serviceendpoint_manage` | creating the three service connections |
+   | Build (read and execute) | `vso.build_execute` | creating and running the pipeline |
+   | Project and team (read) | `vso.project` | reading the projects and the connections |
+
+   The token is shown once and never again. Copy it into the environment file
+   straight away.
+3. Put the three values in the environment file:
+
+```bash
+AZURE_DEVOPS_ORG=your-organization
+AZURE_DEVOPS_PROJECT=DeploymentPlatform
+AZURE_DEVOPS_PAT=your-personal-access-token
+```
+
+4. Check that the token works. The command makes one call to the organization
+   and prints the projects it can see:
+
+```bash
+deploy-agent project-list
+```
+
+   An empty list is the correct answer for a new organization: it means the
+   token is accepted. A refusal means the organization name or the token is
+   wrong.
+
+The token expires, and an organization that is backed by Microsoft Entra makes
+a token inactive when it is not used to sign in for 90 days. When the cloud
+path stops working, create a new token and put it in the environment file;
+nothing else has to change.
+
+### The project and the connections
+
 The project and the three service connections are created over the REST API, so
-the browser is only needed once, to create the organization and the personal
-access token:
+the browser is only needed once:
 
 ```bash
 deploy-agent project-create --name DeploymentPlatform
@@ -714,6 +791,7 @@ Add --dry-run to print the payload with every secret replaced, and
 `deploy-agent service-connection-types` to see what the organization expects
 for a connection type. The token scopes and the variables each connection
 reads are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
 
 ## Azure DevOps contract
 
