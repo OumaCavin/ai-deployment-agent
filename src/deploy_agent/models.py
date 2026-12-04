@@ -75,7 +75,7 @@ class DeploymentRequest(BaseModel):
     repository: RepositoryRef
     service_name: str
     container_port: int | None = None
-    target: Literal["local", "cloud"] = "cloud"
+    target: Literal["local", "cloud", "vm"] = "cloud"
     namespace: str = "default"
     image_repository: str = ""
     image_registry: str = ""

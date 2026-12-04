@@ -233,21 +233,23 @@ flowchart TD
 ```
 
 
-## Two deployment paths
+## The deployment paths
 
-The agent deploys in two ways, and each way carries its own configuration.
-The local path runs on the machine of the operator: it builds the image,
-pushes it to a registry on the same machine and applies the manifests to a
-kind cluster. The cloud path creates a pipeline in Azure DevOps that
-deploys to a cluster of the cloud.
+The agent deploys in three ways, and each way carries its own
+configuration. The local path runs on the machine of the operator: it
+builds the image, pushes it to a registry on the same machine and applies
+the manifests to a kind cluster. The cloud path creates a pipeline in
+Azure DevOps that deploys to a cluster of the cloud. The machine path
+runs the container on a virtual machine that the agent reaches over SSH.
 
-| | local path | cloud path |
-| --- | --- | --- |
-| plan | `deploy-agent plan --target local ...` | `deploy-agent plan --target cloud ...` |
-| deploy | `deploy-agent local-deploy --plan plan.json` | `deploy-agent execute --plan plan.json --approver <name>` |
-| cluster | the kind cluster of this machine | the cluster of the Kubernetes service connection |
-| registry | the registry of this machine, or none | the registry of the service connection |
-| configuration | `DEPLOY_AGENT_LOCAL_*` | `AZURE_DEVOPS_*` and `DEPLOY_AGENT_CLOUD_*` |
+| | local path | cloud path | machine path |
+| --- | --- | --- | --- |
+| plan | `deploy-agent plan --target local ...` | `deploy-agent plan --target cloud ...` | `deploy-agent plan --target vm ...` |
+| deploy | `deploy-agent local-deploy --plan plan.json` | `deploy-agent execute --plan plan.json --approver <name>` | `deploy-agent vm-deploy --plan plan.json --approver <name>` |
+| artifacts | the container file and the manifests | the container file, the pipeline and the manifests | the container file and a compose file |
+| target | the kind cluster of this machine | the cluster of the Kubernetes service connection | the virtual machine |
+| registry | the registry of this machine, or none | the registry of the service connection | the registry the machine pulls from |
+| configuration | `DEPLOY_AGENT_LOCAL_*` | `AZURE_DEVOPS_*` and `DEPLOY_AGENT_CLOUD_*` | `DEPLOY_AGENT_VM_*` |
 
 Neither path reads the configuration of the other one. The kubeconfig of the
 local path cannot end up in the Kubernetes service connection of the cloud
@@ -555,6 +557,36 @@ same artifacts and the same observation loop:
 
 A hosted Azure DevOps agent cannot reach a kind cluster on a laptop, so the
 self-hosted agent is what makes this path work from the cloud side.
+
+## The virtual machine path
+
+A virtual machine is the third target. The agent builds the image, pushes
+it to a registry the machine can pull from, copies a compose file to the
+machine and starts the container there:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world --target vm \
+  --service hello-world --registry registry.example.com --output plan.json
+
+deploy-agent vm-deploy --plan plan.json --approver cavin.otieno --output job.json
+```
+
+The machine is described by its own profile, so it never reads the
+configuration of the cluster paths:
+
+```bash
+DEPLOY_AGENT_VM_HOST=203.0.113.10
+DEPLOY_AGENT_VM_USER=deploy
+DEPLOY_AGENT_VM_IDENTITY_FILE=/root/.ssh/id_ed25519
+DEPLOY_AGENT_VM_REGISTRY=registry.example.com
+DEPLOY_AGENT_VM_DIRECTORY=/opt/deploy-agent
+```
+
+The credential is the private key of the operator, and only its path is
+configured, so no secret ever reaches a command line. The image has to be
+pushed to a registry, because the machine pulls it from there. The
+command prints every step before it runs it, and `--dry-run` prints them
+without touching the machine.
 
 ## The advisory language model
 
@@ -874,6 +906,8 @@ DevOps payload contract, the approval gates and the HTTP portal.
   API contract.
 - [docs/MVP_SCOPE.md](docs/MVP_SCOPE.md) for the Phase 1 scope and the
   acceptance criteria.
+- [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) for the sixteen requirements
+  of the platform and the module that carries each one.
 - [docs/RUNBOOK.md](docs/RUNBOOK.md) for running the proof of concept against a
   local cluster and a real Azure DevOps project.
 - [docs/diagrams](docs/diagrams) for the raw Mermaid sources of every diagram.

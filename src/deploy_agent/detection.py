@@ -367,7 +367,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         framework="unknown",
         # A repository without a runtime serves its files, and the
         # server listens on the port the image exposes.
-        port=detect_port(contents) or 80,
+        port=detect_port(contents) or 8080,
         evidence=[joined[:200]] if joined else ["empty tree"],
         confidence="low",
     )

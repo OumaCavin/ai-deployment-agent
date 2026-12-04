@@ -94,11 +94,12 @@ def test_dockerfile_does_not_start_a_file_the_project_does_not_have():
 
 
 def test_a_repository_without_a_runtime_is_served_with_a_web_server():
-    dockerfile = render_dockerfile(StackSpec(language="unknown", framework="unknown", port=80))
+    dockerfile = render_dockerfile(StackSpec(language="unknown", framework="unknown", port=8080))
 
     assert "No runtime was detected" in dockerfile
-    assert "FROM nginx:alpine" in dockerfile
-    assert "EXPOSE 80" in dockerfile
+    assert "FROM nginxinc/nginx-unprivileged:alpine" in dockerfile
+    assert "USER nginx" in dockerfile
+    assert "EXPOSE 8080" in dockerfile
     assert "CMD" not in dockerfile
 
 

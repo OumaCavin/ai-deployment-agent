@@ -1,6 +1,6 @@
 # Runbook
 
-## The two deployment paths
+## The deployment paths
 
 The agent deploys in two ways. The local path runs on this machine: it
 builds the image, pushes it to a registry on the same machine and applies
@@ -325,6 +325,52 @@ git add . && git commit -m "feat(app): add hello world sample service for the pr
 git push -u origin main
 ```
 
+## The virtual machine path
+
+The machine path runs the container on a virtual machine. The agent builds
+the image, pushes it to a registry the machine can pull from, copies a
+compose file to the machine and starts the container there.
+
+### The configuration
+
+```bash
+DEPLOY_AGENT_VM_HOST=203.0.113.10
+DEPLOY_AGENT_VM_USER=deploy
+DEPLOY_AGENT_VM_PORT=22
+DEPLOY_AGENT_VM_IDENTITY_FILE=/root/.ssh/id_ed25519
+DEPLOY_AGENT_VM_REGISTRY=registry.example.com
+DEPLOY_AGENT_VM_DIRECTORY=/opt/deploy-agent
+DEPLOY_AGENT_VM_RUNTIME=docker
+```
+
+The private key stays outside the repository: only its path is configured,
+so no secret reaches a command line. The host key of the machine is
+accepted the first time and refused when it changes, so the agent cannot
+be redirected to another machine.
+
+The registry is not optional. The machine pulls the image from it, so an
+image that was never pushed cannot reach the machine.
+
+### The deployment
+
+```bash
+deploy-agent plan --repo <address> --target vm \
+  --service checkout --registry registry.example.com --output plan.json
+
+deploy-agent vm-deploy --plan plan.json --approver cavin.otieno --output job.json
+```
+
+The plan of that path carries the container file and a compose file, and
+no Kubernetes manifests. The command reports the live address of the
+application when the container runs:
+
+```text
+"live_url": "http://203.0.113.10:3000"
+```
+
+Add `--dry-run` to see every command before anything is executed, and
+`--host` to reach a machine other than the one of the profile.
+
 ## The advisory language model
 
 The model is optional. The agent plans, deploys, observes and remediates
@@ -646,5 +692,8 @@ deploy-agent remediate --job job.json --action increase_memory_limit --approver 
 | The agent reports an image pull failure | the cluster cannot authenticate to the registry | create the image pull secret or attach the registry to the cluster |
 | The apply step fails and the workload is unchanged | the manifests did not reach the cluster | read the error lines of the apply step, then the memory limit of the read back step: it shows what the cluster really holds |
 | The apply step reports a resource as unchanged | the resource was already in the desired state | nothing to do, an unchanged resource is not a failure |
+| The machine path refuses to deploy | no registry is configured | the machine pulls the image from a registry, so set `DEPLOY_AGENT_VM_REGISTRY` |
+| The copy to the machine fails | the key or the account is refused | check `DEPLOY_AGENT_VM_IDENTITY_FILE` and `DEPLOY_AGENT_VM_USER`, and test the address with `ssh` |
+| The container on the machine does not start | the image is not in the registry | run `docker pull` on the machine with the same reference |
 | The remediation is refused | `DEPLOY_AGENT_DRY_RUN` is set | set it to false in the environment file and check `deploy-agent doctor` |
 | The remediation prints the available actions instead of running | the identifier does not match an action | copy the identifier from the observation, or name the kind of the action, for example `increase_memory_limit` |

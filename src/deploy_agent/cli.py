@@ -160,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument(
         "--target",
         default="cloud",
-        choices=["local", "cloud"],
+        choices=["local", "cloud", "vm"],
         help="which deployment path the plan is built for",
     )
     plan.add_argument(
@@ -356,6 +356,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="seconds to wait for the rollout before the step is a failure",
     )
     _add_env_file_option(local)
+
+    machine = sub.add_parser(
+        "vm-deploy",
+        help="build the image, push it and start the container on a virtual machine",
+    )
+    machine.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    machine.add_argument("--output", default="", help="write the deployment job to this file")
+    machine.add_argument("--approver", default="", help="name of the person who approved it")
+    machine.add_argument(
+        "--host",
+        default="",
+        help="address of the machine (default: the virtual machine profile)",
+    )
+    machine.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    machine.add_argument(
+        "--dry-run", action="store_true", help="print the commands without running them"
+    )
+    _add_env_file_option(machine)
 
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
@@ -558,6 +580,30 @@ def _validate_repository(args, settings: Settings, agent: DeploymentAgent) -> in
     return 1
 
 
+def _machine_detail(settings: Settings) -> str:
+    """Describe the virtual machine profile of the agent."""
+    machine = settings.vm
+    if not machine.host:
+        return "no machine configured"
+    detail = f"host {machine.host}"
+    detail += f", user {machine.user}" if machine.user else ""
+    detail += f", port {machine.port}"
+    detail += f", runtime {machine.runtime}"
+    detail += f", registry {machine.registry}" if machine.registry else ", no registry"
+    detail += f", directory {machine.directory}"
+    return detail
+
+
+def _machine_ready(settings: Settings) -> str:
+    """Report whether the machine path can deploy."""
+    machine = settings.vm
+    if not machine.host:
+        return "no (DEPLOY_AGENT_VM_HOST is missing)"
+    if not machine.registry:
+        return "no (DEPLOY_AGENT_VM_REGISTRY is missing, the machine pulls the image)"
+    return "yes"
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -602,6 +648,8 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     lines.append(f"    ready to deploy locally: {_local_ready(settings, agent)}")
     lines.append(f"  cloud path       : {_cloud_detail(settings)}")
     lines.append(f"    ready to deploy to the cloud: {_cloud_ready(settings)}")
+    lines.append(f"  machine path     : {_machine_detail(settings)}")
+    lines.append(f"    ready to deploy to the machine: {_machine_ready(settings)}")
     lines.append(f"  language model   : {_llm_detail(settings, agent)}")
     if agent.llm.last_error:
         lines.append(f"    last call failed : {agent.llm.last_error}")
@@ -1025,8 +1073,33 @@ def _dispatch(
     """Run the requested subcommand."""
     if args.command == "plan":
         workspace = args.workspace_repo
-        profile = settings.local if args.target == "local" else settings.cloud
         provider = _resolve_provider(args.provider, args.repo, settings)
+        if args.target == "vm":
+            # The machine path carries its own coordinates: a host to
+            # reach, a registry to pull the image from and no service
+            # connection, because no pipeline is created.
+            request = DeploymentRequest(
+                repository=RepositoryRef(
+                    provider=provider, url=args.repo, branch=args.branch
+                ),
+                service_name=args.service,
+                workspace_path=args.workspace_path,
+                target="vm",
+                namespace=args.namespace or "default",
+                container_port=args.port or None,
+                image_repository=args.image_repository,
+                image_registry=args.registry or settings.vm.registry,
+                live_url_host=args.host or settings.vm.host,
+                target_environment=(
+                    args.target_environment or settings.target_environment
+                ),
+            )
+            plan = agent.plan(request, _token_from(args.token_env, provider))
+            agent.register_plan(plan)
+            _save_json(args.output, plan.model_dump())
+            print(json.dumps(plan.model_dump(), indent=2))
+            return 0
+        profile = settings.local if args.target == "local" else settings.cloud
         request = DeploymentRequest(
             repository=RepositoryRef(provider=provider, url=args.repo, branch=args.branch),
             service_name=args.service,
@@ -1236,6 +1309,32 @@ def _dispatch(
 
     if args.command == "local-deploy":
         return _local_deploy(args, settings, agent)
+
+    if args.command == "vm-deploy":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        _require_target(plan, "vm")
+        if not args.approver:
+            raise ConfigurationError(
+                "the deployment to a virtual machine requires an approver",
+                hint=(
+                    "Pass --approver with the name of the person who approved"
+                    " the deployment."
+                ),
+            )
+        if args.host:
+            settings = replace(settings, vm=replace(settings.vm, host=args.host))
+            agent = agent.bound_to_machine(settings.vm)
+        job = agent.deploy_to_vm(
+            plan,
+            args.approver,
+            _token_from(args.token_env, plan.request.repository.provider),
+            dry_run=args.dry_run,
+        )
+        _save_json(args.output, job.model_dump())
+        print(json.dumps(job.model_dump(), indent=2))
+        return 1 if job.status == "failed" else 0
 
     if args.command == "doctor":
         return _doctor(settings, agent, env_file)

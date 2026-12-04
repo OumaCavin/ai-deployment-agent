@@ -71,6 +71,14 @@ CONFIGURATION_KEYS = (
     "DEPLOY_AGENT_CLOUD_CONTEXT",
     "DEPLOY_AGENT_CLOUD_KUBECONFIG",
     "DEPLOY_AGENT_CLOUD_NAMESPACE",
+    "DEPLOY_AGENT_VM_HOST",
+    "DEPLOY_AGENT_VM_USER",
+    "DEPLOY_AGENT_VM_PORT",
+    "DEPLOY_AGENT_VM_IDENTITY_FILE",
+    "DEPLOY_AGENT_VM_DIRECTORY",
+    "DEPLOY_AGENT_VM_RUNTIME",
+    "DEPLOY_AGENT_VM_APP_PORT",
+    "DEPLOY_AGENT_VM_REGISTRY",
     "LLM_PROVIDER",
     "LLM_API_KEY",
     "LLM_MODEL",
@@ -159,14 +167,19 @@ def llm_settings(env: Mapping[str, str]) -> LLMSettings:
     )
 
 
-def _port_value(env: Mapping[str, str]) -> int:
-    """Return the local port of the port forward, or the default."""
-    raw = read_value(env, "DEPLOY_AGENT_LOCAL_PORT")
+def _port_value(env: Mapping[str, str], key: str = "", default: int = 8080) -> int:
+    """Return a port from the environment, or the default.
+
+    A value that is not a number, or a port outside the range a
+    connection accepts, is ignored: the default keeps the agent
+    working rather than failing on a typo.
+    """
+    raw = read_value(env, key or "DEPLOY_AGENT_LOCAL_PORT")
     try:
         port = int(raw)
     except ValueError:
-        return 8080
-    return port if 1 <= port <= 65535 else 8080
+        return default
+    return port if 1 <= port <= 65535 else default
 
 
 @dataclass(frozen=True)
@@ -208,6 +221,26 @@ class KubernetesSettings:
     context: str = ""
     kubeconfig: str | None = None
     namespace: str = "default"
+
+
+@dataclass(frozen=True)
+class VMSettings:
+    """Configuration of the virtual machine path.
+
+    The agent reaches the machine over SSH and runs the container there.
+    The credential is the private key of the operator, which stays
+    outside the repository: only the path of the key is configured, so
+    no secret ever reaches a command line.
+    """
+
+    host: str = ""
+    user: str = ""
+    port: int = 22
+    identity_file: str = ""
+    directory: str = "/opt/deploy-agent"
+    runtime: str = "docker"
+    app_port: int = 8080
+    registry: str = ""
 
 
 @dataclass(frozen=True)
@@ -285,6 +318,7 @@ class Settings:
     bitbucket: BitbucketSettings | None = None
     local: LocalSettings = LocalSettings()
     cloud: CloudSettings = CloudSettings()
+    vm: VMSettings = VMSettings()
     llm: LLMSettings = LLMSettings()
     dry_run: bool = False
     target_environment: str = "dev"
@@ -364,6 +398,21 @@ class Settings:
             namespace=read_value(env, "DEPLOY_AGENT_CLOUD_NAMESPACE", "default") or "default",
         )
 
+        # The virtual machine path runs the container on a machine that
+        # the agent reaches over SSH. It carries its own coordinates and
+        # never reads the configuration of the other paths.
+        vm = VMSettings(
+            host=read_value(env, "DEPLOY_AGENT_VM_HOST"),
+            user=read_value(env, "DEPLOY_AGENT_VM_USER"),
+            port=_port_value(env, "DEPLOY_AGENT_VM_PORT", 22),
+            identity_file=read_value(env, "DEPLOY_AGENT_VM_IDENTITY_FILE"),
+            directory=
+            read_value(env, "DEPLOY_AGENT_VM_DIRECTORY") or "/opt/deploy-agent",
+            runtime=read_value(env, "DEPLOY_AGENT_VM_RUNTIME") or "docker",
+            app_port=_port_value(env, "DEPLOY_AGENT_VM_APP_PORT", 8080),
+            registry=read_value(env, "DEPLOY_AGENT_VM_REGISTRY"),
+        )
+
         llm = llm_settings(env)
 
         return cls(
@@ -371,6 +420,7 @@ class Settings:
             bitbucket=bitbucket,
             local=local,
             cloud=cloud,
+            vm=vm,
             llm=llm,
             dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},
             target_environment=(

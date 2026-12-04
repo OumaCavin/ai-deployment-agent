@@ -123,4 +123,4 @@ def test_a_repository_without_a_runtime_is_served_as_it_is():
 
     assert stack.language == "unknown"
     assert stack.confidence == "low"
-    assert stack.port == 80
+    assert stack.port == 8080

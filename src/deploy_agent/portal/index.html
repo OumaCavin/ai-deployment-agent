@@ -36,10 +36,12 @@
       <label>Deployment path<select name="target">
         <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>
         <option value="local">local (kind cluster on this machine)</option>
+        <option value="vm">machine (virtual machine over SSH)</option>
       </select></label>
       <label>Namespace<input name="namespace" value="default" /></label>
       <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
       <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
+      <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
       <label>Public host<input name="host" placeholder="app.example.com" /></label>
       <label>Workspace repository<input name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
       <label>Workspace folder<input name="workspacePath" placeholder="the name of the service" /></label>

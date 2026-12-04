@@ -102,6 +102,7 @@ planForm.addEventListener("submit", async (event) => {
     namespace: value(planForm, "namespace") || "default",
     container_port: port ? Number(port) : null,
     image_repository: value(planForm, "imageRepository"),
+    image_registry: value(planForm, "registry"),
     live_url_host: value(planForm, "host"),
     workspace_repository: value(planForm, "workspaceRepo")
       ? { provider: "local", url: value(planForm, "workspaceRepo"), branch: "main" }

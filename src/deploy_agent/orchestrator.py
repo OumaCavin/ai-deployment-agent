@@ -17,11 +17,24 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Sequence
 
-from .config import BitbucketSettings, DEFAULT_BITBUCKET_WORKSPACE, KubernetesSettings, Settings
+from .config import (
+    BitbucketSettings,
+    DEFAULT_BITBUCKET_WORKSPACE,
+    KubernetesSettings,
+    Settings,
+    VMSettings,
+)
+
 from .detection import detect_stack
 from .diagnosis import build_actions, classify, extract_error_lines
 from .errors import ConfigurationError
-from .generators import render_dockerfile, render_manifests, render_pipeline
+from .generators import (
+    render_dockerfile,
+    render_manifests,
+    render_pipeline,
+    render_vm_compose,
+    render_vm_script,
+)
 from .integrations import (
     AzureDevOpsClient,
     BitbucketClient,
@@ -31,6 +44,7 @@ from .integrations import (
 )
 from .integrations import git
 from .integrations.bitbucket import parse_repository_reference
+from .integrations.vm import VMClient
 from .repositories import (
     RepositoryAccessError,
     RepositoryReference,
@@ -163,6 +177,21 @@ class DeploymentAgent:
         """Whether Azure DevOps credentials are available."""
         return self._ado is not None
 
+    def bound_to_machine(self, machine: VMSettings) -> "DeploymentAgent":
+        """Return an agent that deploys to the given machine.
+
+        The address of the machine may be stated on the command line,
+        so the profile of the agent carries the machine of the request.
+        """
+        return DeploymentAgent(
+            replace(self._settings, vm=machine),
+            ado=self._ado,
+            bitbucket=self._bitbucket,
+            kube=self._kube,
+            llm=self._llm,
+            audit=self._audit,
+        )
+
     def bound_to(self, context: str = "", kubeconfig: str = "") -> "DeploymentAgent":
         """Return an agent bound to the cluster a job was deployed against.
 
@@ -219,18 +248,31 @@ class DeploymentAgent:
         service_connections = request.service_connections
 
         dockerfile = render_dockerfile(stack)
-        manifests = render_manifests(request, stack, image_repository, image_tag)
-        pipeline_yaml = render_pipeline(
-            request,
-            stack,
-            image_repository=image_repository,
-            image_tag=image_tag,
-            source_endpoint=service_connections.source or "bitbucket-cloud",
-            registry_endpoint=service_connections.registry or "acr-service-connection",
-            cluster_endpoint=service_connections.cluster or "kubernetes-service-connection",
-        )
+        if request.target == "vm":
+            # A virtual machine runs the container directly, so the
+            # artifacts of that path are a compose file and the script
+            # that starts it, not the manifests of a cluster.
+            image = self._image_reference(request, image_repository, image_tag)
+            manifests = {}
+            pipeline_yaml = ""
+            files = {
+                "vm/compose.yaml": render_vm_compose(request, stack, image),
+                "vm/deploy.sh": render_vm_script(request, self._vm_runtime()),
+            }
+        else:
+            manifests = render_manifests(request, stack, image_repository, image_tag)
+            pipeline_yaml = render_pipeline(
+                request,
+                stack,
+                image_repository=image_repository,
+                image_tag=image_tag,
+                source_endpoint=service_connections.source or "bitbucket-cloud",
+                registry_endpoint=service_connections.registry or "acr-service-connection",
+                cluster_endpoint=service_connections.cluster or "kubernetes-service-connection",
+            )
+            files = {}
 
-        artifacts = self._artifacts(dockerfile, pipeline_yaml, manifests)
+        artifacts = self._artifacts(dockerfile, pipeline_yaml, manifests, files)
         findings = self._validate(artifacts, request, stack)
 
         plan = DeploymentPlan(
@@ -355,6 +397,123 @@ class DeploymentAgent:
             time.sleep(interval)
         job.status = "failed"
         job.updated_at = utc_now()
+        return job
+
+    def deploy_to_vm(
+        self,
+        plan: DeploymentPlan,
+        approver: str,
+        token: str = "",
+        runner=None,
+        dry_run: bool = False,
+    ) -> DeploymentJob:
+        """Deploy an application to a virtual machine, after an approval.
+
+        The image is built and pushed to a registry the machine can pull
+        from, the compose file is copied to the machine and the container
+        is started there. The machine is changed only after a person has
+        approved the deployment.
+        """
+        if not approver:
+            raise PermissionError("deployment requires an approver")
+        if plan.request.target != "vm":
+            raise ValueError("the plan was built for another deployment path")
+        settings = self._settings.vm
+        if not settings.host:
+            raise ConfigurationError(
+                "the virtual machine is not configured",
+                hint=(
+                    "Set DEPLOY_AGENT_VM_HOST, and DEPLOY_AGENT_VM_USER when the"
+                    " account differs from the one of the shell, in the"
+                    " environment file next to the command."
+                ),
+            )
+        if not plan.request.image_registry:
+            raise ConfigurationError(
+                "the machine has to pull the image from a registry",
+                hint=(
+                    "Set DEPLOY_AGENT_VM_REGISTRY, or pass --registry with the"
+                    " registry the machine pulls from."
+                ),
+            )
+
+        from .local import run_steps
+        from .vm import compose_image, vm_steps
+
+        client = VMClient(settings, runner=runner)
+        work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-vm-"))
+        source_root = self.checkout_source(plan.request, work_dir / "source", token)
+        dockerfile = source_root / "Dockerfile.agent"
+        dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
+        compose = work_dir / "compose.yaml"
+        compose.write_text(
+            plan.artifacts.files.get("vm/compose.yaml", ""), encoding="utf-8"
+        )
+        script = work_dir / "deploy.sh"
+        script.write_text(plan.artifacts.files.get("vm/deploy.sh", ""), encoding="utf-8")
+
+        image = compose_image(compose.read_text(encoding="utf-8"))
+        if not image:
+            raise ConfigurationError(
+                "the plan carries no image for the machine",
+                hint="Regenerate the plan and try again.",
+            )
+
+        steps = vm_steps(
+            client=client,
+            image=image,
+            source_root=source_root,
+            dockerfile=dockerfile,
+            compose=compose,
+            script=script,
+            service=plan.request.service_name,
+        )
+        if dry_run:
+            # The commands are described and nothing is executed, so the
+            # operator sees what the deployment would do.
+            transcript = [
+                {
+                    "purpose": step.purpose,
+                    "command": " ".join(step.command),
+                    "returncode": 0,
+                }
+                for step in steps
+            ]
+            failures: list[str] = []
+        else:
+            transcript, failures = run_steps(steps, runner=runner)
+
+        live_url = ""
+        if not failures and not dry_run:
+            live_url = f"http://{settings.host}:{plan.stack.port}"
+        job = DeploymentJob(
+            id=uuid.uuid4().hex[:12],
+            plan_id=plan.id,
+            status="planned" if dry_run else ("deployed" if not failures else "failed"),
+            live_url=live_url,
+            approved_by=approver,
+            approved_at=utc_now(),
+            events=[
+                f"{entry['purpose']}: {entry['command']}" for entry in transcript
+            ],
+            extra={
+                "target": "vm",
+                "host": settings.host,
+                "image": image,
+                "directory": settings.directory,
+            },
+        )
+        self._audit.record(
+            "deployment.vm",
+            plan_id=plan.id,
+            job_id=job.id,
+            host=settings.host,
+            image=image,
+            approver=approver,
+            status=job.status,
+            failures=failures[:5],
+        )
+        self.record_job(job)
         return job
 
     # -- observation ------------------------------------------------------
@@ -507,14 +666,33 @@ class DeploymentAgent:
 
     # -- helpers ----------------------------------------------------------
 
-    def _artifacts(self, dockerfile: str, pipeline_yaml: str, manifests: dict[str, str]) -> Any:
+    def _artifacts(
+        self,
+        dockerfile: str,
+        pipeline_yaml: str,
+        manifests: dict[str, str],
+        files: dict[str, str] | None = None,
+    ) -> Any:
         from .models import GeneratedArtifacts
 
         return GeneratedArtifacts(
             dockerfile=dockerfile,
             pipeline_yaml=pipeline_yaml,
             manifests=manifests,
+            files=files or {},
         )
+
+    def _vm_runtime(self) -> str:
+        """Return the container runtime of the virtual machine path."""
+        return self._settings.vm.runtime or "docker"
+
+    def _image_reference(
+        self, request: DeploymentRequest, image_repository: str, image_tag: str
+    ) -> str:
+        """Return the reference of the image of a deployment."""
+        if request.image_registry:
+            return f"{request.image_registry.rstrip('/')}/{image_repository}:{image_tag}"
+        return f"{image_repository}:{image_tag}"
 
     def _workspace(self) -> str:
         """Return the Bitbucket workspace of the configuration."""
@@ -720,10 +898,22 @@ class DeploymentAgent:
     def _validate(self, artifacts: Any, request: DeploymentRequest, stack: Any) -> list[str]:
         import yaml
 
-        from .validation import check_dockerfile
+        from .validation import (
+            check_container_user,
+            check_dockerfile,
+            check_pipeline,
+            check_secrets,
+        )
 
         findings: list[str] = []
         for problem in check_dockerfile(artifacts.dockerfile):
+            findings.append(problem)
+        for problem in check_container_user(artifacts.dockerfile):
+            findings.append(problem)
+        if artifacts.pipeline_yaml:
+            for problem in check_pipeline(artifacts.pipeline_yaml):
+                findings.append(problem)
+        for problem in check_secrets(artifacts.as_file_map()):
             findings.append(problem)
         for name, content in artifacts.manifests.items():
             try:
@@ -747,21 +937,43 @@ class DeploymentAgent:
                 "no start command was detected in the repository; confirm the entry"
                 " point before the image is built"
             )
-        if not request.live_url_host:
-            findings.append("no host configured, so the deployment will not publish a live URL")
-        if not request.service_connections.source:
-            findings.append("no source service connection is configured for checkout")
-        elif (
-            request.repository.provider == "github"
-            and "bitbucket" in request.service_connections.source.lower()
-        ):
+        if request.target == "vm":
+            if not self._settings.vm.host:
+                findings.append(
+                    "no machine is configured, so the deployment has no address"
+                    " to reach"
+                )
+        elif not request.live_url_host:
             findings.append(
-                "the source is a GitHub repository, so the pipeline needs a GitHub"
-                " service connection; the source connection is still named"
-                f" {request.service_connections.source!r}"
+                "no host configured, so the deployment will not publish a live URL"
             )
-        if not request.service_connections.cluster:
-            findings.append("no Kubernetes service connection is configured for deployment")
+        if request.target == "vm":
+            # The machine path creates no pipeline, so it reads no
+            # service connection. It does need a registry the machine
+            # can pull the image from.
+            if not request.image_registry:
+                findings.append(
+                    "the machine pulls the image from a registry, and none is"
+                    " configured, so the deployment cannot push the image"
+                )
+        else:
+            if not request.service_connections.source:
+                findings.append(
+                    "no source service connection is configured for checkout"
+                )
+            elif (
+                request.repository.provider == "github"
+                and "bitbucket" in request.service_connections.source.lower()
+            ):
+                findings.append(
+                    "the source is a GitHub repository, so the pipeline needs a"
+                    " GitHub service connection; the source connection is still"
+                    f" named {request.service_connections.source!r}"
+                )
+            if not request.service_connections.cluster:
+                findings.append(
+                    "no Kubernetes service connection is configured for deployment"
+                )
         return findings
 
     def _image_tag(self, plan_id: str) -> str:

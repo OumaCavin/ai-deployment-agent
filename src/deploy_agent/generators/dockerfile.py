@@ -67,6 +67,7 @@ ENV PORT={stack.port}
 WORKDIR /app
 COPY --from=build /src/ ./
 {prune_step}
+USER node
 EXPOSE {stack.port}
 {command}
 """
@@ -80,9 +81,11 @@ def _python_dockerfile(stack: StackSpec) -> str:
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PORT={stack.port}
+RUN useradd --create-home --uid 1000 app
 WORKDIR /app
-COPY . .
+COPY --chown=app:app . .
 {install}
+USER app
 EXPOSE {stack.port}
 {command}
 """
@@ -101,6 +104,7 @@ ENV PORT={stack.port}
 ENV ASPNETCORE_URLS=http://+:{stack.port}
 WORKDIR /app
 COPY --from=build /app/ ./
+USER app
 EXPOSE {stack.port}
 {command}
 """
@@ -117,9 +121,11 @@ COPY . .
 RUN {package}
 
 FROM eclipse-temurin:17-jre AS runtime
+RUN useradd --create-home --uid 1000 app
 ENV PORT={stack.port}
 WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
+USER app
 EXPOSE {stack.port}
 CMD ["sh", "-c", "java -jar app.jar"]
 """
@@ -133,9 +139,11 @@ COPY . .
 RUN {build}
 
 FROM eclipse-temurin:17-jre AS runtime
+RUN useradd --create-home --uid 1000 app
 ENV PORT={stack.port}
 WORKDIR /app
 COPY --from=build /src/build/libs/*.jar app.jar
+USER app
 EXPOSE {stack.port}
 CMD ["sh", "-c", "java -jar app.jar"]
 """
@@ -155,6 +163,7 @@ FROM gcr.io/distroless/static-debian12
 WORKDIR /app
 COPY --from=build /app/server .
 ENV PORT={stack.port}
+USER nonroot:nonroot
 EXPOSE {stack.port}
 ENTRYPOINT ["/app/server"]
 """
@@ -170,8 +179,9 @@ def _unknown_dockerfile(stack: StackSpec) -> str:
     return f"""# No runtime was detected in this repository.
 # The files are served as they are. Set the runtime when the project
 # declares one.
-FROM nginx:alpine
+FROM nginxinc/nginx-unprivileged:alpine
 COPY . /usr/share/nginx/html
+USER nginx
 EXPOSE {stack.port}
 """
 

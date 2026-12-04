@@ -51,10 +51,91 @@ _KNOWN_COMMANDS = {
     "cp",
     "echo",
     "apt-get",
+    "useradd",
+    "groupadd",
 }
 
 # A leading environment assignment, for example CGO_ENABLED=0.
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def check_pipeline(text: str) -> list[str]:
+    """Report the deviations of a generated pipeline from its expected shape.
+
+    The pipeline is what a build agent runs, so the order of the steps
+    is part of the contract: the registry is opened before the image
+    is built, and the manifests are applied only after the build
+    succeeded. The checkout does not keep the credentials, so a build
+    agent never holds a secret it does not need.
+    """
+    findings: list[str] = []
+    body = text or ""
+    if "Docker@2" not in body:
+        findings.append("the pipeline does not build the image with the Docker task")
+    if "KubernetesManifest@1" not in body:
+        findings.append(
+            "the pipeline does not apply the manifests with the Kubernetes task"
+        )
+    if "persistCredentials: true" in body:
+        findings.append("the pipeline keeps the credentials in the checkout")
+    if re.search(r"imageTag:\s*.latest.", body):
+        findings.append("the pipeline publishes the image with the tag latest")
+
+    login = body.find("command: login")
+    build = body.find("command: buildAndPush")
+    if login < 0:
+        findings.append("the pipeline does not log in to the registry")
+    elif build >= 0 and login > build:
+        findings.append("the pipeline builds the image before it logs in to the registry")
+
+    if "dependsOn: Build" not in body:
+        findings.append("the deploy stage does not wait for the build stage")
+    return findings
+
+
+def check_container_user(text: str) -> list[str]:
+    """Report a container that runs as root.
+
+    A container that runs as root turns an application bug into a
+    compromise of the machine, so the generated image names the
+    account it runs as.
+    """
+    users = [
+        line.split()[1]
+        for line in (text or "").splitlines()
+        if line.strip().upper().startswith("USER ") and len(line.split()) > 1
+    ]
+    if not users:
+        return ["the container file does not name the account the container runs as"]
+    if any(user.lower() in {"root", "0"} for user in users):
+        return ["the container runs as root"]
+    return []
+
+
+def check_secrets(files: dict[str, str]) -> list[str]:
+    """Report a credential that reached a generated file.
+
+    The artifacts are published to a repository and are read by every
+    reviewer, so a credential in one of them is a leak.
+    """
+    patterns = (
+        ("a bearer token", re.compile(r"(?i)authorization:\s*bearer\s+\S+")),
+        (
+            "a password",
+            re.compile(
+                r"(?i)(?<![A-Za-z0-9])"
+                r"(password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*"
+                r"['\"]?[A-Za-z0-9/+_\-]{12,}"
+            ),
+        ),
+        ("a connection string", re.compile(r"(?i)AccountKey=|SharedAccessSignature=")),
+    )
+    findings: list[str] = []
+    for name, text in files.items():
+        for label, pattern in patterns:
+            if pattern.search(text or ""):
+                findings.append(f"{name} carries {label}")
+    return findings
 
 
 def check_dockerfile(text: str) -> list[str]:
