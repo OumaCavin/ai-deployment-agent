@@ -74,6 +74,27 @@ def clone(
                 pass
 
 
+def branch_of(destination: Path, runner: Runner | None = None) -> str:
+    """Return the branch a checkout sits on.
+
+    A clone that names no branch follows the default branch of the
+    remote, so the branch it landed on is read from the checkout itself.
+    """
+    runner = runner or subprocess.run
+    result = runner(
+        ["git", "-C", str(destination), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return ""
+    branch = (result.stdout or "").strip()
+    if branch in {"", "HEAD"}:
+        return ""
+    return branch
+
+
 def redact(text: str, token: str) -> str:
     """Remove a credential from a message before it is surfaced."""
     if not token:

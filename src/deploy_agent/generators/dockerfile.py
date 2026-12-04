@@ -30,15 +30,35 @@ def _copy(files: list[str]) -> str:
     return "COPY " + " ".join(files) + " ./"
 
 
+def _command(start: str) -> str:
+    """Return the CMD instruction of a stage.
+
+    The detector only names an entry point the repository carries. When
+    it found none, the image says so instead of starting a file that the
+    project does not have, and the plan carries a finding.
+    """
+    if not start:
+        return (
+            "# No start command was detected in the repository.\n"
+            "# Set the entry point before the image is built.\n"
+        )
+    return f'CMD ["sh", "-c", "{start}"]\n'
+
+
 def _node_dockerfile(stack: StackSpec) -> str:
-    install = stack.install_command or "npm install"
+    install = f"RUN {stack.install_command}\n" if stack.install_command else ""
     build = f"RUN {stack.build_stage_command}\n" if stack.build_stage_command else ""
     prune = _PRUNE_COMMANDS.get(stack.package_manager, _PRUNE_COMMANDS["npm"])
-    start = stack.start_command or "node server.js"
+    # The prune step only makes sense when the dependencies were
+    # installed, and the manifest is only copied when the project has one.
+    prune_step = f"RUN {prune}\n" if stack.install_command else ""
+    manifest = _copy(stack.manifest_files) if stack.manifest_files else ""
+    start = stack.start_command
+    command = _command(start)
     return f"""FROM node:20-alpine AS build
 WORKDIR /src
-{_copy(stack.manifest_files or ["package.json"])}
-RUN {install}
+{manifest}
+{install}
 COPY . .
 {build}
 FROM node:20-alpine AS runtime
@@ -46,29 +66,31 @@ ENV NODE_ENV=production
 ENV PORT={stack.port}
 WORKDIR /app
 COPY --from=build /src/ ./
-RUN {prune}
+{prune_step}
 EXPOSE {stack.port}
-CMD ["sh", "-c", "{start}"]
+{command}
 """
 
 
 def _python_dockerfile(stack: StackSpec) -> str:
-    install = stack.install_command or "pip install --no-cache-dir -r requirements.txt"
-    start = stack.start_command or "python app.py"
+    install = f"RUN {stack.install_command}\n" if stack.install_command else ""
+    start = stack.start_command
+    command = _command(start)
     return f"""FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PORT={stack.port}
 WORKDIR /app
 COPY . .
-RUN {install}
+{install}
 EXPOSE {stack.port}
-CMD ["sh", "-c", "{start}"]
+{command}
 """
 
 
 def _dotnet_dockerfile(stack: StackSpec) -> str:
     publish = stack.build_stage_command or "dotnet publish -c Release -o /app"
+    command = _command(stack.start_command)
     return f"""FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 COPY . .
@@ -80,7 +102,7 @@ ENV ASPNETCORE_URLS=http://+:{stack.port}
 WORKDIR /app
 COPY --from=build /app/ ./
 EXPOSE {stack.port}
-CMD ["sh", "-c", "dotnet app.dll"]
+{command}
 """
 
 
@@ -138,6 +160,22 @@ ENTRYPOINT ["/app/server"]
 """
 
 
+def _unknown_dockerfile(stack: StackSpec) -> str:
+    """Return the container file of a repository without a runtime.
+
+    The files of a repository that declares no runtime are served as
+    they are, and the image says that no runtime was detected, so a
+    reviewer knows that the runtime of the project is still open.
+    """
+    return f"""# No runtime was detected in this repository.
+# The files are served as they are. Set the runtime when the project
+# declares one.
+FROM nginx:alpine
+COPY . /usr/share/nginx/html
+EXPOSE {stack.port}
+"""
+
+
 _BUILDERS = {
     "node": _node_dockerfile,
     "python": _python_dockerfile,
@@ -153,5 +191,5 @@ def render_dockerfile(stack: StackSpec) -> str:
     key = stack.language
     if key == "java":
         key = "java-gradle" if stack.framework == "gradle" else "java-maven"
-    builder = _BUILDERS.get(key, _python_dockerfile)
+    builder = _BUILDERS.get(key, _unknown_dockerfile)
     return HEADER + builder(stack)

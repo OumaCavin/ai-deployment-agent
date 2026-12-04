@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Mapping, Sequence
 
 from .models import StackSpec
@@ -42,6 +43,31 @@ _NODE_BUILD_COMMANDS = {
     "pnpm": "pnpm build",
 }
 
+# The files that hold the entry point of a node application, in the order
+# they are looked for. The detector only names a file the repository
+# actually carries, so the image never starts a file that is not there.
+_NODE_ENTRY_FILES = (
+    "server.js",
+    "index.js",
+    "app.js",
+    "main.js",
+    "src/server.js",
+    "src/index.js",
+    "src/app.js",
+    "src/main.js",
+)
+
+# The files that hold the entry point of a python application.
+_PYTHON_ENTRY_FILES = (
+    "app.py",
+    "main.py",
+    "server.py",
+    "run.py",
+    "wsgi.py",
+    "src/app.py",
+    "src/main.py",
+)
+
 
 def _node_install_command(package_manager: str, has_lockfile: bool) -> str:
     """Return the install command that matches the package manager.
@@ -54,6 +80,78 @@ def _node_install_command(package_manager: str, has_lockfile: bool) -> str:
     if package_manager == "yarn":
         return "yarn install --frozen-lockfile" if has_lockfile else "yarn install"
     return "pnpm install --frozen-lockfile" if has_lockfile else "pnpm install"
+
+
+def _entry_file(names: Sequence[str], candidates: Sequence[str]) -> str:
+    """Return the first candidate the repository actually carries."""
+    for candidate in candidates:
+        if candidate in names:
+            return candidate
+    return ""
+
+
+def _node_start_command(
+    package: Mapping[str, object],
+    package_manager: str,
+    names: Sequence[str],
+) -> str:
+    """Return the command that starts a node application.
+
+    The start script of the project is used when the project defines
+    one. Otherwise the entry file the repository carries is named. A
+    project without a start script and without an entry file has no
+    start command, and the plan says so instead of naming a file that
+    is not there.
+    """
+    scripts = package.get("scripts") or {}
+    if isinstance(scripts, Mapping) and scripts.get("start"):
+        return f"{package_manager} start"
+    entry = _entry_file(names, _NODE_ENTRY_FILES)
+    return f"node {entry}" if entry else ""
+
+
+def _python_start_command(framework: str, names: Sequence[str]) -> str:
+    """Return the command that starts a python application.
+
+    The entry file the repository carries is named, so the image never
+    starts a module that the project does not have.
+    """
+    if framework == "django":
+        return "python manage.py runserver 0.0.0.0:$PORT" if "manage.py" in names else ""
+    if framework == "fastapi":
+        module = "app" if "app.py" in names else ("main" if "main.py" in names else "")
+        if not module:
+            return ""
+        return f"python -m uvicorn {module}:app --host 0.0.0.0 --port $PORT"
+    entry = _entry_file(names, _PYTHON_ENTRY_FILES)
+    return f"python {entry}" if entry else ""
+
+
+def _maven_artifact(contents: Mapping[str, str]) -> str:
+    """Return the name of the jar a maven build produces.
+
+    The artifact of the project itself is the one that is not inside the
+    parent block, so the parent is removed before the name is read.
+    """
+    for name, text in contents.items():
+        if not name.endswith("pom.xml") or not text:
+            continue
+        body = re.sub(r"<parent>.*?</parent>", "", text, flags=re.S)
+        match = re.search(r"<artifactId>([^<]+)</artifactId>", body)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def _gradle_project_name(contents: Mapping[str, str]) -> str:
+    """Return the name of the jar a gradle build produces."""
+    for name, text in contents.items():
+        if not name.endswith(("settings.gradle", "settings.gradle.kts")) or not text:
+            continue
+        match = re.search(r"rootProject\.name\s*=\s*['\"]([^'\"]+)['\"]", text)
+        if match:
+            return match.group(1).strip()
+    return ""
 
 
 def detect_port(contents: Mapping[str, str]) -> int | None:
@@ -85,6 +183,16 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
 
     if any(name.endswith(".csproj") or name.endswith(".fsproj") for name in names):
         evidence = [name for name in names if name.endswith((".csproj", ".fsproj"))][:3] or ["*.csproj"]
+        # The assembly that the publish step produces carries the name of
+        # the project file, so the image starts the assembly of the
+        # project and not an assembly that no project builds. The name
+        # is read from the original path, because the case of a file
+        # name is part of the name of the assembly.
+        project = next(
+            (path for path in files if path.endswith((".csproj", ".fsproj"))),
+            "",
+        )
+        assembly = Path(project).stem if project else "app"
         return StackSpec(
             language="dotnet",
             framework=_dotnet_framework(names),
@@ -92,7 +200,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             package_manager="nuget",
             port=detect_port(contents) or _DEFAULT_PORTS["dotnet"],
             build_command="dotnet publish -c Release -o /app",
-            start_command="dotnet /app/app.dll",
+            start_command=f"dotnet {assembly}.dll",
             base_image="mcr.microsoft.com/dotnet/sdk:8.0",
             evidence=evidence,
             confidence="high",
@@ -136,7 +244,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
                 if has_build_script
                 else f"{install_command} --omit=dev"
             ),
-            start_command="npm start" if package.get("scripts", {}).get("start") else "node server.js",
+            start_command=_node_start_command(package, package_manager, names),
             base_image="node:20-alpine",
             evidence=evidence,
             confidence="high",
@@ -169,11 +277,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             package_manager="pip",
             port=detect_port(contents) or _DEFAULT_PORTS["python"],
             build_command=install_command,
-            start_command=(
-                "python -m uvicorn app:app --host 0.0.0.0 --port $PORT"
-                if framework == "fastapi"
-                else "python app.py"
-            ),
+            start_command=_python_start_command(framework, names),
             base_image="python:3.11-slim",
             evidence=[marker],
             confidence="high",
@@ -182,6 +286,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         )
 
     if "pom.xml" in names:
+        artifact = _maven_artifact(contents)
         return StackSpec(
             language="java",
             framework="maven",
@@ -189,7 +294,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             package_manager="maven",
             port=detect_port(contents) or _DEFAULT_PORTS["java"],
             build_command="mvn -B package -DskipTests",
-            start_command="java -jar target/app.jar",
+            start_command=f"java -jar target/{artifact}.jar" if artifact else "",
             base_image="eclipse-temurin:17-jdk",
             evidence=["pom.xml"],
             confidence="high",
@@ -199,6 +304,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         )
 
     if "build.gradle" in names or "build.gradle.kts" in names:
+        project = _gradle_project_name(contents)
         return StackSpec(
             language="java",
             framework="gradle",
@@ -206,11 +312,12 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             package_manager="gradle",
             port=detect_port(contents) or _DEFAULT_PORTS["java"],
             build_command="./gradlew build -x test",
-            start_command="java -jar build/libs/app.jar",
+            start_command=f"java -jar build/libs/{project}.jar" if project else "",
             base_image="eclipse-temurin:17-jdk",
             evidence=["build.gradle"],
             confidence="high",
             build_stage_command="./gradlew build -x test",
+            manifest_files=["build.gradle"],
         )
 
     if "go.mod" in names:
@@ -230,10 +337,37 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             manifest_files=["go.mod"] + (["go.sum"] if "go.sum" in names else []),
         )
 
+    # A repository without a manifest still has a language. A python
+    # script is named as the entry point and no dependency step is
+    # rendered, because the project declares no dependencies.
+    scripts = [
+        name
+        for name in names
+        if name.endswith(".py")
+        and not name.startswith(("venv/", ".venv/", "env/", "site-packages/"))
+    ]
+    if scripts:
+        entry = _entry_file(names, _PYTHON_ENTRY_FILES) or scripts[0]
+        return StackSpec(
+            language="python",
+            framework="python",
+            runtime_version="3.11",
+            package_manager="pip",
+            port=detect_port(contents) or _DEFAULT_PORTS["python"],
+            build_command="",
+            start_command=f"python {entry}",
+            base_image="python:3.11-slim",
+            evidence=scripts[:3],
+            confidence="medium",
+            install_command="",
+        )
+
     return StackSpec(
         language="unknown",
         framework="unknown",
-        port=detect_port(contents) or 8080,
+        # A repository without a runtime serves its files, and the
+        # server listens on the port the image exposes.
+        port=detect_port(contents) or 80,
         evidence=[joined[:200]] if joined else ["empty tree"],
         confidence="low",
     )

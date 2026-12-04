@@ -158,7 +158,10 @@ the agent works out the rest:
   empty and the agent uses the branch the repository publishes by default.
 - The stack is detected from the files it finds: .NET, Node.js, Python, Java
   and Go, with the runtime version and the start command taken from the
-  project files.
+  project files. The start command only names a file the repository
+  carries, so the image never starts an entry point that is not there.
+  A repository without a runtime is reported as such, with a finding that
+  asks for the runtime, instead of being given a guessed one.
 - The credential of a private repository travels with the request. It is read
   from a password field in the portal or from an environment variable on the
   command line, it is used for the check and for the clone, and it never

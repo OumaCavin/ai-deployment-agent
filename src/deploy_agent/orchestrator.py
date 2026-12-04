@@ -29,6 +29,7 @@ from .integrations import (
     KubernetesClient,
     LLMClient,
 )
+from .integrations import git
 from .integrations.bitbucket import parse_repository_reference
 from .repositories import (
     RepositoryAccessError,
@@ -75,6 +76,8 @@ READABLE_FILES = (
     "appsettings.json",
     "Dockerfile",
     "README.md",
+    "settings.gradle",
+    "settings.gradle.kts",
 )
 
 
@@ -199,7 +202,13 @@ class DeploymentAgent:
         never carries a credential.
         """
         request = self._with_default_branch(request, token)
-        files, contents, workspace = self._load_repository(request, token)
+        files, contents, workspace, branch = self._load_repository(request, token)
+        if branch and branch != request.repository.branch:
+            request = request.model_copy(
+                update={
+                    "repository": request.repository.model_copy(update={"branch": branch})
+                }
+            )
         stack = detect_stack(files, contents)
         if request.container_port:
             stack.port = request.container_port
@@ -545,7 +554,13 @@ class DeploymentAgent:
                 reference = None
             if reference is not None:
                 outcome = self.check_repository(reference, token)
-                branch = str(outcome.get("branch") or "main")
+                if outcome.get("accessible"):
+                    branch = str(outcome.get("branch") or "main")
+                else:
+                    # The branch is left open, so the clone follows the
+                    # default branch of the remote and the branch it
+                    # landed on is read from the checkout.
+                    branch = ""
         return request.model_copy(
             update={
                 "repository": repository.model_copy(update={"branch": branch})
@@ -649,7 +664,7 @@ class DeploymentAgent:
 
     def _load_repository(
         self, request: DeploymentRequest, token: str = ""
-    ) -> tuple[list[str], dict[str, str], Path | None]:
+    ) -> tuple[list[str], dict[str, str], Path | None, str]:
         workspace: Path | None = None
         if request.repository.provider == "local":
             root = Path(request.repository.url)
@@ -659,7 +674,7 @@ class DeploymentAgent:
                 if path.is_file() and ".git" not in path.parts
             ]
             contents = self._read_contents(root, files)
-            return files, contents, None
+            return files, contents, None, ""
 
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
         root = self.checkout_source(request, workspace / "source", token)
@@ -669,7 +684,12 @@ class DeploymentAgent:
             if path.is_file() and ".git" not in path.parts
         ]
         contents = self._read_contents(root, files)
-        return files, contents, workspace
+        branch = ""
+        if not request.repository.branch:
+            # The clone followed the default branch of the remote, so the
+            # branch it landed on is the branch the plan carries.
+            branch = git.branch_of(root)
+        return files, contents, workspace, branch
 
     def _read_contents(self, root: Path, files: Sequence[str]) -> dict[str, str]:
         contents: dict[str, str] = {}
@@ -709,6 +729,11 @@ class DeploymentAgent:
             findings.append("pipeline definition still contains unresolved placeholders")
         if stack.confidence == "low":
             findings.append("stack detection is uncertain; confirm the runtime and start command")
+        elif not stack.start_command:
+            findings.append(
+                "no start command was detected in the repository; confirm the entry"
+                " point before the image is built"
+            )
         if not request.live_url_host:
             findings.append("no host configured, so the deployment will not publish a live URL")
         if not request.service_connections.source:

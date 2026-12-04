@@ -571,6 +571,10 @@ Mermaid and that every link in the documentation resolves.
 ## Extension points
 
 - A new stack means a new Dockerfile template and a detection rule.
+- A detection rule names a file the repository carries. When no entry
+  point is found, the stack carries no start command, the image says so
+  and the plan carries a finding, rather than naming a file that the
+  project does not have.
 - A new target platform means a new integration that implements plan, execute,
   observe and remediate.
 - A new remediation means an entry in the allowlist and a builder in the

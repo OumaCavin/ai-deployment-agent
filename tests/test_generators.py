@@ -75,3 +75,43 @@ def test_manifests_render_expected_objects():
 
     ingress = yaml.safe_load(manifests["k8s/ingress.yaml"])
     assert ingress["spec"]["rules"][0]["host"] == "app.example.com"
+
+
+def test_dockerfile_names_the_entry_point_that_was_detected():
+    dockerfile = render_dockerfile(
+        StackSpec(language="node", framework="express", port=3000, start_command="node index.js")
+    )
+    assert 'CMD ["sh", "-c", "node index.js"]' in dockerfile
+
+
+def test_dockerfile_does_not_start_a_file_the_project_does_not_have():
+    dockerfile = render_dockerfile(
+        StackSpec(language="node", framework="node", port=3000, start_command="")
+    )
+
+    assert "CMD" not in dockerfile
+    assert "No start command was detected" in dockerfile
+
+
+def test_a_repository_without_a_runtime_is_served_with_a_web_server():
+    dockerfile = render_dockerfile(StackSpec(language="unknown", framework="unknown", port=80))
+
+    assert "No runtime was detected" in dockerfile
+    assert "FROM nginx:alpine" in dockerfile
+    assert "EXPOSE 80" in dockerfile
+    assert "CMD" not in dockerfile
+
+
+def test_a_project_without_a_manifest_has_no_install_step():
+    dockerfile = render_dockerfile(
+        StackSpec(
+            language="python",
+            framework="python",
+            port=8000,
+            start_command="python hello.py",
+            install_command="",
+        )
+    )
+
+    assert "RUN pip install" not in dockerfile
+    assert 'CMD ["sh", "-c", "python hello.py"]' in dockerfile
