@@ -5,6 +5,24 @@ from __future__ import annotations
 from deploy_agent.config import DEFAULT_BITBUCKET_WORKSPACE, Settings
 
 
+def test_the_environment_variable_names_the_target_environment():
+    settings = Settings.from_env({"ENVIRONMENT": "Development"})
+
+    assert settings.target_environment == "Development"
+
+
+def test_the_target_environment_has_a_default():
+    settings = Settings.from_env({})
+
+    assert settings.target_environment == "dev"
+
+
+def test_the_portal_token_is_read_from_the_environment():
+    settings = Settings.from_env({"DEPLOY_AGENT_PORTAL_TOKEN": "s3cret-value"})
+
+    assert settings.portal_token == "s3cret-value"
+
+
 def test_a_token_alone_configures_the_bitbucket_client():
     settings = Settings.from_env({"BITBUCKET_APP_PASSWORD": "secret-token"})
 

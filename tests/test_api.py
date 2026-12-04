@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
+from deploy_agent.config import Settings
 
 from conftest import FakeAzureDevOps, FakeKubernetes
 
@@ -17,6 +18,43 @@ def test_health_reports_configuration(tmp_path, sample_app):
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_the_api_is_open_when_no_token_is_set(tmp_path, sample_app):
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
+
+
+def test_the_api_asks_for_the_token_when_one_is_set(tmp_path, sample_app):
+    app = create_app(settings=Settings(portal_token="s3cret-value"))
+    client = TestClient(app)
+
+    assert client.get("/api/health").status_code == 200
+
+    refused = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "hello-world",
+            "namespace": "apps",
+        },
+    )
+    assert refused.status_code == 401
+
+    accepted = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "hello-world",
+            "namespace": "apps",
+        },
+        headers={"Authorization": "Bearer s3cret-value"},
+    )
+    assert accepted.status_code == 200
 
 
 def test_plan_endpoint_returns_generated_artifacts(tmp_path, sample_app):

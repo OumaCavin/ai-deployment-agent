@@ -71,6 +71,12 @@ CONFIGURATION_KEYS = (
     "CHAT_DEPLOYMENT",
     "CHAT_MODEL",
     "CHAT_VERSION",
+    "AZURE_APP_CONFIG_CONNECTION_STRING",
+    "AZURE_APP_CONFIG_LABEL",
+    "AZURE_APP_CONFIG_API_VERSION",
+    "ENVIRONMENT",
+    "DEPLOY_AGENT_ENVIRONMENT",
+    "DEPLOY_AGENT_PORTAL_TOKEN",
     "DEPLOY_AGENT_DRY_RUN",
 )
 
@@ -200,6 +206,8 @@ class Settings:
     kubernetes: KubernetesSettings = KubernetesSettings()
     llm: LLMSettings = LLMSettings()
     dry_run: bool = False
+    target_environment: str = "dev"
+    portal_token: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -258,4 +266,8 @@ class Settings:
             kubernetes=kubernetes,
             llm=llm,
             dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},
+            target_environment=(
+                first_value(env, "DEPLOY_AGENT_ENVIRONMENT", "ENVIRONMENT") or "dev"
+            ),
+            portal_token=read_value(env, "DEPLOY_AGENT_PORTAL_TOKEN"),
         )

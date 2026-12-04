@@ -250,7 +250,52 @@ called once per observation, to explain the findings. It never selects a
 remediation and never writes an artifact, so a wrong answer cannot change
 what the agent does.
 
+## Azure App Configuration
+
+The agent reads its configuration from the process environment and from the
+local environment file. A store of Azure App Configuration can hold the same
+variables, so one place holds the credentials of every tool:
+
+```bash
+AZURE_APP_CONFIG_CONNECTION_STRING=Endpoint=https://your-store.azconfig.io;Id=...;Secret=...
+```
+
+The keys of the store carry the names of the variables of the agent, for
+example BITBUCKET_APP_PASSWORD, AZURE_DEVOPS_PAT and AZURE_OPENAI_API_KEY.
+Only the variables the agent understands are taken from the store, and a
+value that is already in the environment always wins:
+
+| Source | Priority |
+| --- | --- |
+| the shell | highest |
+| the environment file | middle |
+| Azure App Configuration | lowest |
+
+AZURE_APP_CONFIG_LABEL selects a label of the store, and
+AZURE_APP_CONFIG_API_VERSION the version of the data plane. The report says
+whether the store answers:
+
+```bash
+deploy-agent doctor
+```
+
+```text
+  config store     : reachable, 6 variables the agent uses
+```
+
 ## Safety switches
+
+`DEPLOY_AGENT_PORTAL_TOKEN` protects the portal. The portal creates
+pipelines and applies remediations, so a portal that is reachable from
+another machine asks for a token:
+
+```bash
+DEPLOY_AGENT_PORTAL_TOKEN=your-token
+```
+
+Every call then carries an Authorization header, and the form of the portal
+asks for the token. The health endpoint stays open, so a probe can still see
+whether the portal answers.
 
 `DEPLOY_AGENT_DRY_RUN=true` makes the agent refuse every change to a
 shared system. It creates no pipeline and applies no remediation, and it

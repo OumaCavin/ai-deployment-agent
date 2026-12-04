@@ -7,11 +7,26 @@ const remediationOutput = document.getElementById("remediation-output");
 const approverInput = document.getElementById("approver");
 const executeButton = document.getElementById("execute-button");
 const observeButton = document.getElementById("observe-button");
+const tokenInput = document.getElementById("portal-token");
+
+tokenInput.value = window.localStorage.getItem("portal-token") || "";
+tokenInput.addEventListener("change", () => {
+  window.localStorage.setItem("portal-token", tokenInput.value);
+});
+
+function headers(extra) {
+  const result = Object.assign({}, extra || {});
+  const token = tokenInput.value.trim();
+  if (token) {
+    result["Authorization"] = "Bearer " + token;
+  }
+  return result;
+}
 
 async function post(url, body) {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: headers({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -22,7 +37,7 @@ async function post(url, body) {
 }
 
 async function get(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: headers() });
   if (!response.ok) {
     throw new Error(await response.text());
   }

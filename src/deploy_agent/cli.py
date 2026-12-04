@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from .appconfig import DEFAULT_API_VERSION, app_configuration_status, load_app_configuration
 from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
@@ -148,6 +149,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="registry host that holds the image, for example localhost:5000",
     )
     plan.add_argument("--host", default="", help="public host name for the ingress")
+    plan.add_argument(
+        "--target-environment",
+        default="",
+        help="name of the target environment (default: the ENVIRONMENT variable)",
+    )
     plan.add_argument("--workspace-repo", default="", help="repository that holds generated artifacts")
     plan.add_argument(
         "--workspace-repo-type",
@@ -318,6 +324,27 @@ def _llm_detail(settings: Settings, agent: DeploymentAgent) -> str:
     return detail
 
 
+def _app_configuration_detail() -> str:
+    """Describe the optional Azure App Configuration source in one line.
+
+    The store is read live, so the report says whether it answers and how
+    many of its variables the agent understands. No value is ever shown.
+    """
+    connection_string = os.environ.get("AZURE_APP_CONFIG_CONNECTION_STRING", "").strip()
+    if not connection_string:
+        return "not configured"
+    keys, error = app_configuration_status(
+        connection_string,
+        label=os.environ.get("AZURE_APP_CONFIG_LABEL", "").strip(),
+        api_version=os.environ.get("AZURE_APP_CONFIG_API_VERSION", DEFAULT_API_VERSION).strip(),
+    )
+    if error:
+        if error.startswith("HTTP"):
+            return f"refused ({error})"
+        return f"not reachable ({error})"
+    return f"reachable, {len(keys)} variables the agent uses"
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -359,6 +386,12 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     lines.append(f"  language model   : {_llm_detail(settings, agent)}")
     if agent.llm.last_error:
         lines.append(f"    last call failed : {agent.llm.last_error}")
+    lines.append(f"  environment       : {settings.target_environment}")
+    lines.append(f"  config store     : {_app_configuration_detail()}")
+    lines.append(
+        "  portal token     : "
+        + ("required by the portal" if settings.portal_token else "not required")
+    )
     lines.append(f"  dry run          : {'on' if settings.dry_run else 'off'}")
     lines.append("")
     ready = token_present
@@ -731,6 +764,7 @@ def _dispatch(
             image_repository=args.image_repository,
             image_registry=args.registry,
             live_url_host=args.host,
+            target_environment=args.target_environment or settings.target_environment,
             workspace_repository=(
                 RepositoryRef(provider="local", url=workspace) if workspace else None
             ),
@@ -930,6 +964,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     env_file = find_env_file(getattr(args, "env_file", ""))
     load_env_file(env_file)
+    load_app_configuration()
     sanitize_environment()
     settings = Settings.from_env()
     agent = DeploymentAgent(settings)

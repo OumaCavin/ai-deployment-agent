@@ -24,6 +24,7 @@ header {
 }
 
 header h1 { margin: 0; font-size: 24px; letter-spacing: 0.02em; }
+header .token { margin-top: 12px; max-width: 340px; }
 header p { margin: 6px 0 0; color: var(--muted); }
 
 main {

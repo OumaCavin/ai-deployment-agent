@@ -62,6 +62,56 @@ def test_doctor_reports_a_present_credential_without_printing_it(monkeypatch, tm
     assert "s3cret-value" not in output
 
 
+def test_the_plan_carries_the_target_environment_of_the_machine(monkeypatch, tmp_path, capsys):
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setenv("ENVIRONMENT", "Development")
+    app = _sample_app(tmp_path)
+    plan_path = tmp_path / "plan.json"
+
+    main(
+        [
+            "plan",
+            "--repo",
+            str(app),
+            "--provider",
+            "local",
+            "--service",
+            "hello-world",
+            "--output",
+            str(plan_path),
+        ]
+    )
+
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["request"]["target_environment"] == "Development"
+
+
+def test_the_target_environment_can_be_stated(monkeypatch, tmp_path, capsys):
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setenv("ENVIRONMENT", "Development")
+    app = _sample_app(tmp_path)
+    plan_path = tmp_path / "plan.json"
+
+    main(
+        [
+            "plan",
+            "--repo",
+            str(app),
+            "--provider",
+            "local",
+            "--service",
+            "hello-world",
+            "--target-environment",
+            "staging",
+            "--output",
+            str(plan_path),
+        ]
+    )
+
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["request"]["target_environment"] == "staging"
+
+
 def test_doctor_reports_the_advisory_language_model(monkeypatch, tmp_path, capsys):
     _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("AZURE_OPENAI_API_BASE", "https://example.openai.azure.com")

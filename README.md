@@ -462,6 +462,65 @@ the model, and where it would be sent it is truncated and passed as data
 instead of as instructions. The key is read from the environment and never
 ends up in an artifact, in a job record or in the audit log.
 
+## Azure App Configuration
+
+The agent reads its configuration from the process environment and from a
+local environment file. An installation that keeps its credentials in Azure
+App Configuration can point the agent at the same store, so one place holds
+the secrets of every tool:
+
+```bash
+AZURE_APP_CONFIG_CONNECTION_STRING=Endpoint=https://your-store.azconfig.io;Id=...;Secret=...
+```
+
+The store is read once, at startup, and only the variables the agent
+understands are taken from it, so the keys in the store carry the same names
+as the variables of the agent: BITBUCKET_APP_PASSWORD, AZURE_DEVOPS_PAT,
+AZURE_OPENAI_API_KEY and so on. A value that is already in the process
+environment always wins, and so does the local environment file, so an
+export in the shell overrides the store.
+
+AZURE_APP_CONFIG_LABEL selects a label of the store, and
+AZURE_APP_CONFIG_API_VERSION the version of the data plane, which defaults
+to 2023-11-01. The report says whether the store answers:
+
+```text
+  config store     : reachable, 6 variables the agent uses
+```
+
+The access key signs the requests with HMAC-SHA256, the scheme of the data
+plane, and it is never printed, never logged and never written anywhere. A
+store that cannot be reached is not an error: the agent carries on with the
+configuration it has.
+
+## The portal token
+
+The portal creates pipelines and applies remediations, so it can be
+protected with a token. The token is optional: without it the portal
+behaves as before, which is the right choice for a portal that only listens
+on the loopback interface.
+
+```bash
+DEPLOY_AGENT_PORTAL_TOKEN=your-token
+```
+
+Every call to the portal then carries an Authorization header, and the form
+of the portal asks for the token and keeps it in the browser. The health
+endpoint stays open, so a probe can still see whether the portal answers.
+
+## The target environment
+
+ENVIRONMENT names the target environment of a plan, and the
+--target-environment option overrides it. The name travels with the plan
+into the generated pipeline, so the artifacts say which environment they
+belong to:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --service hello-world --namespace apps --target-environment staging \
+  --output plan.json
+```
+
 ## Bitbucket Cloud workspace
 
 The agent works with the oumacavin workspace. Create the application repository
