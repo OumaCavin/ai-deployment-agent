@@ -78,6 +78,8 @@ def _plan(tmp_path, monkeypatch):
             str(app),
             "--provider",
             "local",
+            "--target",
+            "local",
             "--service",
             "hello-world",
             "--namespace",

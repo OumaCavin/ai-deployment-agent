@@ -63,6 +63,15 @@ input {
 
 input:focus { outline: 1px solid var(--accent); }
 
+select {
+  background: #0d1016;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
 button {
   background: var(--accent);
   border: none;

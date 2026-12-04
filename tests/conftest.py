@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from deploy_agent.config import AzureDevOpsSettings, KubernetesSettings, Settings
+from deploy_agent.config import AzureDevOpsSettings, LocalSettings, Settings
 from deploy_agent.integrations.azure_devops import AzureDevOpsClient
 
 
@@ -96,7 +96,7 @@ def settings() -> Settings:
         azure_devops=AzureDevOpsSettings(
             organization="example-org", project="example-project", pat="secret-token"
         ),
-        kubernetes=KubernetesSettings(namespace="default"),
+        local=LocalSettings(namespace="default"),
     )
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from deploy_agent.cli import _resolve_context
-from deploy_agent.config import KubernetesSettings, Settings
+from deploy_agent.config import LocalSettings, Settings
 
 
 class FakeKubernetes:
@@ -34,14 +34,14 @@ def test_an_explicit_context_wins():
 
 def test_a_configured_context_is_used_when_the_kubeconfig_holds_it():
     agent = FakeAgent(FakeKubernetes())
-    settings = Settings(kubernetes=KubernetesSettings(context="kind-other"))
+    settings = Settings(local=LocalSettings(context="kind-other"))
 
     assert _resolve_context(agent, settings) == "kind-other"
 
 
 def test_a_configured_context_that_does_not_exist_falls_back():
     agent = FakeAgent(FakeKubernetes())
-    settings = Settings(kubernetes=KubernetesSettings(context="your-context"))
+    settings = Settings(local=LocalSettings(context="your-context"))
 
     assert _resolve_context(agent, settings) == "kind-deploy-agent"
 

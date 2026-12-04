@@ -59,6 +59,7 @@ planForm.addEventListener("submit", async (event) => {
       branch: value(planForm, "branch") || "main",
     },
     service_name: value(planForm, "service"),
+    target: value(planForm, "target") || "cloud",
     namespace: value(planForm, "namespace") || "default",
     container_port: port ? Number(port) : null,
     image_repository: value(planForm, "imageRepository"),

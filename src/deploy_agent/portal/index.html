@@ -23,6 +23,10 @@
       <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app" required /></label>
       <label>Branch<input name="branch" value="main" /></label>
       <label>Service name<input name="service" placeholder="hello-world" required /></label>
+      <label>Deployment path<select name="target">
+        <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>
+        <option value="local">local (kind cluster on this machine)</option>
+      </select></label>
       <label>Namespace<input name="namespace" value="default" /></label>
       <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
       <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>

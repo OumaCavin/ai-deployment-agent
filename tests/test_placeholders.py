@@ -25,7 +25,7 @@ def test_a_real_value_is_kept():
 def test_the_example_context_does_not_reach_the_settings():
     settings = Settings.from_env({"KUBECONFIG_CONTEXT": "your-context"})
 
-    assert settings.kubernetes.context == ""
+    assert settings.local.context == ""
 
 
 def test_the_example_token_is_not_a_credential():

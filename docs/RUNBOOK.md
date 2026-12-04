@@ -1,5 +1,68 @@
 # Runbook
 
+## The two deployment paths
+
+The agent deploys in two ways. The local path runs on this machine: it
+builds the image, pushes it to a registry on the same machine and applies
+the manifests to a kind cluster. The cloud path creates a pipeline in Azure
+DevOps that deploys to a cluster of the cloud.
+
+Each path carries its own configuration and never reads the configuration
+of the other one:
+
+| Purpose | Variable |
+| --- | --- |
+| the kind cluster of this machine | `DEPLOY_AGENT_LOCAL_CLUSTER` |
+| the context of the local cluster | `DEPLOY_AGENT_LOCAL_CONTEXT` |
+| the kubeconfig of the local cluster | `DEPLOY_AGENT_LOCAL_KUBECONFIG` |
+| the namespace of the local deployment | `DEPLOY_AGENT_LOCAL_NAMESPACE` |
+| the registry of the local deployment | `DEPLOY_AGENT_LOCAL_REGISTRY` |
+| the port of the port forward | `DEPLOY_AGENT_LOCAL_PORT` |
+| the organization of the cloud path | `AZURE_DEVOPS_ORG` |
+| the project of the cloud path | `AZURE_DEVOPS_PROJECT` |
+| the token of the cloud path | `AZURE_DEVOPS_PAT` |
+| the connections of the pipeline | `DEPLOY_AGENT_CLOUD_*_CONNECTION` |
+| the cluster of the cloud path | `DEPLOY_AGENT_CLOUD_KUBECONFIG`, `DEPLOY_AGENT_CLOUD_CONTEXT` |
+| the namespace of the cloud deployment | `DEPLOY_AGENT_CLOUD_NAMESPACE` |
+
+KUBECONFIG, KUBECONFIG_CONTEXT and KUBERNETES_NAMESPACE are the older names
+of the three local values and still work. The kubeconfig of the local path
+is never used for the Kubernetes service connection of the cloud path, so a
+kind cluster cannot end up in the pipeline that deploys to the cloud.
+
+The plan says which path it belongs to, and every command refuses a plan
+of the other path:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local --service hello-world --namespace apps \
+  --registry localhost:5000 --output plan.json
+
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+```
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target cloud --service hello-world --namespace apps \
+  --source-endpoint bitbucket-cloud --registry-endpoint acr-service-connection \
+  --cluster-endpoint kubernetes-service-connection --output plan.json
+
+deploy-agent execute --plan plan.json --approver cavin.otieno --output job.json
+```
+
+The report says what each path is ready for:
+
+```bash
+deploy-agent doctor
+```
+
+```text
+  local path       : cluster kind-deploy-agent, namespace apps, registry localhost:5000, port 8080
+    ready to deploy locally: yes
+  cloud path       : organization my-org, project my-project, token present, connections bitbucket-cloud / acr-service-connection / kubernetes-service-connection, namespace production, context aks-production
+    ready to deploy to the cloud: yes
+```
+
 ## Local cluster
 
 A local cluster is the fastest way to validate the deployment half of the
@@ -20,6 +83,7 @@ Then plan and deploy:
 
 ```bash
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
   --service hello-world --namespace apps --image-repository helloworld \
   --host app.example.com --output plan.json
 
@@ -52,6 +116,7 @@ reference in the manifests matches the image that was pushed:
 
 ```bash
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
   --service hello-world --namespace apps --image-repository helloworld \
   --registry localhost:5000 --registry-endpoint local-registry \
   --output plan.json

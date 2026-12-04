@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
-from .config import Settings
+from .config import KubernetesSettings, Settings
 from .detection import detect_stack
 from .diagnosis import build_actions, classify, extract_error_lines
 from .errors import ConfigurationError
@@ -90,7 +90,7 @@ class DeploymentAgent:
         self._bitbucket = bitbucket or (
             BitbucketClient(settings.bitbucket) if settings.bitbucket else None
         )
-        self._kube = kube or KubernetesClient(settings.kubernetes)
+        self._kube = kube or KubernetesClient(settings.local.cluster_settings())
         self._llm = llm or LLMClient(settings.llm)
         self._audit = audit or AuditLog(path=Path("audit/agent.log"))
         self._jobs: dict[str, DeploymentJob] = {}
@@ -125,6 +125,31 @@ class DeploymentAgent:
     def azure_devops_configured(self) -> bool:
         """Whether Azure DevOps credentials are available."""
         return self._ado is not None
+
+    def bound_to(self, context: str = "", kubeconfig: str = "") -> "DeploymentAgent":
+        """Return an agent bound to the cluster a job was deployed against.
+
+        A job records the context and the kubeconfig it was deployed
+        against, so a later observation reaches the same cluster even when
+        it runs in a new process, and whether that cluster belongs to the
+        local path or to the cloud path.
+        """
+        if not context and not kubeconfig:
+            return self
+        cluster = KubernetesSettings(
+            context=context or self._settings.local.context,
+            kubeconfig=kubeconfig or self._settings.local.kubeconfig,
+            namespace=self._settings.local.namespace,
+        )
+        return DeploymentAgent(
+            self._settings,
+            ado=self._ado,
+            bitbucket=self._bitbucket,
+            kube=KubernetesClient(cluster),
+            llm=self._llm,
+            audit=self._audit,
+        )
+
 
     def get_job(self, job_id: str) -> DeploymentJob | None:
         """Return a stored job by identifier."""
@@ -225,6 +250,14 @@ class DeploymentAgent:
             run_id=run_id,
             approved_by=approver,
             approved_at=utc_now(),
+            extra={
+                "mode": "cloud",
+                "target": "cloud",
+                "context": self._settings.cloud.context,
+                "kubeconfig": self._settings.cloud.kubeconfig or "",
+                "namespace": plan.request.namespace,
+                "service": plan.request.service_name,
+            },
         )
         self._jobs[job.id] = job
         self._audit.record(

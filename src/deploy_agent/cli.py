@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import tempfile
-from dataclasses import replace
+
 from pathlib import Path
 
 from .appconfig import DEFAULT_API_VERSION, app_configuration_status, load_app_configuration
@@ -140,7 +140,17 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--provider", default="bitbucket", choices=["bitbucket", "local"])
     plan.add_argument("--branch", default="main")
     plan.add_argument("--service", required=True, help="service name used for workloads and URLs")
-    plan.add_argument("--namespace", default="default")
+    plan.add_argument(
+        "--target",
+        default="cloud",
+        choices=["local", "cloud"],
+        help="which deployment path the plan is built for",
+    )
+    plan.add_argument(
+        "--namespace",
+        default="",
+        help="target namespace (default: the namespace of the chosen path)",
+    )
     plan.add_argument("--port", type=int, default=0)
     plan.add_argument("--image-repository", default="")
     plan.add_argument(
@@ -276,10 +286,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     local.add_argument("--plan", required=True, help="plan file produced by the plan command")
     local.add_argument("--output", default="", help="write the deployment job to this file")
-    local.add_argument("--cluster", default="kind-deploy-agent", help="name of the local cluster")
+    local.add_argument(
+        "--cluster",
+        default="",
+        help="name of the local cluster (default: the local profile)",
+    )
     local.add_argument("--namespace", default="", help="target namespace")
     local.add_argument("--context", default="", help="kubeconfig context")
-    local.add_argument("--port", type=int, default=8080, help="local port of the port forward")
+    local.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="local port of the port forward (default: the local profile)",
+    )
     local.add_argument(
         "--dry-run", action="store_true", help="print the commands without running them"
     )
@@ -345,6 +364,72 @@ def _app_configuration_detail() -> str:
     return f"reachable, {len(keys)} variables the agent uses"
 
 
+def _local_context(agent, settings: Settings) -> str:
+    """Return the context of the local cluster, if the agent knows one."""
+    configured = settings.local.context.strip()
+    if configured and configured in agent.kubernetes.contexts():
+        return configured
+    return agent.kubernetes.current_context()
+
+
+def _local_detail(settings: Settings, agent: DeploymentAgent) -> str:
+    """Describe the configuration of the local path in one line."""
+    local = settings.local
+    registry = local.registry or "none, the image is loaded into the cluster"
+    detail = (
+        f"cluster {local.cluster}, namespace {local.namespace}, "
+        f"registry {registry}, port {local.port}"
+    )
+    if local.kubeconfig:
+        detail += f", kubeconfig {local.kubeconfig}"
+    context = _local_context(agent, settings)
+    if context:
+        detail += f", context {context}"
+    return detail
+
+
+def _local_ready(settings: Settings, agent: DeploymentAgent) -> str:
+    """Say whether the local path can reach its cluster."""
+    context = _local_context(agent, settings)
+    if not context:
+        return "no (no kubeconfig context was found)"
+    code, _ = agent.kubernetes.probe(["get", "nodes"], context=context)
+    if code != 0:
+        return f"no (the cluster of the context {context} does not answer)"
+    return "yes"
+
+
+def _cloud_detail(settings: Settings) -> str:
+    """Describe the configuration of the cloud path in one line."""
+    cloud = settings.cloud
+    parts: list[str] = []
+    if settings.azure_devops:
+        parts.append(f"organization {settings.azure_devops.organization}")
+        parts.append(f"project {settings.azure_devops.project or 'not set'}")
+        parts.append("token present" if settings.azure_devops.pat else "no token")
+    else:
+        parts.append("organization not configured")
+    parts.append(
+        f"connections {cloud.source_connection} / {cloud.registry_connection}"
+        f" / {cloud.cluster_connection}"
+    )
+    parts.append(f"namespace {cloud.namespace}")
+    if cloud.kubeconfig:
+        parts.append(f"kubeconfig {cloud.kubeconfig}")
+    if cloud.context:
+        parts.append(f"context {cloud.context}")
+    return ", ".join(parts)
+
+
+def _cloud_ready(settings: Settings) -> str:
+    """Say whether the cloud path can create a pipeline."""
+    if settings.azure_devops is None:
+        return "no (AZURE_DEVOPS_ORG and AZURE_DEVOPS_PAT are missing)"
+    if not settings.azure_devops.pat:
+        return "no (the personal access token is missing)"
+    return "yes"
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -373,16 +458,11 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
         lines.append(f"  azure devops     : configured ({detail})")
     else:
         lines.append("  azure devops     : not configured")
-    kubernetes = settings.kubernetes
-    kubernetes_detail = f"namespace {kubernetes.namespace}"
-    if kubernetes.kubeconfig:
-        kubernetes_detail += f", kubeconfig {kubernetes.kubeconfig}"
-    if kubernetes.context:
-        kubernetes_detail += f", context {kubernetes.context}"
-    current = agent.kubernetes.current_context()
-    if current:
-        kubernetes_detail += f", kubectl context {current}"
-    lines.append(f"  kubernetes       : {kubernetes_detail}")
+    lines.append("")
+    lines.append(f"  local path       : {_local_detail(settings, agent)}")
+    lines.append(f"    ready to deploy locally: {_local_ready(settings, agent)}")
+    lines.append(f"  cloud path       : {_cloud_detail(settings)}")
+    lines.append(f"    ready to deploy to the cloud: {_cloud_ready(settings)}")
     lines.append(f"  language model   : {_llm_detail(settings, agent)}")
     if agent.llm.last_error:
         lines.append(f"    last call failed : {agent.llm.last_error}")
@@ -411,7 +491,16 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
 
 
 def _local_job(
-    plan, image: str, namespace: str, service: str, args, context: str, healthy: bool = True
+    plan,
+    image: str,
+    namespace: str,
+    service: str,
+    args,
+    context: str,
+    healthy: bool = True,
+    port: int = 8080,
+    kubeconfig: str = "",
+    cluster: str = "",
 ):
     """Build the job record of a local deployment.
 
@@ -429,32 +518,54 @@ def _local_job(
         status="deployed" if healthy else "failed",
         build_status="completed",
         build_result="succeeded" if healthy else "failed",
-        live_url=f"http://localhost:{args.port}",
+        live_url=f"http://localhost:{port}",
         approved_by="local",
         approved_at=utc_now(),
         extra={
             "mode": "local",
+            "target": "local",
             "image": image,
-            "cluster": args.cluster,
+            "cluster": cluster,
             "context": context,
+            "kubeconfig": kubeconfig,
             "namespace": namespace,
             "service": service,
         },
     )
 
 
-def _agent_for(settings: Settings, context: str = "") -> DeploymentAgent:
-    """Build an agent, optionally bound to another cluster context.
+def _require_target(plan, expected: str) -> None:
+    """Refuse a plan that was built for the other deployment path.
 
-    A job records the context it was deployed against, so a later
-    observation reaches the same cluster even when it runs in a new
-    process.
+    The two paths carry their own configuration, so a plan that names the
+    wrong one would deploy against the wrong cluster with the wrong
+    registry. The plan says which path it belongs to and the command
+    checks it.
     """
-    if context and context != settings.kubernetes.context:
-        settings = replace(
-            settings, kubernetes=replace(settings.kubernetes, context=context)
-        )
-    return DeploymentAgent(settings)
+    target = plan.request.target
+    if target == expected:
+        return
+    raise ConfigurationError(
+        f"the plan was built for the {target} path",
+        hint=(
+            f"the {expected} path deploys a plan built with --target {expected}."
+            f" Regenerate the plan with 'deploy-agent plan --target {expected}"
+            " ...' and try again."
+        ),
+    )
+
+
+def _agent_for(
+    agent: DeploymentAgent, context: str = "", kubeconfig: str = ""
+) -> DeploymentAgent:
+    """Build an agent bound to the cluster a job was deployed against.
+
+    A job records the context and the kubeconfig it was deployed
+    against, so a later observation reaches the same cluster even when
+    it runs in a new process, and whether that cluster belongs to the
+    local path or to the cloud path.
+    """
+    return agent.bound_to(context, kubeconfig)
 
 
 def _refuse_in_dry_run(settings: Settings) -> None:
@@ -490,7 +601,7 @@ def _azure_devops_client(settings: Settings):
     return AzureDevOpsClient(settings.azure_devops)
 
 
-def _build_service_connection(args: argparse.Namespace) -> dict:
+def _build_service_connection(args: argparse.Namespace, settings: Settings) -> dict:
     """Build the service endpoint payload for the requested connection type.
 
     Secrets are read from the environment, never from the command line, so a
@@ -518,11 +629,19 @@ def _build_service_connection(args: argparse.Namespace) -> dict:
         )
 
     if args.type == "kubernetes":
-        path = args.kubeconfig or os.environ.get("KUBECONFIG", "")
+        # The connection describes the cloud cluster. The kubeconfig of the
+        # local path is never used here, so a kind cluster can never end up
+        # in the connection of the cloud pipeline.
+        path = args.kubeconfig or settings.cloud.kubeconfig or ""
         if not path:
             raise ConfigurationError(
-                "no kubeconfig was found",
-                hint="Set KUBECONFIG or pass --kubeconfig with the path to the cluster config.",
+                "no kubeconfig was found for the cloud cluster",
+                hint=(
+                    "Set DEPLOY_AGENT_CLOUD_KUBECONFIG in the environment file, or"
+                    " pass --kubeconfig with the path to the kubeconfig of the"
+                    " cloud cluster. The kubeconfig of the local path is not used"
+                    " here, so the two paths stay independent."
+                ),
             )
         content, cluster_url, context = read_kubeconfig(path)
         if not (args.url or cluster_url):
@@ -533,9 +652,9 @@ def _build_service_connection(args: argparse.Namespace) -> dict:
         return kubernetes_endpoint(
             name=args.name,
             cluster_url=args.url or cluster_url,
-            namespace=args.namespace or "default",
+            namespace=args.namespace or settings.cloud.namespace,
             kubeconfig=content,
-            context=args.context or context,
+            context=args.context or settings.cloud.context or context,
             accept_untrusted_certs=args.accept_untrusted_certs,
         )
 
@@ -563,7 +682,7 @@ def _resolve_context(agent, settings, requested: str = "") -> str:
     """
     if requested:
         return requested
-    configured = settings.kubernetes.context.strip()
+    configured = settings.local.context.strip()
     if configured and configured in agent.kubernetes.contexts():
         return configured
     return agent.kubernetes.current_context()
@@ -617,8 +736,11 @@ def _local_deploy(args, settings, agent) -> int:
 
     plan = DeploymentPlan.model_validate(_load_json(args.plan))
     request = plan.request
+    _require_target(plan, "local")
     namespace = args.namespace or request.namespace
     service = request.service_name
+    cluster = args.cluster or settings.local.cluster
+    port = args.port or settings.local.port
     context = _resolve_context(agent, settings, args.context)
     image = _image_reference(plan)
     if not image:
@@ -666,7 +788,7 @@ def _local_deploy(args, settings, agent) -> int:
         manifests=manifests,
         namespace=namespace,
         service=service,
-        cluster=args.cluster,
+        cluster=cluster,
         context=context,
         registry=request.image_registry,
         rollout_timeout=args.rollout_timeout,
@@ -676,7 +798,7 @@ def _local_deploy(args, settings, agent) -> int:
     print()
     print(f"  image      : {image}")
     print(f"  namespace  : {namespace}")
-    print(f"  cluster    : {args.cluster}")
+    print(f"  cluster    : {cluster}")
     print(f"  source     : {source_root}")
     print()
 
@@ -704,7 +826,18 @@ def _local_deploy(args, settings, agent) -> int:
     # The job is written even when the deployment failed: the observation
     # loop exists to diagnose exactly that case.
     healthy = not failures
-    job = _local_job(plan, image, namespace, service, args, context, healthy)
+    job = _local_job(
+        plan,
+        image,
+        namespace,
+        service,
+        args,
+        context,
+        healthy,
+        port=port,
+        kubeconfig=settings.local.kubeconfig or "",
+        cluster=cluster,
+    )
     agent.register_plan(plan)
     agent.record_job(job)
     _save_json(args.output, job.model_dump())
@@ -718,7 +851,7 @@ def _local_deploy(args, settings, agent) -> int:
         ):
             print(
                 "hint: create the cluster first with 'kind create cluster --name"
-                f" {args.cluster}'"
+                f" {cluster}'"
             )
         if args.output:
             print()
@@ -730,13 +863,13 @@ def _local_deploy(args, settings, agent) -> int:
         return 1
 
     forward = port_forward_command(
-        service=service, namespace=namespace, port=args.port, context=context
+        service=service, namespace=namespace, port=port, context=context
     )
 
     print("The workload is running. Reach it with a port forward:")
     print()
     print(f"  {forward}")
-    print(f"  then open http://localhost:{args.port}")
+    print(f"  then open http://localhost:{port}")
     if args.output:
         print()
         print(f"  the deployment job was written to {args.output}")
@@ -756,13 +889,16 @@ def _dispatch(
     """Run the requested subcommand."""
     if args.command == "plan":
         workspace = args.workspace_repo
+        profile = settings.local if args.target == "local" else settings.cloud
         request = DeploymentRequest(
             repository=RepositoryRef(provider=args.provider, url=args.repo, branch=args.branch),
             service_name=args.service,
-            namespace=args.namespace,
+            target=args.target,
+            namespace=args.namespace or profile.namespace,
             container_port=args.port or None,
             image_repository=args.image_repository,
-            image_registry=args.registry,
+            image_registry=args.registry
+            or (settings.local.registry if args.target == "local" else ""),
             live_url_host=args.host,
             target_environment=args.target_environment or settings.target_environment,
             workspace_repository=(
@@ -770,9 +906,9 @@ def _dispatch(
             ),
             workspace_repository_type=args.workspace_repo_type,
             service_connections={
-                "source": args.source_endpoint,
-                "registry": args.registry_endpoint,
-                "cluster": args.cluster_endpoint,
+                "source": args.source_endpoint or profile.source_connection,
+                "registry": args.registry_endpoint or profile.registry_connection,
+                "cluster": args.cluster_endpoint or profile.cluster_connection,
             },
         )
         plan = agent.plan(request)
@@ -794,6 +930,7 @@ def _dispatch(
 
         _refuse_in_dry_run(settings)
         plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        _require_target(plan, "cloud")
         agent.register_plan(plan)
         job = agent.execute(plan, args.approver)
         _save_json(args.output, job.model_dump())
@@ -804,7 +941,11 @@ def _dispatch(
         from .models import DeploymentJob, DeploymentPlan
 
         job = DeploymentJob.model_validate(_load_json(args.job))
-        agent = _agent_for(settings, str(job.extra.get("context", "")))
+        agent = _agent_for(
+            agent,
+            str(job.extra.get("context", "")),
+            str(job.extra.get("kubeconfig", "")),
+        )
         if args.plan:
             agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
         result = agent.observe(job)
@@ -819,7 +960,11 @@ def _dispatch(
 
         _refuse_in_dry_run(settings)
         job = DeploymentJob.model_validate(_load_json(args.job))
-        agent = _agent_for(settings, str(job.extra.get("context", "")))
+        agent = _agent_for(
+            agent,
+            str(job.extra.get("context", "")),
+            str(job.extra.get("kubeconfig", "")),
+        )
         if args.plan:
             agent.register_plan(DeploymentPlan.model_validate(_load_json(args.plan)))
         try:
@@ -895,7 +1040,7 @@ def _dispatch(
 
     if args.command == "service-connection-create":
         client = _azure_devops_client(settings)
-        payload = _build_service_connection(args)
+        payload = _build_service_connection(args, settings)
         try:
             descriptor = type_descriptor(
                 client.list_service_endpoint_types(args.type), args.type

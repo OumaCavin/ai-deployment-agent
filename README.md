@@ -112,6 +112,7 @@ Plan a deployment without touching any cloud system:
 ```bash
 deploy-agent plan \
   --repo https://bitbucket.org/oumacavin/hello-world \
+  --target cloud \
   --service hello-world \
   --namespace apps \
   --image-repository helloworld \
@@ -141,6 +142,47 @@ Start the portal:
 ```bash
 deploy-agent serve --host 127.0.0.1 --port 8000
 ```
+
+## Two deployment paths
+
+The agent deploys in two ways, and each way carries its own configuration.
+The local path runs on the machine of the operator: it builds the image,
+pushes it to a registry on the same machine and applies the manifests to a
+kind cluster. The cloud path creates a pipeline in Azure DevOps that
+deploys to a cluster of the cloud.
+
+| | local path | cloud path |
+| --- | --- | --- |
+| plan | `deploy-agent plan --target local ...` | `deploy-agent plan --target cloud ...` |
+| deploy | `deploy-agent local-deploy --plan plan.json` | `deploy-agent execute --plan plan.json --approver <name>` |
+| cluster | the kind cluster of this machine | the cluster of the Kubernetes service connection |
+| registry | the registry of this machine, or none | the registry of the service connection |
+| configuration | `DEPLOY_AGENT_LOCAL_*` | `AZURE_DEVOPS_*` and `DEPLOY_AGENT_CLOUD_*` |
+
+Neither path reads the configuration of the other one. The kubeconfig of the
+local path cannot end up in the Kubernetes service connection of the cloud
+path, and the connections of the cloud path cannot change what the local
+path applies. A plan carries the path it belongs to, and every command
+refuses a plan of the other path:
+
+```text
+error: the plan was built for the cloud path
+hint: the local path deploys a plan built with --target local. Regenerate the plan with 'deploy-agent plan --target local ...' and try again.
+```
+
+Both paths can be configured at the same time, and the report says what
+each one is ready for:
+
+```text
+  local path       : cluster kind-deploy-agent, namespace apps, registry localhost:5000, port 8080
+    ready to deploy locally: yes
+  cloud path       : organization my-org, project my-project, token present, connections bitbucket-cloud / acr-service-connection / kubernetes-service-connection, namespace production, context aks-production
+    ready to deploy to the cloud: yes
+```
+
+The source of the application, the Bitbucket credentials, the advisory
+language model and the dry run switch are shared by both paths, because
+both deploy the same application for the same operator.
 
 ## Validate the whole agent locally
 
@@ -270,6 +312,7 @@ offers to recreate it.
 
 ```bash
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
   --service hello-world --namespace apps --image-repository helloworld \
   --registry localhost:5000 --registry-endpoint local-registry \
   --source-endpoint bitbucket-cloud --cluster-endpoint kubernetes-service-connection \

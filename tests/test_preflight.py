@@ -39,6 +39,8 @@ def _plan(tmp_path) -> str:
             str(app),
             "--provider",
             "local",
+            "--target",
+            "local",
             "--service",
             "hello-world",
             "--output",

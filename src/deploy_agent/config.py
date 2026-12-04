@@ -56,6 +56,21 @@ CONFIGURATION_KEYS = (
     "KUBECONFIG",
     "KUBECONFIG_CONTEXT",
     "KUBERNETES_NAMESPACE",
+    "DEPLOY_AGENT_LOCAL_CLUSTER",
+    "DEPLOY_AGENT_LOCAL_CONTEXT",
+    "DEPLOY_AGENT_LOCAL_KUBECONFIG",
+    "DEPLOY_AGENT_LOCAL_NAMESPACE",
+    "DEPLOY_AGENT_LOCAL_REGISTRY",
+    "DEPLOY_AGENT_LOCAL_PORT",
+    "DEPLOY_AGENT_LOCAL_SOURCE_CONNECTION",
+    "DEPLOY_AGENT_LOCAL_REGISTRY_CONNECTION",
+    "DEPLOY_AGENT_LOCAL_CLUSTER_CONNECTION",
+    "DEPLOY_AGENT_CLOUD_SOURCE_CONNECTION",
+    "DEPLOY_AGENT_CLOUD_REGISTRY_CONNECTION",
+    "DEPLOY_AGENT_CLOUD_CLUSTER_CONNECTION",
+    "DEPLOY_AGENT_CLOUD_CONTEXT",
+    "DEPLOY_AGENT_CLOUD_KUBECONFIG",
+    "DEPLOY_AGENT_CLOUD_NAMESPACE",
     "LLM_PROVIDER",
     "LLM_API_KEY",
     "LLM_MODEL",
@@ -144,6 +159,16 @@ def llm_settings(env: Mapping[str, str]) -> LLMSettings:
     )
 
 
+def _port_value(env: Mapping[str, str]) -> int:
+    """Return the local port of the port forward, or the default."""
+    raw = read_value(env, "DEPLOY_AGENT_LOCAL_PORT")
+    try:
+        port = int(raw)
+    except ValueError:
+        return 8080
+    return port if 1 <= port <= 65535 else 8080
+
+
 @dataclass(frozen=True)
 class AzureDevOpsSettings:
     """Connection settings for the Azure DevOps organization and project.
@@ -186,6 +211,61 @@ class KubernetesSettings:
 
 
 @dataclass(frozen=True)
+class LocalSettings:
+    """Configuration of the local path: a kind cluster and a registry.
+
+    The local path runs on the machine of the operator. It never reads the
+    organization, the project or the service connections of the cloud path,
+    so a local deployment cannot be influenced by a cloud configuration and
+    the other way round.
+    """
+
+    cluster: str = "kind-deploy-agent"
+    context: str = ""
+    kubeconfig: str | None = None
+    namespace: str = "apps"
+    registry: str = ""
+    port: int = 8080
+    source_connection: str = "bitbucket-cloud"
+    registry_connection: str = "local-registry"
+    cluster_connection: str = "kubernetes-service-connection"
+
+    def cluster_settings(self) -> KubernetesSettings:
+        """Return the coordinates of the local cluster."""
+        return KubernetesSettings(
+            context=self.context,
+            kubeconfig=self.kubeconfig,
+            namespace=self.namespace,
+        )
+
+
+@dataclass(frozen=True)
+class CloudSettings:
+    """Configuration of the Azure DevOps path.
+
+    The cloud path creates a pipeline, so it needs the organization, the
+    project and the names of the service connections. Its cluster is the
+    one the pipeline deploys to, which is not the cluster of the local
+    path.
+    """
+
+    source_connection: str = "bitbucket-cloud"
+    registry_connection: str = "acr-service-connection"
+    cluster_connection: str = "kubernetes-service-connection"
+    context: str = ""
+    kubeconfig: str | None = None
+    namespace: str = "default"
+
+    def cluster_settings(self) -> KubernetesSettings:
+        """Return the coordinates of the cloud cluster."""
+        return KubernetesSettings(
+            context=self.context,
+            kubeconfig=self.kubeconfig,
+            namespace=self.namespace,
+        )
+
+
+@dataclass(frozen=True)
 class LLMSettings:
     """Optional language-model provider used for advisory steps only."""
 
@@ -203,7 +283,8 @@ class Settings:
 
     azure_devops: AzureDevOpsSettings | None = None
     bitbucket: BitbucketSettings | None = None
-    kubernetes: KubernetesSettings = KubernetesSettings()
+    local: LocalSettings = LocalSettings()
+    cloud: CloudSettings = CloudSettings()
     llm: LLMSettings = LLMSettings()
     dry_run: bool = False
     target_environment: str = "dev"
@@ -252,10 +333,35 @@ class Settings:
                 auth_style=env.get("BITBUCKET_AUTH", "bearer").lower(),
             )
 
-        kubernetes = KubernetesSettings(
-            context=read_value(env, "KUBECONFIG_CONTEXT"),
-            kubeconfig=read_value(env, "KUBECONFIG") or None,
-            namespace=read_value(env, "KUBERNETES_NAMESPACE", "default") or "default",
+        # The local path and the cloud path carry their own coordinates.
+        # The generic names belong to the local path, because that is where
+        # they were used before the paths were separated, and the cloud
+        # path has to name its own cluster.
+        local = LocalSettings(
+            cluster=first_value(env, "DEPLOY_AGENT_LOCAL_CLUSTER") or "kind-deploy-agent",
+            context=first_value(env, "DEPLOY_AGENT_LOCAL_CONTEXT", "KUBECONFIG_CONTEXT"),
+            kubeconfig=first_value(env, "DEPLOY_AGENT_LOCAL_KUBECONFIG", "KUBECONFIG") or None,
+            namespace=first_value(env, "DEPLOY_AGENT_LOCAL_NAMESPACE", "KUBERNETES_NAMESPACE")
+            or "apps",
+            registry=first_value(env, "DEPLOY_AGENT_LOCAL_REGISTRY"),
+            port=_port_value(env),
+            source_connection=first_value(env, "DEPLOY_AGENT_LOCAL_SOURCE_CONNECTION")
+            or "bitbucket-cloud",
+            registry_connection=first_value(env, "DEPLOY_AGENT_LOCAL_REGISTRY_CONNECTION")
+            or "local-registry",
+            cluster_connection=first_value(env, "DEPLOY_AGENT_LOCAL_CLUSTER_CONNECTION")
+            or "kubernetes-service-connection",
+        )
+        cloud = CloudSettings(
+            source_connection=first_value(env, "DEPLOY_AGENT_CLOUD_SOURCE_CONNECTION")
+            or "bitbucket-cloud",
+            registry_connection=first_value(env, "DEPLOY_AGENT_CLOUD_REGISTRY_CONNECTION")
+            or "acr-service-connection",
+            cluster_connection=first_value(env, "DEPLOY_AGENT_CLOUD_CLUSTER_CONNECTION")
+            or "kubernetes-service-connection",
+            context=read_value(env, "DEPLOY_AGENT_CLOUD_CONTEXT"),
+            kubeconfig=read_value(env, "DEPLOY_AGENT_CLOUD_KUBECONFIG") or None,
+            namespace=read_value(env, "DEPLOY_AGENT_CLOUD_NAMESPACE", "default") or "default",
         )
 
         llm = llm_settings(env)
@@ -263,7 +369,8 @@ class Settings:
         return cls(
             azure_devops=azure_devops,
             bitbucket=bitbucket,
-            kubernetes=kubernetes,
+            local=local,
+            cloud=cloud,
             llm=llm,
             dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},
             target_environment=(

@@ -91,6 +91,7 @@ kind create cluster --name kind-deploy-agent
 kubectl config use-context kind-deploy-agent
 
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
   --service hello-world --namespace apps --image-repository helloworld \
   --host app.example.com --output plan.json
 
@@ -106,6 +107,7 @@ pipeline pushes the image instead of loading it into the nodes:
 ```bash
 ./scripts/setup_local_registry.sh
 deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \
+  --target local \
   --service hello-world --namespace apps --image-repository helloworld \
   --registry localhost:5000 --registry-endpoint local-registry \
   --output plan.json
