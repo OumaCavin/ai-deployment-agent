@@ -16,6 +16,7 @@ plans/
 jobs/
 plan.json
 job.json
+broken.json
 kind-config.yaml
 kind
 kubectl
