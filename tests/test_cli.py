@@ -62,6 +62,20 @@ def test_doctor_reports_a_present_credential_without_printing_it(monkeypatch, tm
     assert "s3cret-value" not in output
 
 
+def test_doctor_reports_the_advisory_language_model(monkeypatch, tmp_path, capsys):
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setenv("AZURE_OPENAI_API_BASE", "https://example.openai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "azure-key")
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT_NAME", "gpt-4.1")
+
+    main(["doctor"])
+
+    output = capsys.readouterr().out
+    assert "azure" in output
+    assert "gpt-4.1" in output
+    assert "azure-key" not in output
+
+
 def test_the_cli_reads_credentials_from_an_environment_file(monkeypatch, tmp_path, capsys):
     _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("DEPLOY_AGENT_ENV_FILE", str(tmp_path / ".env"))

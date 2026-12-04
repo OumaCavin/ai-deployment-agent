@@ -215,6 +215,41 @@ git add . && git commit -m "feat(app): add hello world sample service for the pr
 git push -u origin main
 ```
 
+## The advisory language model
+
+The model is optional. The agent plans, deploys, observes and remediates
+without it, and every artifact comes from the deterministic templates.
+
+To use Azure OpenAI, put these four values in the environment file:
+
+```bash
+LLM_PROVIDER=azure
+AZURE_OPENAI_API_BASE=https://your-resource.openai.azure.com
+AZURE_OPENAI_API_KEY=your-api-key
+AZURE_OPENAI_API_VERSION=2025-01-01-preview
+AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4.1
+```
+
+The CHAT_ENDPOINT, CHAT_KEY, CHAT_DEPLOYMENT, CHAT_VERSION and CHAT_MODEL
+names are read as well, so an environment that already describes the
+resource needs no extra variables. The provider is detected from the
+endpoint when LLM_PROVIDER is not set.
+
+Check what the agent found:
+
+```bash
+deploy-agent doctor
+```
+
+```text
+  language model   : azure, deployment gpt-4.1, ready
+```
+
+A deployment that never calls the endpoint costs nothing, and the model is
+called once per observation, to explain the findings. It never selects a
+remediation and never writes an artifact, so a wrong answer cannot change
+what the agent does.
+
 ## Safety switches
 
 `DEPLOY_AGENT_DRY_RUN=true` makes the agent refuse every change to a

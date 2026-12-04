@@ -296,6 +296,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _llm_detail(settings: Settings, agent: DeploymentAgent) -> str:
+    """Describe the advisory language model in one line.
+
+    The model only explains findings. It never selects a remediation and
+    never produces an artifact, so the report says what it is and whether
+    it can be called.
+    """
+    llm = settings.llm
+    if llm.provider == "disabled":
+        return "disabled"
+    detail = llm.provider
+    if llm.provider == "azure":
+        detail += f", deployment {llm.deployment or llm.model or 'not set'}"
+    elif llm.model:
+        detail += f", model {llm.model}"
+    if agent.llm_available:
+        detail += ", ready"
+    else:
+        detail += ", not usable: a key and an endpoint are required"
+    return detail
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -334,7 +356,9 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     if current:
         kubernetes_detail += f", kubectl context {current}"
     lines.append(f"  kubernetes       : {kubernetes_detail}")
-    lines.append(f"  language model   : {settings.llm.provider}")
+    lines.append(f"  language model   : {_llm_detail(settings, agent)}")
+    if agent.llm.last_error:
+        lines.append(f"    last call failed : {agent.llm.last_error}")
     lines.append(f"  dry run          : {'on' if settings.dry_run else 'off'}")
     lines.append("")
     ready = token_present

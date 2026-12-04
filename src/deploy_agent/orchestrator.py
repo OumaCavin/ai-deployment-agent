@@ -102,6 +102,11 @@ class DeploymentAgent:
         return self._llm.available
 
     @property
+    def llm(self) -> LLMClient:
+        """The advisory language model client, with its last error."""
+        return self._llm
+
+    @property
     def bitbucket_configured(self) -> bool:
         """Whether Bitbucket Cloud credentials are available."""
         return self._bitbucket is not None

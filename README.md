@@ -423,6 +423,45 @@ same artifacts and the same observation loop:
 A hosted Azure DevOps agent cannot reach a kind cluster on a laptop, so the
 self-hosted agent is what makes this path work from the cloud side.
 
+## The advisory language model
+
+The agent works without a language model. Every artifact it produces comes
+from the deterministic templates, and every cluster change comes from an
+allowlisted command that a named person approved. A model is optional and
+advisory: it explains a failure in plain language and nothing else. It never
+selects a remediation, never writes a Dockerfile, a pipeline or a manifest,
+and never receives a credential.
+
+Turn it on with an endpoint that speaks the OpenAI protocol. Azure OpenAI
+qualifies, with the deployment in the path of the request and the api version
+in the query:
+
+```bash
+LLM_PROVIDER=azure
+AZURE_OPENAI_API_BASE=https://your-resource.openai.azure.com
+AZURE_OPENAI_API_KEY=your-api-key
+AZURE_OPENAI_API_VERSION=2025-01-01-preview
+AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4.1
+```
+
+The agent also reads CHAT_ENDPOINT, CHAT_KEY, CHAT_DEPLOYMENT, CHAT_VERSION
+and CHAT_MODEL, because the same resource is often described by both sets of
+names. The generic LLM_ values win over them.
+
+The provider is detected from the endpoint when LLM_PROVIDER is not set, and
+LLM_PROVIDER=disabled switches the model off. The report says what the agent
+found:
+
+```text
+  language model   : azure, deployment gpt-4.1, ready
+```
+
+The model receives the findings and a short excerpt of the container logs,
+and nothing else. Repository content is untrusted data: it is never sent to
+the model, and where it would be sent it is truncated and passed as data
+instead of as instructions. The key is read from the environment and never
+ends up in an artifact, in a job record or in the audit log.
+
 ## Bitbucket Cloud workspace
 
 The agent works with the oumacavin workspace. Create the application repository

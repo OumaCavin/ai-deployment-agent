@@ -24,6 +24,7 @@ PLACEHOLDER_VALUES = frozenset(
         "your-email-address",
         "your-model",
         "your-registry",
+        "your-resource.openai.azure.com",
         "your-namespace",
         "/path/to/kubeconfig",
         "change-me",
@@ -59,6 +60,17 @@ CONFIGURATION_KEYS = (
     "LLM_API_KEY",
     "LLM_MODEL",
     "LLM_BASE_URL",
+    "LLM_API_VERSION",
+    "LLM_DEPLOYMENT",
+    "AZURE_OPENAI_API_BASE",
+    "AZURE_OPENAI_API_KEY",
+    "AZURE_OPENAI_API_VERSION",
+    "AZURE_OPENAI_DEPLOYMENT_NAME",
+    "CHAT_ENDPOINT",
+    "CHAT_KEY",
+    "CHAT_DEPLOYMENT",
+    "CHAT_MODEL",
+    "CHAT_VERSION",
     "DEPLOY_AGENT_DRY_RUN",
 )
 
@@ -73,6 +85,57 @@ def read_value(env: Mapping[str, str], key: str, default: str = "") -> str:
     if raw.lower() in PLACEHOLDER_VALUES:
         return ""
     return raw
+
+
+def first_value(env: Mapping[str, str], *keys: str) -> str:
+    """Return the first value that is present among the keys.
+
+    The same resource is often described by more than one set of names, so
+    the agent accepts the generic ones and the Azure OpenAI ones.
+    """
+    for key in keys:
+        value = read_value(env, key)
+        if value:
+            return value
+    return ""
+
+
+def llm_settings(env: Mapping[str, str]) -> LLMSettings:
+    """Build the settings of the optional advisory language model.
+
+    The agent talks to a chat completion endpoint that speaks the OpenAI
+    protocol. Azure OpenAI serves the same protocol with the deployment in
+    the path and the api version in the query, so the variables that already
+    describe an Azure OpenAI resource are read as they are. The provider is
+    taken from LLM_PROVIDER when it is set, and detected from the endpoint
+    otherwise.
+    """
+    api_key = first_value(env, "LLM_API_KEY", "AZURE_OPENAI_API_KEY", "CHAT_KEY")
+    base_url = first_value(env, "LLM_BASE_URL", "AZURE_OPENAI_API_BASE", "CHAT_ENDPOINT")
+    deployment = first_value(
+        env, "LLM_DEPLOYMENT", "AZURE_OPENAI_DEPLOYMENT_NAME", "CHAT_DEPLOYMENT"
+    )
+    model = first_value(env, "LLM_MODEL") or deployment or first_value(env, "CHAT_MODEL")
+    api_version = first_value(
+        env, "LLM_API_VERSION", "AZURE_OPENAI_API_VERSION", "CHAT_VERSION"
+    )
+
+    provider = read_value(env, "LLM_PROVIDER", "").lower()
+    if not provider:
+        if base_url and "azure" in base_url.lower():
+            provider = "azure"
+        elif api_key:
+            provider = "openai"
+        else:
+            provider = "disabled"
+    return LLMSettings(
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+        api_version=api_version,
+        deployment=deployment,
+    )
 
 
 @dataclass(frozen=True)
@@ -124,6 +187,8 @@ class LLMSettings:
     api_key: str = ""
     model: str = ""
     base_url: str = ""
+    api_version: str = ""
+    deployment: str = ""
 
 
 @dataclass(frozen=True)
@@ -185,12 +250,7 @@ class Settings:
             namespace=read_value(env, "KUBERNETES_NAMESPACE", "default") or "default",
         )
 
-        llm = LLMSettings(
-            provider=read_value(env, "LLM_PROVIDER", "disabled").lower() or "disabled",
-            api_key=read_value(env, "LLM_API_KEY"),
-            model=read_value(env, "LLM_MODEL"),
-            base_url=read_value(env, "LLM_BASE_URL"),
-        )
+        llm = llm_settings(env)
 
         return cls(
             azure_devops=azure_devops,
