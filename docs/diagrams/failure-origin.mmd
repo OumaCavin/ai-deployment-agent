@@ -1,0 +1,24 @@
+flowchart LR
+    logs["Container logs of the failing pod, current and previous"]
+    classify["Classify the failure, for example out_of_memory"]
+    trace["Read the place the trace names, main.py:42"]
+    source["Read the source of the application again"]
+    section["Attach the code around the place that failed"]
+    finding["Finding with the code origin"]
+    advisory["Advisory model step, names the change that would fix it"]
+    proposal["An allowlisted action is proposed"]
+    gate{"Approver recorded"}
+    applied["The action is applied to the cluster"]
+    manual["A person applies the change to the source of the application"]
+
+    logs --> classify
+    classify --> trace
+    trace --> source
+    source --> section
+    section --> finding
+    finding --> advisory
+    advisory --> proposal
+    proposal --> gate
+    gate -->|"approved"| applied
+    gate -->|"rejected"| manual
+    finding -.->|"the agent never edits the source"| manual

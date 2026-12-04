@@ -65,7 +65,9 @@ flowchart LR
     bb[("Bitbucket Cloud")]
     ado["Azure DevOps Pipelines"]
     acr[("Container registry")]
-    k8s["Kubernetes cluster"]
+    k8s[("Kubernetes cluster")]
+    kind[("kind cluster on the machine of the operator")]
+    vm[("Virtual machine over SSH")]
     url["Public URL"]
 
     dev -->|"repository, branch, target, approver"| portal
@@ -75,6 +77,9 @@ flowchart LR
     ado -->|"builds and pushes image"| acr
     ado -->|"applies manifests"| k8s
     k8s --> url
+    agent -->|"builds, pushes and applies on the machine of the operator"| kind
+    agent -->|"builds, pushes, copies the compose file and starts it"| vm
+    vm --> url
     agent -->|"observes pods, events and logs"| k8s
     agent -->|"live URL, findings and proposed fix"| dev
 ```
@@ -82,6 +87,12 @@ flowchart LR
 Key diagrams:
 
 - [System context](docs/diagrams/system-context.mmd)
+- [The deployment paths](docs/diagrams/deployment-paths.mmd)
+- [The local path](docs/diagrams/local-path.mmd)
+- [The machine path](docs/diagrams/machine-path.mmd)
+- [Conformance checks](docs/diagrams/conformance-checks.mmd)
+- [The origin of a failure](docs/diagrams/failure-origin.mmd)
+- [Configuration precedence](docs/diagrams/configuration-precedence.mmd)
 - [Workspace topology](docs/diagrams/workspace-topology.mmd)
 - [Bitbucket integration](docs/diagrams/bitbucket-integration.mmd)
 - [Repository resolution](docs/diagrams/repository-resolution.mmd)

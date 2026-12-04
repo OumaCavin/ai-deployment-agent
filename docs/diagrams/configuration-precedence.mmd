@@ -1,0 +1,24 @@
+flowchart TB
+    shell["The shell, an exported value"]
+    envfile[("The environment file, .env next to the command")]
+    store[("Azure App Configuration, read once at start up")]
+    load["The agent loads its settings from the environment"]
+    understood["Only the variables the agent understands are taken"]
+    doctor["The report says what was found and what is missing"]
+
+    subgraph settings["The settings of the agent"]
+        local["Local path settings, DEPLOY_AGENT_LOCAL_*"]
+        cloud["Cloud path settings, AZURE_DEVOPS_* and DEPLOY_AGENT_CLOUD_*"]
+        machine["Machine path settings, DEPLOY_AGENT_VM_*"]
+        shared["Shared settings: the source credential, the advisory model, the dry run switch"]
+    end
+
+    shell -->|"highest priority"| load
+    envfile -->|"middle priority"| load
+    store -->|"lowest priority"| load
+    load --> understood
+    understood --> local
+    understood --> cloud
+    understood --> machine
+    understood --> shared
+    load --> doctor

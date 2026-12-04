@@ -18,12 +18,14 @@ flowchart TB
         docker["Dockerfile generator"]
         pipeline["Pipeline generator"]
         manifests["Manifest generator"]
+        machinecompose["Compose and deployment script generator"]
     end
 
     subgraph adapters["External system adapters"]
         bitbucket["Bitbucket adapter"]
         adoclient["Azure DevOps adapter"]
         kube["Kubernetes adapter"]
+        ssh["Virtual machine adapter over SSH"]
         model["Language model adapter, advisory only"]
     end
 
@@ -31,6 +33,7 @@ flowchart TB
         policy["Approval gates and remediation allowlist"]
         audit["Append only audit log"]
         redaction["Secret redaction"]
+        conformance["Conformance checks over every generated artifact"]
     end
 
     portal --> orch
@@ -45,3 +48,4 @@ flowchart TB
     orch --> governance
     policy --> audit
     redaction --> policy
+    conformance --> policy

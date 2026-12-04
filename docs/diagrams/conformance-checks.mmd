@@ -1,0 +1,26 @@
+flowchart LR
+    artifacts["Generated artifacts: Dockerfile, pipeline and manifests"]
+    dockercheck["check_dockerfile, every instruction is understood by the builder"]
+    usercheck["check_container_user, the image names the account it runs as"]
+    pipelinecheck["check_pipeline, login before the build, the deploy waits for the build, no kept credentials, no latest tag"]
+    secretscheck["check_secrets, no bearer token, password or connection string"]
+    kindcheck["The manifests parse as YAML and declare a Kubernetes kind"]
+    findings["Findings on the plan, sentences a reviewer reads"]
+    gate{"A reviewer approves the plan"}
+    publish["The artifacts are published and committed"]
+    template["The template is corrected and the plan is built again"]
+
+    artifacts --> dockercheck
+    artifacts --> usercheck
+    artifacts --> pipelinecheck
+    artifacts --> secretscheck
+    artifacts --> kindcheck
+    dockercheck --> findings
+    usercheck --> findings
+    pipelinecheck --> findings
+    secretscheck --> findings
+    kindcheck --> findings
+    findings --> gate
+    gate -->|"approved"| publish
+    gate -->|"not approved"| template
+    template --> artifacts

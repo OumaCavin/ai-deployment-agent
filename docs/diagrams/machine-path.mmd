@@ -1,0 +1,28 @@
+flowchart LR
+    subgraph here["On the machine of the operator"]
+        agent["Deployment agent"]
+        build["1. build the image"]
+        push["2. push the image to the registry"]
+        registry[("Registry the machine pulls from")]
+    end
+
+    subgraph there["On the target machine, reached over SSH"]
+        mkdir["3. create the directory"]
+        compose["4. copy the compose file"]
+        script["5. copy the deployment script"]
+        start["6. start the container"]
+        state["7. read the state of the container"]
+        container[("Container, the compose service")]
+    end
+
+    agent --> build
+    build --> push
+    push --> registry
+    agent --> mkdir
+    mkdir --> compose
+    compose --> script
+    script --> start
+    start --> container
+    container --> state
+    registry -->|"pulled by the container"| container
+    container --> url["Live URL, http://host:port"]

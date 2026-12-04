@@ -4,9 +4,12 @@ flowchart TB
     end
 
     subgraph workspace["oumacavin/deployment-workspace, artifact repository, owned by the platform team"]
-        pipe["azure-pipelines.yaml"]
-        dockerfile["Dockerfile"]
-        k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
+        subgraph folder["A folder per application, named after the service"]
+            pipe["azure-pipelines.yaml"]
+            dockerfile["Dockerfile"]
+            k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
+        end
+        other["A folder of another application, the definitions never collide"]
     end
 
     agent["Deployment agent"]
@@ -14,6 +17,7 @@ flowchart TB
     cluster["Kubernetes namespace"]
 
     agent -->|"reads the source tree"| appfiles
-    agent -->|"writes generated artifacts"| workspace
-    workspace -->|"image pushed by the pipeline"| registry
-    workspace -->|"manifests applied by the pipeline"| cluster
+    agent -->|"writes the generated artifacts"| folder
+    folder -->|"image pushed by the pipeline"| registry
+    folder -->|"manifests applied by the pipeline"| cluster
+    other -.->|"the pipeline is created against the folder of its application"| folder

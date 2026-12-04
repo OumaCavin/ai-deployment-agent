@@ -1,0 +1,25 @@
+flowchart LR
+    source["Cloned source and the generated container file"]
+    build["1. build the image, immutable tag"]
+    push["2. push the image"]
+    registry[("Registry on localhost:5000")]
+    namespace["3. create the namespace"]
+    apply["4. apply the manifests"]
+    readback["5. read back the memory limit the cluster holds"]
+    rollout["6. wait for the rollout"]
+    cluster[("kind cluster")]
+    endpoint["Endpoint, port forward to http://localhost:8080"]
+    loaded["Without a registry the image is loaded into the nodes instead of pushed"]
+
+    source --> build
+    build --> push
+    push --> registry
+    registry -->|"pulled under the same name through the containerd mirror"| cluster
+    build --> namespace
+    namespace --> apply
+    apply --> readback
+    readback --> rollout
+    rollout --> cluster
+    cluster --> endpoint
+    push -.-> loaded
+    loaded -.-> cluster

@@ -6,9 +6,12 @@ flowchart LR
 
     subgraph http["HTTP endpoints"]
         health["GET /api/health"]
+        prompts["GET /api/prompts"]
+        repositories["POST /api/repositories/validate"]
         plans["POST /api/plans"]
         publish["POST /api/plans/{id}/publish"]
         jobs["POST /api/jobs"]
+        job["GET /api/jobs/{id}"]
         observe["POST /api/jobs/{id}/observe"]
         remediation["GET /api/jobs/{id}/remediation"]
         remediate["POST /api/jobs/{id}/remediate"]
@@ -18,21 +21,40 @@ flowchart LR
         plan["plan"]
         publishcmd["publish"]
         executecmd["execute"]
+        localcmd["local-deploy"]
+        machinecmd["vm-deploy"]
         observecmd["observe"]
         remediatecmd["remediate"]
+        validatecmd["validate-repo"]
         repocmd["repo-create"]
+        clonecmd["repo-clone"]
+        projectcmd["project-list, project-create"]
+        connectioncmd["service-connection-create, service-connection-list, service-connection-types"]
+        doctorcmd["doctor"]
+        servecmd["serve"]
     end
 
     portal --> health
+    portal --> prompts
+    portal --> repositories
     portal --> plans
     portal --> jobs
+    portal --> job
     portal --> observe
     portal --> remediation
     portal --> remediate
     cli --> plan
     cli --> publishcmd
     cli --> executecmd
+    cli --> localcmd
+    cli --> machinecmd
     cli --> observecmd
     cli --> remediatecmd
+    cli --> validatecmd
     cli --> repocmd
+    cli --> clonecmd
+    cli --> projectcmd
+    cli --> connectioncmd
+    cli --> doctorcmd
+    cli --> servecmd
     plans --> publish

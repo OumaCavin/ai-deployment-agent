@@ -14,7 +14,9 @@ flowchart LR
     bb[("Bitbucket Cloud")]
     ado["Azure DevOps Pipelines"]
     acr[("Container registry")]
-    k8s["Kubernetes cluster"]
+    k8s[("Kubernetes cluster")]
+    kind[("kind cluster on the machine of the operator")]
+    vm[("Virtual machine over SSH")]
     url["Public URL"]
 
     dev -->|"repository, branch, target, approver"| portal
@@ -24,6 +26,9 @@ flowchart LR
     ado -->|"builds and pushes image"| acr
     ado -->|"applies manifests"| k8s
     k8s --> url
+    agent -->|"builds, pushes and applies on the machine of the operator"| kind
+    agent -->|"builds, pushes, copies the compose file and starts it"| vm
+    vm --> url
     agent -->|"observes pods, events and logs"| k8s
     agent -->|"live URL, findings and proposed fix"| dev
 ```
@@ -91,12 +96,14 @@ flowchart TB
         docker["Dockerfile generator"]
         pipeline["Pipeline generator"]
         manifests["Manifest generator"]
+        machinecompose["Compose and deployment script generator"]
     end
 
     subgraph adapters["External system adapters"]
         bitbucket["Bitbucket adapter"]
         adoclient["Azure DevOps adapter"]
         kube["Kubernetes adapter"]
+        ssh["Virtual machine adapter over SSH"]
         model["Language model adapter, advisory only"]
     end
 
@@ -104,6 +111,7 @@ flowchart TB
         policy["Approval gates and remediation allowlist"]
         audit["Append only audit log"]
         redaction["Secret redaction"]
+        conformance["Conformance checks over every generated artifact"]
     end
 
     portal --> orch
@@ -118,6 +126,125 @@ flowchart TB
     orch --> governance
     policy --> audit
     redaction --> policy
+    conformance --> policy
+```
+
+## The deployment paths
+
+The agent deploys in three ways, and each way carries its own
+configuration. A plan belongs to the path it was built for, and every
+command refuses a plan of another path.
+
+```mermaid
+flowchart TB
+    request["Deployment request: repository, service, target"]
+    plan["Plan, carries the target it was built for"]
+    refuse["A command refuses a plan of another path and names the flag that builds the right one"]
+
+    plan -->|"--target local"| localcmd
+    plan -->|"--target cloud"| cloudcmd
+    plan -->|"--target vm"| machinecmd
+    plan -.-> refuse
+
+    subgraph local["The local path, DEPLOY_AGENT_LOCAL_*"]
+        localcmd["deploy-agent local-deploy"]
+        localregistry[("Registry on this machine")]
+        localtarget[("kind cluster on this machine")]
+    end
+
+    subgraph cloud["The cloud path, AZURE_DEVOPS_* and DEPLOY_AGENT_CLOUD_*"]
+        cloudcmd["deploy-agent execute"]
+        cloudpipeline["Azure DevOps pipeline, created under an approval"]
+        cloudregistry[("Registry of the service connection")]
+        cloudtarget[("Cluster of the cloud")]
+    end
+
+    subgraph machine["The machine path, DEPLOY_AGENT_VM_*"]
+        machinecmd["deploy-agent vm-deploy"]
+        machineregistry[("Registry the machine pulls from")]
+        machinetarget[("Virtual machine over SSH")]
+    end
+
+    localcmd -->|"builds, pushes and applies"| localtarget
+    localcmd --> localregistry
+    cloudcmd -->|"creates and queues"| cloudpipeline
+    cloudpipeline -->|"builds and pushes"| cloudregistry
+    cloudpipeline -->|"applies the manifests"| cloudtarget
+    machinecmd -->|"pushes the image"| machineregistry
+    machinecmd -->|"copies the compose file and starts the container"| machinetarget
+```
+
+## The local path
+
+The local path needs no cloud account. It builds the image on the machine
+of the operator, pushes it to a registry on the same machine and applies
+the manifests to a kind cluster, so the whole loop can be validated on a
+laptop.
+
+```mermaid
+flowchart LR
+    source["Cloned source and the generated container file"]
+    build["1. build the image, immutable tag"]
+    push["2. push the image"]
+    registry[("Registry on localhost:5000")]
+    namespace["3. create the namespace"]
+    apply["4. apply the manifests"]
+    readback["5. read back the memory limit the cluster holds"]
+    rollout["6. wait for the rollout"]
+    cluster[("kind cluster")]
+    endpoint["Endpoint, port forward to http://localhost:8080"]
+    loaded["Without a registry the image is loaded into the nodes instead of pushed"]
+
+    source --> build
+    build --> push
+    push --> registry
+    registry -->|"pulled under the same name through the containerd mirror"| cluster
+    build --> namespace
+    namespace --> apply
+    apply --> readback
+    readback --> rollout
+    rollout --> cluster
+    cluster --> endpoint
+    push -.-> loaded
+    loaded -.-> cluster
+```
+
+## The machine path
+
+The machine path runs the container on a virtual machine. The agent builds
+the image, pushes it to a registry the machine can pull from, copies the
+compose file and the deployment script over SSH and starts the container
+there.
+
+```mermaid
+flowchart LR
+    subgraph here["On the machine of the operator"]
+        agent["Deployment agent"]
+        build["1. build the image"]
+        push["2. push the image to the registry"]
+        registry[("Registry the machine pulls from")]
+    end
+
+    subgraph there["On the target machine, reached over SSH"]
+        mkdir["3. create the directory"]
+        compose["4. copy the compose file"]
+        script["5. copy the deployment script"]
+        start["6. start the container"]
+        state["7. read the state of the container"]
+        container[("Container, the compose service")]
+    end
+
+    agent --> build
+    build --> push
+    push --> registry
+    agent --> mkdir
+    mkdir --> compose
+    compose --> script
+    script --> start
+    start --> container
+    container --> state
+    registry -->|"pulled by the container"| container
+    container --> url["Live URL, http://host:port"]
 ```
 
 ## Job state machine
@@ -164,9 +291,12 @@ flowchart TB
     end
 
     subgraph workspace["oumacavin/deployment-workspace, artifact repository, owned by the platform team"]
-        pipe["azure-pipelines.yaml"]
-        dockerfile["Dockerfile"]
-        k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
+        subgraph folder["A folder per application, named after the service"]
+            pipe["azure-pipelines.yaml"]
+            dockerfile["Dockerfile"]
+            k8sdir["k8s deployment.yaml, service.yaml, ingress.yaml"]
+        end
+        other["A folder of another application, the definitions never collide"]
     end
 
     agent["Deployment agent"]
@@ -174,9 +304,10 @@ flowchart TB
     cluster["Kubernetes namespace"]
 
     agent -->|"reads the source tree"| appfiles
-    agent -->|"writes generated artifacts"| workspace
-    workspace -->|"image pushed by the pipeline"| registry
-    workspace -->|"manifests applied by the pipeline"| cluster
+    agent -->|"writes the generated artifacts"| folder
+    folder -->|"image pushed by the pipeline"| registry
+    folder -->|"manifests applied by the pipeline"| cluster
+    other -.->|"the pipeline is created against the folder of its application"| folder
 ```
 
 ## Workspace topology
@@ -353,6 +484,40 @@ flowchart LR
     pipeline -->|"push image and apply manifests"| cluster
 ```
 
+## Configuration precedence
+
+The agent reads its configuration from the process environment, from the
+local environment file and from an Azure App Configuration store. A value
+that is already in the shell wins over the file, and the file wins over the
+store.
+
+```mermaid
+flowchart TB
+    shell["The shell, an exported value"]
+    envfile[("The environment file, .env next to the command")]
+    store[("Azure App Configuration, read once at start up")]
+    load["The agent loads its settings from the environment"]
+    understood["Only the variables the agent understands are taken"]
+    doctor["The report says what was found and what is missing"]
+
+    subgraph settings["The settings of the agent"]
+        local["Local path settings, DEPLOY_AGENT_LOCAL_*"]
+        cloud["Cloud path settings, AZURE_DEVOPS_* and DEPLOY_AGENT_CLOUD_*"]
+        machine["Machine path settings, DEPLOY_AGENT_VM_*"]
+        shared["Shared settings: the source credential, the advisory model, the dry run switch"]
+    end
+
+    shell -->|"highest priority"| load
+    envfile -->|"middle priority"| load
+    store -->|"lowest priority"| load
+    load --> understood
+    understood --> local
+    understood --> cloud
+    understood --> machine
+    understood --> shared
+    load --> doctor
+```
+
 ## Failure taxonomy
 
 ```mermaid
@@ -424,6 +589,39 @@ flowchart LR
     verify -->|"still unhealthy"| monitor
 ```
 
+## The origin of a failure
+
+The logs of a failing container name the place the failure starts. The
+agent reads that place in the source of the application and attaches the
+code around it to the finding.
+
+```mermaid
+flowchart LR
+    logs["Container logs of the failing pod, current and previous"]
+    classify["Classify the failure, for example out_of_memory"]
+    trace["Read the place the trace names, main.py:42"]
+    source["Read the source of the application again"]
+    section["Attach the code around the place that failed"]
+    finding["Finding with the code origin"]
+    advisory["Advisory model step, names the change that would fix it"]
+    proposal["An allowlisted action is proposed"]
+    gate{"Approver recorded"}
+    applied["The action is applied to the cluster"]
+    manual["A person applies the change to the source of the application"]
+
+    logs --> classify
+    classify --> trace
+    trace --> source
+    source --> section
+    section --> finding
+    finding --> advisory
+    advisory --> proposal
+    proposal --> gate
+    gate -->|"approved"| applied
+    gate -->|"rejected"| manual
+    finding -.->|"the agent never edits the source"| manual
+```
+
 ## Security model
 
 ```mermaid
@@ -467,6 +665,41 @@ log line, repository content is data rather than instructions, the agent
 writes only to the workspace repository, and every state change carries an
 approver and an audit entry.
 
+## Conformance checks
+
+The generated files are checked against the practices of the platform
+before they are published. A finding is a sentence a reviewer reads, not an
+error that appears in a build.
+
+```mermaid
+flowchart LR
+    artifacts["Generated artifacts: Dockerfile, pipeline and manifests"]
+    dockercheck["check_dockerfile, every instruction is understood by the builder"]
+    usercheck["check_container_user, the image names the account it runs as"]
+    pipelinecheck["check_pipeline, login before the build, the deploy waits for the build, no kept credentials, no latest tag"]
+    secretscheck["check_secrets, no bearer token, password or connection string"]
+    kindcheck["The manifests parse as YAML and declare a Kubernetes kind"]
+    findings["Findings on the plan, sentences a reviewer reads"]
+    gate{"A reviewer approves the plan"}
+    publish["The artifacts are published and committed"]
+    template["The template is corrected and the plan is built again"]
+
+    artifacts --> dockercheck
+    artifacts --> usercheck
+    artifacts --> pipelinecheck
+    artifacts --> secretscheck
+    artifacts --> kindcheck
+    dockercheck --> findings
+    usercheck --> findings
+    pipelinecheck --> findings
+    secretscheck --> findings
+    kindcheck --> findings
+    findings --> gate
+    gate -->|"approved"| publish
+    gate -->|"not approved"| template
+    template --> artifacts
+```
+
 ## API contract
 
 | Operation | Method and route | Notes |
@@ -492,9 +725,12 @@ flowchart LR
 
     subgraph http["HTTP endpoints"]
         health["GET /api/health"]
+        prompts["GET /api/prompts"]
+        repositories["POST /api/repositories/validate"]
         plans["POST /api/plans"]
         publish["POST /api/plans/{id}/publish"]
         jobs["POST /api/jobs"]
+        job["GET /api/jobs/{id}"]
         observe["POST /api/jobs/{id}/observe"]
         remediation["GET /api/jobs/{id}/remediation"]
         remediate["POST /api/jobs/{id}/remediate"]
@@ -504,23 +740,42 @@ flowchart LR
         plan["plan"]
         publishcmd["publish"]
         executecmd["execute"]
+        localcmd["local-deploy"]
+        machinecmd["vm-deploy"]
         observecmd["observe"]
         remediatecmd["remediate"]
+        validatecmd["validate-repo"]
         repocmd["repo-create"]
+        clonecmd["repo-clone"]
+        projectcmd["project-list, project-create"]
+        connectioncmd["service-connection-create, service-connection-list, service-connection-types"]
+        doctorcmd["doctor"]
+        servecmd["serve"]
     end
 
     portal --> health
+    portal --> prompts
+    portal --> repositories
     portal --> plans
     portal --> jobs
+    portal --> job
     portal --> observe
     portal --> remediation
     portal --> remediate
     cli --> plan
     cli --> publishcmd
     cli --> executecmd
+    cli --> localcmd
+    cli --> machinecmd
     cli --> observecmd
     cli --> remediatecmd
+    cli --> validatecmd
     cli --> repocmd
+    cli --> clonecmd
+    cli --> projectcmd
+    cli --> connectioncmd
+    cli --> doctorcmd
+    cli --> servecmd
     plans --> publish
 ```
 
@@ -548,6 +803,12 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Diagram | File |
 | --- | --- |
 | System context | [system-context.mmd](docs/diagrams/system-context.mmd) |
+| The deployment paths | [deployment-paths.mmd](docs/diagrams/deployment-paths.mmd) |
+| The local path | [local-path.mmd](docs/diagrams/local-path.mmd) |
+| The machine path | [machine-path.mmd](docs/diagrams/machine-path.mmd) |
+| Configuration precedence | [configuration-precedence.mmd](docs/diagrams/configuration-precedence.mmd) |
+| The origin of a failure | [failure-origin.mmd](docs/diagrams/failure-origin.mmd) |
+| Conformance checks | [conformance-checks.mmd](docs/diagrams/conformance-checks.mmd) |
 | Layered view | [layered-view.mmd](docs/diagrams/layered-view.mmd) |
 | Container architecture | [container-architecture.mmd](docs/diagrams/container-architecture.mmd) |
 | Deployment sequence | [deployment-sequence.mmd](docs/diagrams/deployment-sequence.mmd) |

@@ -1,0 +1,36 @@
+flowchart TB
+    request["Deployment request: repository, service, target"]
+    plan["Plan, carries the target it was built for"]
+    refuse["A command refuses a plan of another path and names the flag that builds the right one"]
+
+    plan -->|"--target local"| localcmd
+    plan -->|"--target cloud"| cloudcmd
+    plan -->|"--target vm"| machinecmd
+    plan -.-> refuse
+
+    subgraph local["The local path, DEPLOY_AGENT_LOCAL_*"]
+        localcmd["deploy-agent local-deploy"]
+        localregistry[("Registry on this machine")]
+        localtarget[("kind cluster on this machine")]
+    end
+
+    subgraph cloud["The cloud path, AZURE_DEVOPS_* and DEPLOY_AGENT_CLOUD_*"]
+        cloudcmd["deploy-agent execute"]
+        cloudpipeline["Azure DevOps pipeline, created under an approval"]
+        cloudregistry[("Registry of the service connection")]
+        cloudtarget[("Cluster of the cloud")]
+    end
+
+    subgraph machine["The machine path, DEPLOY_AGENT_VM_*"]
+        machinecmd["deploy-agent vm-deploy"]
+        machineregistry[("Registry the machine pulls from")]
+        machinetarget[("Virtual machine over SSH")]
+    end
+
+    localcmd -->|"builds, pushes and applies"| localtarget
+    localcmd --> localregistry
+    cloudcmd -->|"creates and queues"| cloudpipeline
+    cloudpipeline -->|"builds and pushes"| cloudregistry
+    cloudpipeline -->|"applies the manifests"| cloudtarget
+    machinecmd -->|"pushes the image"| machineregistry
+    machinecmd -->|"copies the compose file and starts the container"| machinetarget
