@@ -1,0 +1,91 @@
+"""Git access with a credential that never reaches the command line.
+
+A clone of a private repository needs a credential, and a credential in the
+arguments of a process is readable by every other process of the machine.
+The credential therefore travels through the environment and an askpass
+helper, which is the mechanism git offers for it.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Callable, Sequence
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+ASKPASS = """#!/bin/sh
+case "$1" in
+  *sername*) printf '%s' "$DEPLOY_AGENT_GIT_USERNAME" ;;
+  *) printf '%s' "$DEPLOY_AGENT_GIT_TOKEN" ;;
+esac
+"""
+
+
+def _askpass_helper(directory: Path) -> Path:
+    """Write the askpass helper and make it executable."""
+    handle, name = tempfile.mkstemp(prefix="deploy-agent-askpass-", suffix=".sh", dir=str(directory))
+    helper = Path(name)
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(ASKPASS)
+    helper.chmod(helper.stat().st_mode | stat.S_IXUSR | stat.S_IRUSR)
+    return helper
+
+
+def clone(
+    url: str,
+    branch: str,
+    destination: Path,
+    username: str = "",
+    token: str = "",
+    runner: Runner | None = None,
+    workdir: Path | None = None,
+) -> subprocess.CompletedProcess:
+    """Clone one branch of a repository into destination.
+
+    The credential is passed through the environment when there is one. The
+    address that reaches git carries no secret, so the arguments of the
+    process and the message git prints hold none either.
+    """
+    runner = runner or subprocess.run
+    command: list[str] = ["git", "clone", "--quiet", "--depth", "1"]
+    if branch:
+        command += ["--branch", branch]
+    command += [url, str(destination)]
+
+    environment = dict(os.environ)
+    helper: Path | None = None
+    if token:
+        helper = _askpass_helper(workdir or Path(tempfile.gettempdir()))
+        environment["GIT_ASKPASS"] = str(helper)
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["DEPLOY_AGENT_GIT_USERNAME"] = username
+        environment["DEPLOY_AGENT_GIT_TOKEN"] = token
+    try:
+        return runner(command, capture_output=True, text=True, check=False, env=environment)
+    finally:
+        if helper is not None:
+            try:
+                helper.unlink()
+            except OSError:
+                pass
+
+
+def redact(text: str, token: str) -> str:
+    """Remove a credential from a message before it is surfaced."""
+    if not token:
+        return text
+    return text.replace(token, "***redacted***")
+
+
+def clone_url(host: str, owner: str, repository: str) -> str:
+    """Return the clone address of a repository, without any credential."""
+    return f"https://{host}/{owner}/{repository}.git"
+
+
+def describe(command: Sequence[str]) -> str:
+    """Return a command as a readable string, for a transcript."""
+    return " ".join(command)

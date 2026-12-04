@@ -122,6 +122,7 @@ def test_clone_repository_uses_the_named_workspace_and_repository(monkeypatch):
 
     def fake_run(command, **kwargs):
         captured["command"] = command
+        captured["env"] = kwargs.get("env", {})
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(bitbucket_module.subprocess, "run", fake_run)
@@ -132,8 +133,29 @@ def test_clone_repository_uses_the_named_workspace_and_repository(monkeypatch):
 
     url = captured["command"][-2]
     assert "oumacavin/hello-world.git" in url
-    assert "x-bitbucket-api-token-auth" in url
     assert captured["command"][:5] == ["git", "clone", "--quiet", "--depth", "1"]
+
+
+def test_the_credential_never_reaches_the_command_line(monkeypatch):
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["env"] = kwargs.get("env", {})
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(bitbucket_module.subprocess, "run", fake_run)
+    client = _client(lambda request: httpx.Response(200, json={}))
+    client.clone_repository(
+        "main", Path("/tmp/clone-target"), workspace="oumacavin", repository_slug="hello-world"
+    )
+
+    command = " ".join(captured["command"])
+    assert "secret-app-password" not in command
+    assert "x-bitbucket-api-token-auth" not in command
+    assert captured["env"]["DEPLOY_AGENT_GIT_USERNAME"] == "x-bitbucket-api-token-auth"
+    assert captured["env"]["DEPLOY_AGENT_GIT_TOKEN"] == "secret-app-password"
+    assert captured["env"]["GIT_ASKPASS"]
 
 
 def test_clone_failure_redacts_the_credential(monkeypatch):

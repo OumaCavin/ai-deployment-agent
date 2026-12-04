@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 
+from dataclasses import replace
 from pathlib import Path
 
 from .appconfig import DEFAULT_API_VERSION, app_configuration_status, load_app_configuration
@@ -16,6 +17,7 @@ from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .integrations.azure_devops import AzureDevOpsError
 from .integrations.bitbucket import parse_repository_reference
+from .integrations.github import GitHubClient
 from .integrations.kubernetes import KubernetesError
 from .integrations.service_connections import (
     bitbucket_endpoint,
@@ -29,6 +31,7 @@ from .integrations.service_connections import (
     type_descriptor,
 )
 from .models import DeploymentRequest, RepositoryRef
+from .repositories import RepositoryAccessError, parse_repository_url
 from .orchestrator import DeploymentAgent
 
 ENV_FILE_HELP = "path to an environment file with credentials (default: ./.env)"
@@ -137,8 +140,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = sub.add_parser("plan", help="build a deployment plan without touching cloud systems")
     plan.add_argument("--repo", required=True, help="repository URL or local path")
-    plan.add_argument("--provider", default="bitbucket", choices=["bitbucket", "local"])
-    plan.add_argument("--branch", default="main")
+    plan.add_argument(
+        "--provider",
+        default="auto",
+        choices=["auto", "bitbucket", "github", "local"],
+        help="where the source lives (default: read from the address)",
+    )
+    plan.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    plan.add_argument(
+        "--branch",
+        default="",
+        help="branch to build from (default: the branch the repository publishes)",
+    )
     plan.add_argument("--service", required=True, help="service name used for workloads and URLs")
     plan.add_argument(
         "--target",
@@ -218,6 +235,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(remediate)
 
+    validate = sub.add_parser(
+        "validate-repo",
+        help="check that a repository can be read before anything is generated",
+    )
+    validate.add_argument("--repo", required=True, help="repository address")
+    validate.add_argument("--branch", default="", help="branch to read")
+    validate.add_argument(
+        "--provider",
+        default="auto",
+        choices=["auto", "bitbucket", "github"],
+        help="where the source lives (default: read from the address)",
+    )
+    validate.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    _add_env_file_option(validate)
+
     repo = sub.add_parser("repo-create", help="create a repository in a Bitbucket Cloud workspace")
     repo.add_argument("--repository", required=True, help="repository slug to create")
     repo.add_argument("--workspace", default="", help="Bitbucket workspace slug")
@@ -293,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     local.add_argument("--namespace", default="", help="target namespace")
     local.add_argument("--context", default="", help="kubeconfig context")
+    local.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
     local.add_argument(
         "--port",
         type=int,
@@ -430,6 +471,87 @@ def _cloud_ready(settings: Settings) -> str:
     return "yes"
 
 
+def _token_from(env_name: str = "", provider: str = "") -> str:
+    """Return the repository token from the environment.
+
+    The token is never read from the command line, so it never reaches the
+    shell history or the list of processes.
+    """
+    if env_name:
+        return os.environ.get(env_name, "").strip()
+    if provider == "github":
+        return (
+            os.environ.get("GITHUB_TOKEN", "").strip()
+            or os.environ.get("GH_TOKEN", "").strip()
+        )
+    if provider == "bitbucket":
+        return os.environ.get("BITBUCKET_APP_PASSWORD", "").strip()
+    return ""
+
+
+def _resolve_provider(requested: str, url: str, settings: Settings) -> str:
+    """Decide which connector reads the source of a request.
+
+    The address decides it, so a team submits the address of its own
+    repository and never chooses a provider from a list.
+    """
+    if requested and requested != "auto":
+        return requested
+    if url.startswith(("/", "./", "../", "~/")) or Path(url).expanduser().exists():
+        return "local"
+    workspace = settings.bitbucket.workspace if settings.bitbucket else ""
+    try:
+        return parse_repository_url(url, default_owner=workspace).provider
+    except ValueError as error:
+        raise ConfigurationError(
+            f"the repository address could not be read: {error}",
+            hint=(
+                "The platform reads Bitbucket Cloud and GitHub addresses, for example"
+                " https://bitbucket.org/<workspace>/<repository> or"
+                " https://github.com/<owner>/<repository>."
+            ),
+        ) from error
+
+
+def _validate_repository(args, settings: Settings, agent: DeploymentAgent) -> int:
+    """Check that a repository can be read, before anything is generated.
+
+    The check answers three questions: which provider holds the source,
+    which branch it publishes and whether the credential may read it. It
+    is the pre-flight of the platform, and it never prints a credential.
+    """
+    provider = _resolve_provider(args.provider, args.repo, settings)
+    workspace = settings.bitbucket.workspace if settings.bitbucket else ""
+    try:
+        reference = parse_repository_url(args.repo, default_owner=workspace)
+    except ValueError as error:
+        raise ConfigurationError(
+            f"the repository address could not be read: {error}",
+            hint="Use a Bitbucket Cloud or a GitHub address.",
+        ) from error
+    if reference.provider != provider:
+        # The provider was stated, so the address is read with it even
+        # when the host of the address says something else.
+        reference = replace(reference, provider=provider)
+
+    token = _token_from(args.token_env, reference.provider)
+    outcome = agent.check_repository(reference, token, args.branch)
+    lines = [
+        "Repository check",
+        "",
+        f"  provider    : {reference.provider}",
+        f"  repository  : {reference.slug}",
+        f"  branch      : {outcome['branch'] or 'unknown'}",
+    ]
+    if outcome["accessible"]:
+        lines.append("  access      : yes")
+        print("\n".join(lines))
+        return 0
+    lines.append(f"  access      : no ({outcome['reason']})")
+    print("\n".join(lines))
+    return 1
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -451,6 +573,17 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
         lines.append(f"  bitbucket cloud  : configured ({detail}, {state})")
     else:
         lines.append("  bitbucket cloud  : not configured")
+    github_token = bool(
+        os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get("GH_TOKEN", "").strip()
+    )
+    lines.append(
+        "  github           : "
+        + (
+            "token present"
+            if github_token
+            else "no token, a public repository is read without one"
+        )
+    )
     if azure_devops:
         detail = f"organization {azure_devops.organization}"
         detail += f", project {azure_devops.project}" if azure_devops.project else ", no project yet"
@@ -474,8 +607,11 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
     )
     lines.append(f"  dry run          : {'on' if settings.dry_run else 'off'}")
     lines.append("")
-    ready = token_present
-    lines.append(f"  ready to plan against Bitbucket: {'yes' if ready else 'no'}")
+    ready = token_present or github_token
+    lines.append(f"  ready to plan against Bitbucket: {'yes' if token_present else 'no'}")
+    lines.append(
+        f"  ready to plan against any repository: {'yes' if ready else 'no'}"
+    )
     if not ready:
         lines.extend(
             [
@@ -688,28 +824,18 @@ def _resolve_context(agent, settings, requested: str = "") -> str:
     return agent.kubernetes.current_context()
 
 
-def _source_root(plan, agent) -> Path:
-    """Return a checkout of the application source the plan was built from."""
+def _source_root(plan, agent, token: str = "") -> Path:
+    """Return a checkout of the application source the plan was built from.
+
+    The provider of the plan decides which connector reads the source, so
+    the local path deploys an application of Bitbucket and an application
+    of GitHub in the same way.
+    """
     request = plan.request
     if request.repository.provider == "local":
         return Path(request.repository.url).resolve()
-    client = agent.bitbucket
-    if client is None:
-        raise ConfigurationError(
-            "Bitbucket credentials are not configured",
-            hint=(
-                "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next to the"
-                " command, then retry."
-            ),
-        )
-    workspace, repository = parse_repository_reference(request.repository.url)
     target = Path(tempfile.mkdtemp(prefix="deploy-agent-source-"))
-    return client.clone_repository(
-        request.repository.branch,
-        target / "source",
-        workspace=workspace,
-        repository_slug=repository,
-    )
+    return agent.checkout_source(request, target / "source", token)
 
 
 def _image_reference(plan) -> str:
@@ -773,7 +899,11 @@ def _local_deploy(args, settings, agent) -> int:
                 ),
             )
 
-    source_root = _source_root(plan, agent)
+    source_root = _source_root(
+        plan,
+        agent,
+        _token_from(getattr(args, "token_env", ""), request.repository.provider),
+    )
     dockerfile = source_root / "Dockerfile.agent"
     dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
 
@@ -890,8 +1020,9 @@ def _dispatch(
     if args.command == "plan":
         workspace = args.workspace_repo
         profile = settings.local if args.target == "local" else settings.cloud
+        provider = _resolve_provider(args.provider, args.repo, settings)
         request = DeploymentRequest(
-            repository=RepositoryRef(provider=args.provider, url=args.repo, branch=args.branch),
+            repository=RepositoryRef(provider=provider, url=args.repo, branch=args.branch),
             service_name=args.service,
             target=args.target,
             namespace=args.namespace or profile.namespace,
@@ -911,7 +1042,7 @@ def _dispatch(
                 "cluster": args.cluster_endpoint or profile.cluster_connection,
             },
         )
-        plan = agent.plan(request)
+        plan = agent.plan(request, _token_from(args.token_env, provider))
         agent.register_plan(plan)
         _save_json(args.output, plan.model_dump())
         print(json.dumps(plan.model_dump(), indent=2))
@@ -977,6 +1108,9 @@ def _dispatch(
         _save_json(args.output or args.job, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
         return 0
+
+    if args.command == "validate-repo":
+        return _validate_repository(args, settings, agent)
 
     if args.command == "repo-create":
         from .integrations import BitbucketClient

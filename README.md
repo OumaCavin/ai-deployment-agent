@@ -35,6 +35,7 @@ src/deploy_agent/
   envfile.py           loader for the local environment file
   errors.py            configuration errors that carry an operator-facing remedy
   models.py            domain models for requests, plans, jobs and findings
+  repositories.py      address parsing and provider resolution
   detection.py         deterministic stack detection with recorded evidence
   generators/          Dockerfile, pipeline and manifest generation
   integrations/        Azure DevOps, Bitbucket, Kubernetes and model adapters
@@ -78,6 +79,7 @@ Key diagrams:
 - [System context](docs/diagrams/system-context.mmd)
 - [Workspace topology](docs/diagrams/workspace-topology.mmd)
 - [Bitbucket integration](docs/diagrams/bitbucket-integration.mmd)
+- [Repository resolution](docs/diagrams/repository-resolution.mmd)
 - [Service connection matrix](docs/diagrams/service-connection-matrix.mmd)
 - [Credential flow](docs/diagrams/credential-flow.mmd)
 - [Container architecture](docs/diagrams/container-architecture.mmd)
@@ -142,6 +144,91 @@ Start the portal:
 ```bash
 deploy-agent serve --host 127.0.0.1 --port 8000
 ```
+
+## Any repository address
+
+The platform serves several internal teams, so the repository is never a fixed
+one. A developer pastes the address of the repository they want to deploy and
+the agent works out the rest:
+
+- The provider is read from the address. A Bitbucket address is read by the
+  Bitbucket connector and a GitHub address by the GitHub connector. An
+  address of any other host is refused before a credential is sent anywhere.
+- The branch is read from the repository as well. Leave the branch field
+  empty and the agent uses the branch the repository publishes by default.
+- The stack is detected from the files it finds: .NET, Node.js, Python, Java
+  and Go, with the runtime version and the start command taken from the
+  project files.
+- The credential of a private repository travels with the request. It is read
+  from a password field in the portal or from an environment variable on the
+  command line, it is used for the check and for the clone, and it never
+  enters the plan, the job record, the audit log or the arguments of a
+  process.
+
+Check an address before anything is generated:
+
+```bash
+deploy-agent validate-repo --repo https://github.com/octocat/Hello-World
+```
+
+```text
+Repository check
+
+  provider    : github
+  repository  : octocat/Hello-World
+  branch      : master
+  access      : yes
+```
+
+The portal offers the same check as a button next to the address field, and
+the plan command takes the address directly:
+
+```bash
+deploy-agent plan \
+  --repo https://github.com/octocat/Hello-World \
+  --target local \
+  --service hello-world \
+  --output plan.json
+```
+
+For a private repository, name the environment variable that holds the token
+instead of writing the token into the command:
+
+```bash
+export GITHUB_TOKEN=...
+deploy-agent plan --repo https://github.com/octocat/Hello-World \
+  --token-env GITHUB_TOKEN --target local --service hello-world
+```
+
+`GITHUB_TOKEN` and `GH_TOKEN` are read automatically for a GitHub address, and
+`BITBUCKET_APP_PASSWORD` for a Bitbucket address. A token in the environment
+is never written to a file.
+
+In the cloud path the pipeline checks the source out through a service
+connection. A GitHub source needs a GitHub service connection in the
+organization, so pass its name with `--source-endpoint`. The agent reports
+this in the findings of the plan instead of failing later in the pipeline.
+
+```mermaid
+flowchart TD
+    address["Repository address submitted by a team"]
+    parser["Address parser reads the provider from the address"]
+    token["Transient token of the request"]
+    preflight["Pre-flight access check"]
+    clone["Clone through an askpass helper"]
+    detect["Stack detection"]
+    artifacts["Dockerfile, pipeline and manifests"]
+    refuse["Refused with a reason the operator can act on"]
+
+    address --> parser
+    parser --> preflight
+    token --> preflight
+    preflight -->|"readable"| clone
+    preflight -->|"refused"| refuse
+    clone --> detect
+    detect --> artifacts
+```
+
 
 ## Two deployment paths
 

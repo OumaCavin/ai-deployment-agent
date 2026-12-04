@@ -20,6 +20,7 @@ from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
+from .repositories import parse_repository_url
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
 
@@ -41,6 +42,44 @@ class PublishPayload(BaseModel):
     """Destination for the generated artifacts."""
 
     destination: str
+
+
+class RepositoryPayload(BaseModel):
+    """The address of a repository and the credential that may read it.
+
+    The credential is used for the check and for nothing else. It is
+    never written to a plan, to a job record or to the audit log.
+    """
+
+    url: str
+    branch: str = ""
+    provider: str = ""
+    token: str = ""
+
+
+class RepositoryInput(BaseModel):
+    """The repository address of a plan.
+
+    The provider may be left empty, and then it is read from the
+    address, so a developer pastes the address of the repository and
+    nothing else.
+    """
+
+    provider: str = "auto"
+    url: str
+    branch: str = ""
+
+
+class PlanPayload(DeploymentRequest):
+    """The plan request together with the optional repository credential.
+
+    The credential reads the repository. It is not part of the plan, so
+    a plan that is written to disk and reviewed by a person carries no
+    secret.
+    """
+
+    repository: RepositoryInput
+    repository_token: str = ""
 
 
 def create_app(settings: Settings | None = None, agent: DeploymentAgent | None = None) -> FastAPI:
@@ -97,9 +136,54 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "llm_available": agent.llm_available,
         }
 
+    @app.post("/api/repositories/validate", dependencies=guard)
+    def validate_repository(payload: RepositoryPayload) -> dict:
+        """Check that a repository can be read, before a plan is generated.
+
+        The answer names the provider, the repository and the branch it
+        publishes, and it says whether the credential may read it. The
+        credential is used for this check and for nothing else.
+        """
+        workspace = settings.bitbucket.workspace if settings.bitbucket else ""
+        try:
+            reference = parse_repository_url(payload.url, default_owner=workspace)
+        except ValueError as error:
+            return {
+                "accessible": False,
+                "provider": payload.provider,
+                "repository": payload.url,
+                "branch": payload.branch,
+                "reason": str(error),
+            }
+        outcome = agent.check_repository(reference, payload.token, payload.branch)
+        return {
+            "accessible": outcome["accessible"],
+            "provider": reference.provider,
+            "owner": reference.owner,
+            "repository": reference.repository,
+            "branch": outcome["branch"],
+            "reason": outcome["reason"],
+        }
+
     @app.post("/api/plans", dependencies=guard)
-    def create_plan(request: DeploymentRequest) -> dict:
-        plan = agent.plan(request)
+    def create_plan(payload: PlanPayload) -> dict:
+        workspace = settings.bitbucket.workspace if settings.bitbucket else ""
+        provider = payload.repository.provider
+        if provider not in {"bitbucket", "github", "local"}:
+            provider = parse_repository_url(
+                payload.repository.url, default_owner=workspace
+            ).provider
+        request = DeploymentRequest.model_validate(
+            {
+                **payload.model_dump(exclude={"repository_token", "repository"}),
+                "repository": {
+                    "provider": provider,
+                    "url": payload.repository.url,
+                    "branch": payload.repository.branch,
+                },
+            }
+        )
+        plan = agent.plan(request, payload.repository_token)
         agent.register_plan(plan)
         app.state.plans[plan.id] = plan
         return plan.model_dump()

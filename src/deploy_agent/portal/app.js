@@ -1,4 +1,4 @@
-const state = { planId: null, jobId: null };
+const state = { planId: null, jobId: null, provider: "auto" };
 
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
@@ -8,6 +8,8 @@ const approverInput = document.getElementById("approver");
 const executeButton = document.getElementById("execute-button");
 const observeButton = document.getElementById("observe-button");
 const tokenInput = document.getElementById("portal-token");
+const checkButton = document.getElementById("check-button");
+const checkOutput = document.getElementById("check-output");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -49,15 +51,52 @@ function value(form, name) {
   return element ? element.value : "";
 }
 
+checkButton.addEventListener("click", async () => {
+  const url = value(planForm, "repo");
+  if (!url) {
+    checkOutput.textContent = "enter the address of the repository first";
+    checkOutput.className = "note bad";
+    return;
+  }
+  checkOutput.textContent = "checking...";
+  checkOutput.className = "note";
+  try {
+    const result = await post("/api/repositories/validate", {
+      url: url,
+      branch: value(planForm, "branch") || "",
+      provider: value(planForm, "provider") || "auto",
+      token: value(planForm, "token"),
+    });
+    if (result.accessible) {
+      state.provider = result.provider;
+      planForm.elements["provider"].value = result.provider;
+      if (result.branch) {
+        planForm.elements["branch"].value = result.branch;
+      }
+      checkOutput.textContent =
+        result.provider + ": " + result.owner + "/" + result.repository +
+        " on " + result.branch + ", readable";
+      checkOutput.className = "note ok";
+    } else {
+      checkOutput.textContent = "not readable: " + result.reason;
+      checkOutput.className = "note bad";
+    }
+  } catch (error) {
+    checkOutput.textContent = "the check failed: " + error.message;
+    checkOutput.className = "note bad";
+  }
+});
+
 planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const port = value(planForm, "port");
   const body = {
     repository: {
-      provider: "bitbucket",
+      provider: state.provider || value(planForm, "provider") || "auto",
       url: value(planForm, "repo"),
-      branch: value(planForm, "branch") || "main",
+      branch: value(planForm, "branch") || "",
     },
+    repository_token: value(planForm, "token"),
     service_name: value(planForm, "service"),
     target: value(planForm, "target") || "cloud",
     namespace: value(planForm, "namespace") || "default",

@@ -13,10 +13,11 @@ import json
 import tempfile
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Sequence
 
-from .config import KubernetesSettings, Settings
+from .config import BitbucketSettings, DEFAULT_BITBUCKET_WORKSPACE, KubernetesSettings, Settings
 from .detection import detect_stack
 from .diagnosis import build_actions, classify, extract_error_lines
 from .errors import ConfigurationError
@@ -24,10 +25,16 @@ from .generators import render_dockerfile, render_manifests, render_pipeline
 from .integrations import (
     AzureDevOpsClient,
     BitbucketClient,
+    GitHubClient,
     KubernetesClient,
     LLMClient,
 )
 from .integrations.bitbucket import parse_repository_reference
+from .repositories import (
+    RepositoryAccessError,
+    RepositoryReference,
+    parse_repository_url,
+)
 from .models import (
     DeploymentJob,
     DeploymentPlan,
@@ -69,6 +76,33 @@ READABLE_FILES = (
     "Dockerfile",
     "README.md",
 )
+
+
+def _repository_summary(request: DeploymentRequest, workspace: str = "") -> dict[str, str]:
+    """Describe the source of a plan without naming a credential.
+
+    The audit trail records which repository a plan was built from, so a
+    plan of one team can be told apart from a plan of another one.
+    """
+    repository = request.repository
+    summary = {
+        "provider": repository.provider,
+        "url": repository.url,
+        "branch": repository.branch,
+    }
+    if repository.provider == "local":
+        # A local path is not the address of a repository.
+        return summary
+    try:
+        reference = parse_repository_url(
+            repository.url,
+            default_owner=workspace,
+        )
+    except ValueError:
+        return summary
+    summary["owner"] = reference.owner
+    summary["repository"] = reference.repository
+    return summary
 
 
 class DeploymentAgent:
@@ -157,9 +191,15 @@ class DeploymentAgent:
 
     # -- planning ---------------------------------------------------------
 
-    def plan(self, request: DeploymentRequest) -> DeploymentPlan:
-        """Build a reviewed deployment plan without touching any cloud system."""
-        files, contents, workspace = self._load_repository(request)
+    def plan(self, request: DeploymentRequest, token: str = "") -> DeploymentPlan:
+        """Build a reviewed deployment plan without touching any cloud system.
+
+        The token reads the repository and is not part of the plan. A plan
+        is written to disk and is meant to be reviewed by a person, so it
+        never carries a credential.
+        """
+        request = self._with_default_branch(request, token)
+        files, contents, workspace = self._load_repository(request, token)
         stack = detect_stack(files, contents)
         if request.container_port:
             stack.port = request.container_port
@@ -199,6 +239,7 @@ class DeploymentAgent:
             framework=stack.framework,
             evidence=stack.evidence,
             findings=findings,
+            repository=_repository_summary(request, self._workspace()),
         )
         self._cleanup(workspace)
         return plan
@@ -453,7 +494,162 @@ class DeploymentAgent:
             manifests=manifests,
         )
 
-    def _load_repository(self, request: DeploymentRequest) -> tuple[list[str], dict[str, str], Path | None]:
+    def _workspace(self) -> str:
+        """Return the Bitbucket workspace of the configuration."""
+        settings = self._settings.bitbucket
+        return settings.workspace if settings else DEFAULT_BITBUCKET_WORKSPACE
+
+    def _bitbucket_client(self, token: str = "") -> BitbucketClient | None:
+        """Return the client that reads Bitbucket source.
+
+        A credential that travels with a request replaces the configured
+        one for that request alone, and a credential that arrives without
+        any configuration still works.
+        """
+        if not token:
+            return self._bitbucket
+        if self._bitbucket is not None:
+            return self._bitbucket.with_token(token)
+        settings = self._settings.bitbucket
+        if settings is None:
+            settings = BitbucketSettings(
+                workspace=DEFAULT_BITBUCKET_WORKSPACE,
+                repository="",
+                app_password=token,
+            )
+        else:
+            settings = replace(settings, app_password=token)
+        return BitbucketClient(settings)
+
+    def _with_default_branch(
+        self, request: DeploymentRequest, token: str = ""
+    ) -> DeploymentRequest:
+        """Return the request with the branch the repository publishes.
+
+        A team that pastes the address of its repository expects the
+        agent to find the branch as well, so an empty branch is resolved
+        with the branch the repository publishes by default. A branch
+        that was stated is never changed.
+        """
+        repository = request.repository
+        if repository.branch:
+            return request
+        branch = "main"
+        if repository.provider != "local":
+            try:
+                reference = parse_repository_url(
+                    repository.url,
+                    default_owner=self._workspace(),
+                )
+            except ValueError:
+                reference = None
+            if reference is not None:
+                outcome = self.check_repository(reference, token)
+                branch = str(outcome.get("branch") or "main")
+        return request.model_copy(
+            update={
+                "repository": repository.model_copy(update={"branch": branch})
+            }
+        )
+
+    def check_repository(
+        self,
+        reference: RepositoryReference,
+        token: str = "",
+        branch: str = "",
+    ) -> dict[str, Any]:
+        """Check that a repository can be read with the given credential.
+
+        The check is the pre-flight of the platform: it answers before any
+        artifact is generated, so a wrong credential or a repository that
+        does not exist is reported while it can still be corrected. It
+        never prints the credential.
+        """
+        client: Any = None
+        try:
+            if reference.provider == "github":
+                client = GitHubClient(token)
+            else:
+                client = self._bitbucket_client(token)
+                if client is None:
+                    return {
+                        "accessible": False,
+                        "branch": branch,
+                        "reason": "Bitbucket credentials are not configured",
+                    }
+            resolved = branch or client.default_branch(
+                reference.owner, reference.repository
+            )
+        except RepositoryAccessError as error:
+            return {
+                "accessible": False,
+                "branch": branch,
+                "reason": self._access_reason(str(error), client),
+            }
+        except Exception as error:  # noqa: BLE001 - the reason is reported
+            return {
+                "accessible": False,
+                "branch": branch,
+                "reason": self._access_reason(str(error), client),
+            }
+        return {"accessible": True, "branch": resolved, "reason": ""}
+
+    def _access_reason(self, reason: str, client: Any) -> str:
+        """Explain a refused read, and name the missing credential."""
+        if getattr(client, "authenticated", True):
+            return reason
+        if "bitbucket" in str(client.__class__.__name__).lower():
+            return (
+                reason
+                + " (no Bitbucket credential was configured or supplied; a private"
+                " repository needs a token with the read scope)"
+            )
+        return reason
+
+    def checkout_source(
+        self,
+        request: DeploymentRequest,
+        destination: Path,
+        token: str = "",
+    ) -> Path:
+        """Clone the source of a request into destination.
+
+        The provider of the request decides which connector reads the
+        source, so the same command deploys an application of Bitbucket
+        and an application of GitHub.
+        """
+        if request.repository.provider == "local":
+            return Path(request.repository.url).resolve()
+        if request.repository.provider == "github":
+            reference = parse_repository_url(request.repository.url)
+            client = GitHubClient(token)
+            return client.clone_repository(
+                request.repository.branch,
+                destination,
+                owner=reference.owner,
+                repository=reference.repository,
+            )
+        client = self._bitbucket_client(token)
+        if client is None:
+            raise ConfigurationError(
+                "Bitbucket credentials are not configured",
+                hint=(
+                    "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next to the"
+                    " command, then retry. Run 'deploy-agent doctor' to see what the agent"
+                    " found."
+                ),
+            )
+        target_workspace, target_repository = parse_repository_reference(request.repository.url)
+        return client.clone_repository(
+            request.repository.branch,
+            destination,
+            workspace=target_workspace,
+            repository_slug=target_repository,
+        )
+
+    def _load_repository(
+        self, request: DeploymentRequest, token: str = ""
+    ) -> tuple[list[str], dict[str, str], Path | None]:
         workspace: Path | None = None
         if request.repository.provider == "local":
             root = Path(request.repository.url)
@@ -465,23 +661,8 @@ class DeploymentAgent:
             contents = self._read_contents(root, files)
             return files, contents, None
 
-        if self._bitbucket is None:
-            raise ConfigurationError(
-                "Bitbucket credentials are not configured",
-                hint=(
-                    "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next to the"
-                    " command, then retry. Run 'deploy-agent doctor' to see what the agent"
-                    " found."
-                ),
-            )
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
-        target_workspace, target_repository = parse_repository_reference(request.repository.url)
-        root = self._bitbucket.clone_repository(
-            request.repository.branch,
-            workspace / "source",
-            workspace=target_workspace,
-            repository_slug=target_repository,
-        )
+        root = self.checkout_source(request, workspace / "source", token)
         files = [
             str(path.relative_to(root))
             for path in root.rglob("*")
@@ -531,7 +712,16 @@ class DeploymentAgent:
         if not request.live_url_host:
             findings.append("no host configured, so the deployment will not publish a live URL")
         if not request.service_connections.source:
-            findings.append("no Bitbucket Cloud service connection is configured for checkout")
+            findings.append("no source service connection is configured for checkout")
+        elif (
+            request.repository.provider == "github"
+            and "bitbucket" in request.service_connections.source.lower()
+        ):
+            findings.append(
+                "the source is a GitHub repository, so the pipeline needs a GitHub"
+                " service connection; the source connection is still named"
+                f" {request.service_connections.source!r}"
+            )
         if not request.service_connections.cluster:
             findings.append("no Kubernetes service connection is configured for deployment")
         return findings
@@ -560,6 +750,13 @@ class DeploymentAgent:
         return {"id": "", "name": name, "type": request.workspace_repository_type}
 
     def _source_repository(self, request: DeploymentRequest) -> dict[str, Any]:
+        if request.repository.provider == "github":
+            reference = parse_repository_url(request.repository.url)
+            return {
+                "name": reference.slug,
+                "type": "gitHub",
+                "refName": request.repository.branch,
+            }
         workspace, repository_slug = parse_repository_reference(request.repository.url)
         return {
             "name": f"{workspace}/{repository_slug}",

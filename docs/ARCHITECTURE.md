@@ -548,6 +548,7 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Deployment sequence | [deployment-sequence.mmd](docs/diagrams/deployment-sequence.mmd) |
 | Job state machine | [job-state-machine.mmd](docs/diagrams/job-state-machine.mmd) |
 | Bitbucket integration | [bitbucket-integration.mmd](docs/diagrams/bitbucket-integration.mmd) |
+| Repository resolution | [repository-resolution.mmd](docs/diagrams/repository-resolution.mmd) |
 | Pipeline stages | [pipeline-stages.mmd](docs/diagrams/pipeline-stages.mmd) |
 | Workspace topology | [workspace-topology.mmd](docs/diagrams/workspace-topology.mmd) |
 | Artifact topology | [artifact-topology.mmd](docs/diagrams/artifact-topology.mmd) |

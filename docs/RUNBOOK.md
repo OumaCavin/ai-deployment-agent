@@ -216,6 +216,43 @@ panel shows the detected stack and the validation findings. Execute the
 pipeline after entering an approver name, then observe the workload to see the
 findings and the proposed actions.
 
+## Any repository address
+
+Every team brings the address of its own repository. The agent reads the
+provider from the address, so the same command works for both hosts:
+
+```bash
+deploy-agent validate-repo --repo https://bitbucket.org/oumacavin/hello-world
+deploy-agent validate-repo --repo https://github.com/octocat/Hello-World
+```
+
+The answer names the provider, the repository, the branch it publishes and
+whether the credential may read it.
+
+| Answer | What it means | What to do |
+| --- | --- | --- |
+| access: yes | the repository can be read | continue with the plan |
+| the host ... is not supported | the address names a host the platform does not read | check the address |
+| HTTP 404 | the repository does not exist, or the credential cannot read it | check the name and the scope of the token |
+| HTTP 401 | the token was refused | the token is expired or was revoked |
+| Bitbucket credentials are not configured | no credential was found | export BITBUCKET_APP_PASSWORD or add a token to the request |
+
+A private repository needs a credential that travels with the request:
+
+```bash
+export GITHUB_TOKEN=...
+deploy-agent plan --repo https://github.com/octocat/Hello-World \
+  --token-env GITHUB_TOKEN --target local --service hello-world
+```
+
+In the portal the token is typed into the password field of the form. It is
+used for the check and for the clone, and it is not stored: the plan that is
+written to disk carries no credential.
+
+Rotate a token that was ever pasted into a chat, a ticket or a commit. The
+old token stays usable until it is revoked in the settings of the provider.
+
+
 ## Bitbucket repositories
 
 The oumacavin workspace holds three repositories:

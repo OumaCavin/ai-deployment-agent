@@ -1,0 +1,17 @@
+flowchart TD
+    address["Repository address submitted by a team"]
+    parser["Address parser reads the provider from the address"]
+    token["Transient token of the request"]
+    preflight["Pre-flight access check"]
+    clone["Clone through an askpass helper"]
+    detect["Stack detection"]
+    artifacts["Dockerfile, pipeline and manifests"]
+    refuse["Refused with a reason the operator can act on"]
+
+    address --> parser
+    parser --> preflight
+    token --> preflight
+    preflight -->|"readable"| clone
+    preflight -->|"refused"| refuse
+    clone --> detect
+    detect --> artifacts

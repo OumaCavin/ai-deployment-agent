@@ -20,8 +20,18 @@
   <section class="panel">
     <h2>Deployment input</h2>
     <form id="plan-form">
-      <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app" required /></label>
-      <label>Branch<input name="branch" value="main" /></label>
+      <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app or https://github.com/team/app" required /></label>
+      <label>Provider<select name="provider">
+        <option value="auto" selected>read from the address</option>
+        <option value="bitbucket">Bitbucket Cloud</option>
+        <option value="github">GitHub</option>
+      </select></label>
+      <label>Branch<input name="branch" placeholder="the branch the repository publishes" /></label>
+      <label>Repository token<input name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
+      <div class="actions">
+        <button type="button" id="check-button">Check repository</button>
+      </div>
+      <div id="check-output" class="note"></div>
       <label>Service name<input name="service" placeholder="hello-world" required /></label>
       <label>Deployment path<select name="target">
         <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>

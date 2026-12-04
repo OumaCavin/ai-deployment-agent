@@ -32,9 +32,14 @@ class StackSpec(BaseModel):
 
 
 class RepositoryRef(BaseModel):
-    """Coordinates of the source repository that holds the application."""
+    """Coordinates of the source repository that holds the application.
 
-    provider: Literal["bitbucket", "local"] = "bitbucket"
+    The provider is stated by the caller and decides which connector
+    reads the source. The address itself is parsed as well, so a team
+    can submit the address of its own repository.
+    """
+
+    provider: Literal["bitbucket", "github", "local"] = "bitbucket"
     url: str
     branch: str = "main"
 
