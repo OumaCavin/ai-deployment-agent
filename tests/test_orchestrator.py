@@ -97,7 +97,7 @@ def test_execute_creates_pipeline_and_runs_it(settings, sample_app, tmp_path):
 
     job = agent.execute(plan, "cavin.otieno")
 
-    assert ado.pipelines[0]["yaml_path"] == "azure-pipelines.yaml"
+    assert ado.pipelines[0]["yaml_path"] == "hello-world/azure-pipelines.yaml"
     assert ado.pipelines[0]["repository"]["name"] == "oumacavin/deployment-workspace"
     assert ado.runs[0]["source_repository"]["type"] == "bitbucket"
     assert job.status == "pipeline_created"

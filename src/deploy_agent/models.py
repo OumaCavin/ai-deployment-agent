@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -11,6 +12,22 @@ from pydantic import BaseModel, Field
 def utc_now() -> str:
     """Return an ISO-8601 UTC timestamp."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def _clean_path(value: str) -> str:
+    """Return a repository path that holds only safe segments.
+
+    A folder of a repository becomes a path of the workspace repository,
+    so a name that carries a separator or a placeholder would change
+    where the artifacts land. Every segment is reduced to letters,
+    digits and dashes.
+    """
+    segments: list[str] = []
+    for part in (value or "").replace("\\", "/").split("/"):
+        cleaned = re.sub(r"[^a-z0-9-]+", "-", part.strip().lower()).strip("-")
+        if cleaned:
+            segments.append(cleaned)
+    return "/".join(segments)
 
 
 class StackSpec(BaseModel):
@@ -69,6 +86,21 @@ class DeploymentRequest(BaseModel):
     workspace_repository_type: Literal["azureReposGit", "bitbucket"] = "azureReposGit"
     service_connections: ServiceConnectionRefs = Field(default_factory=ServiceConnectionRefs)
     live_url_host: str = ""
+    workspace_path: str = ""
+
+    @property
+    def workspace_folder(self) -> str:
+        """Return the folder of this application in the workspace repository.
+
+        Several teams share one workspace repository, so the artifacts of
+        an application live in a folder of their own. The folder is the
+        name of the service unless the caller states another one, for
+        example when two teams use the same service name.
+        """
+        stated = _clean_path(self.workspace_path)
+        if stated:
+            return stated
+        return _clean_path(self.service_name) or "application"
 
 
 class GeneratedArtifacts(BaseModel):

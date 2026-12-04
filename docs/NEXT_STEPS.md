@@ -53,8 +53,9 @@ git -C ../deployment-workspace commit -m "feat(pipeline): add generated deployme
 git -C ../deployment-workspace push
 ```
 
-Accepted when azure-pipelines.yaml, Dockerfile and the three manifests sit on
-the main branch of oumacavin/deployment-workspace.
+Accepted when azure-pipelines.yaml, Dockerfile and the three manifests sit in
+the folder of the application on the main branch of
+oumacavin/deployment-workspace, for example hello-world/azure-pipelines.yaml.
 
 ## 3. Execute the pipeline
 

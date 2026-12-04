@@ -667,7 +667,8 @@ deploy-agent repo-create --repository hello-world --workspace oumacavin
 The workspace slug is read from BITBUCKET_WORKSPACE and defaults to oumacavin.
 The same code is mirrored to the oumacavin workspace as oumacavin/ai-deployment-agent,
 with oumacavin/hello-world holding the sample application and
-oumacavin/deployment-workspace holding the generated artifacts.
+oumacavin/deployment-workspace holding the generated artifacts, one folder per
+application.
 
 ### API token
 
@@ -805,7 +806,7 @@ coordinates:
   "folder": "/\\",
   "configuration": {
     "type": "yaml",
-    "path": "azure-pipelines.yaml",
+    "path": "hello-world/azure-pipelines.yaml",
     "repository": { "id": "", "name": "oumacavin/deployment-workspace", "type": "bitbucket" }
   }
 }
@@ -820,6 +821,32 @@ The artifact repository in that payload may sit in Azure Repos instead, which
 is the default, in which case the name carries the Azure DevOps project and the
 repository, for example DeploymentPlatform/deployment-workspace, and the type
 stays azureReposGit.
+
+The path names the folder of the application inside that repository. Several
+teams share one workspace repository, and every application lives in a folder
+of its own, so the definitions of two applications never overwrite each
+other. The folder is the name of the service unless the plan states another
+one with `--workspace-path`:
+
+```bash
+deploy-agent plan --repo <address> --service checkout \
+  --workspace-repo DeploymentPlatform/deployment-workspace \
+  --workspace-path team-a/checkout ...
+```
+
+```text
+deployment-workspace/
+  checkout/
+    Dockerfile
+    azure-pipelines.yaml
+    k8s/deployment.yaml
+    k8s/service.yaml
+  billing/
+    Dockerfile
+    azure-pipelines.yaml
+    k8s/deployment.yaml
+    k8s/service.yaml
+```
 
 ## Service connections
 

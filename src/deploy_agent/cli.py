@@ -183,6 +183,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--workspace-repo", default="", help="repository that holds generated artifacts")
     plan.add_argument(
+        "--workspace-path",
+        default="",
+        help="folder of the application inside the workspace repository"
+        " (default: the name of the service)",
+    )
+    plan.add_argument(
         "--workspace-repo-type",
         default="azureReposGit",
         choices=["azureReposGit", "bitbucket"],
@@ -1024,6 +1030,7 @@ def _dispatch(
         request = DeploymentRequest(
             repository=RepositoryRef(provider=provider, url=args.repo, branch=args.branch),
             service_name=args.service,
+            workspace_path=args.workspace_path,
             target=args.target,
             namespace=args.namespace or profile.namespace,
             container_port=args.port or None,
@@ -1052,8 +1059,12 @@ def _dispatch(
         from .models import DeploymentPlan
 
         plan = DeploymentPlan.model_validate(_load_json(args.plan))
-        agent.publish(plan, Path(args.destination))
-        print(f"published {len(plan.artifacts.as_file_map())} files to {args.destination}")
+        folder = plan.request.workspace_folder
+        agent.publish(plan, Path(args.destination), folder)
+        print(
+            f"published {len(plan.artifacts.as_file_map())} files to"
+            f" {Path(args.destination) / folder}"
+        )
         return 0
 
     if args.command == "execute":

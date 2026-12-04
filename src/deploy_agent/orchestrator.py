@@ -253,19 +253,29 @@ class DeploymentAgent:
         self._cleanup(workspace)
         return plan
 
-    def publish(self, plan: DeploymentPlan, destination: Path) -> Path:
-        """Write the generated artifacts into a workspace repository checkout."""
-        destination.mkdir(parents=True, exist_ok=True)
+    def publish(
+        self, plan: DeploymentPlan, destination: Path, folder: str = ""
+    ) -> Path:
+        """Write the generated artifacts into a workspace repository checkout.
+
+        Several teams share one workspace repository, so the artifacts of
+        an application live in a folder of their own. The pipeline
+        definition is published under the same path, so the pipeline
+        finds the file it was created for.
+        """
+        root = destination / folder if folder else destination
+        root.mkdir(parents=True, exist_ok=True)
         for relative, content in plan.artifacts.as_file_map().items():
-            target = destination / relative
+            target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         self._audit.record(
             "artifacts.published",
             plan_id=plan.id,
+            folder=folder,
             files=sorted(plan.artifacts.as_file_map()),
         )
-        return destination
+        return root
 
     # -- execution --------------------------------------------------------
 
@@ -278,10 +288,13 @@ class DeploymentAgent:
 
         self.register_plan(plan)
         repository = self._workspace_repository(plan.request)
+        # The definition lives in the folder of the application inside the
+        # workspace repository, which is where publish wrote it.
+        workspace_folder = plan.request.workspace_folder
         pipeline = self._ado.create_pipeline(
             name=plan.request.pipeline_name or f"deploy-{plan.request.service_name}",
             folder=plan.request.pipeline_folder,
-            yaml_path="azure-pipelines.yaml",
+            yaml_path=f"{workspace_folder}/azure-pipelines.yaml",
             repository=repository,
         )
         pipeline_id = int(pipeline.get("id", 0))

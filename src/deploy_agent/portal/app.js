@@ -106,6 +106,7 @@ planForm.addEventListener("submit", async (event) => {
     workspace_repository: value(planForm, "workspaceRepo")
       ? { provider: "local", url: value(planForm, "workspaceRepo"), branch: "main" }
       : null,
+    workspace_path: value(planForm, "workspacePath"),
     service_connections: {
       source: value(planForm, "sourceEndpoint"),
       registry: value(planForm, "registryEndpoint"),

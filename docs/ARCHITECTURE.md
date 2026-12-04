@@ -267,7 +267,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    subgraph workspace["Workspace repository checkout"]
+    subgraph workspace["Workspace repository checkout, one folder per application"]
         wsfiles["azure-pipelines.yaml, Dockerfile, k8s manifests"]
     end
 

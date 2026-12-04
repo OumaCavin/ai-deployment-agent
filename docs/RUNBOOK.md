@@ -255,13 +255,21 @@ old token stays usable until it is revoked in the settings of the provider.
 
 ## Bitbucket repositories
 
-The oumacavin workspace holds three repositories:
+The oumacavin workspace holds the repositories of the platform:
 
 | Repository | Purpose |
 | --- | --- |
-| oumacavin/hello-world | the sample application the proof of concept deploys |
-| oumacavin/deployment-workspace | the generated Dockerfile, pipeline and manifests |
+| oumacavin/deployment-workspace | the generated Dockerfile, pipeline and manifests, one folder per application |
 | oumacavin/ai-deployment-agent | the agent itself, mirrored from GitHub |
+
+The application repositories are not here. A team brings the address of its
+own repository, on Bitbucket or on GitHub, and the agent only reads it: it
+clones the source, detects the stack and throws the checkout away. The
+agent never writes to a repository of a developer, so a team needs no
+repository in this workspace and no access to it.
+
+The oumacavin/hello-world repository is the sample application the proof of
+concept deploys, and it stays a sample.
 
 ## Bitbucket credentials
 
@@ -534,14 +542,48 @@ secret replaced, without creating anything.
 
 ### The workspace repository
 
-The workspace repository that holds the generated artifacts lives in the
-Bitbucket workspace, and the pipeline definition must be published into it
-before the pipeline is created. The repository may sit in Azure Repos, which is
-the default, or in the oumacavin Bitbucket workspace when the plan is built
-with --workspace-repo-type bitbucket.
+One workspace repository holds the artifacts of every application the
+platform deploys. The repository may sit in Azure Repos, which is the
+default, or in the oumacavin Bitbucket workspace when the plan is built
+with --workspace-repo-type bitbucket. Either way it is created once:
 
 ```bash
 deploy-agent repo-create --repository deployment-workspace --workspace oumacavin
+```
+
+Every application lives in a folder of its own inside that repository, and
+the folder is the name of the service unless the plan states another one
+with --workspace-path. The pipeline definition is published under the same
+path, so two applications never overwrite each other:
+
+```text
+deployment-workspace/
+  checkout/
+    Dockerfile
+    azure-pipelines.yaml
+    k8s/deployment.yaml
+    k8s/service.yaml
+  billing/
+    Dockerfile
+    azure-pipelines.yaml
+    k8s/deployment.yaml
+    k8s/service.yaml
+```
+
+```bash
+deploy-agent publish --plan plan.json --destination ../deployment-workspace
+```
+
+The command prints the folder it wrote to, for example
+"published 4 files to ../deployment-workspace/checkout". Commit the folder
+and push it: Azure DevOps reads the definition from the repository, so the
+pipeline is created against the file that is there.
+
+Two teams that use the same service name state their own folder:
+
+```bash
+deploy-agent plan --repo <address> --service checkout \
+  --workspace-path team-a/checkout ...
 ```
 
 Accepted when `deploy-agent service-connection-list` shows the three
