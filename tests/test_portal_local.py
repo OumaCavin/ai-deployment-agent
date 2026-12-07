@@ -161,3 +161,33 @@ def test_the_portal_script_starts_without_a_temporal_dead_zone(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "before initialization" not in result.stderr
 
+
+def test_the_portal_never_serves_a_stale_file(tmp_path, sample_app):
+    """A pull and a restart must be enough to see the change."""
+    app = create_app()
+    client = TestClient(app)
+
+    page = client.get("/")
+    script = client.get("/static/app.js")
+
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-store, max-age=0"
+    assert script.headers["cache-control"] == "no-store, max-age=0"
+
+
+def test_the_portal_refuses_a_deployment_without_an_approver(
+    monkeypatch, tmp_path, sample_app
+):
+    """The approver names the person who approved the change."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    _successful_steps(monkeypatch)
+    app = create_app()
+    client = TestClient(app)
+
+    assert _plan(client, sample_app).status_code == 200
+
+    response = client.post("/api/jobs", json={"approver": ""})
+
+    assert response.status_code == 400
+    assert "approver" in response.json()["detail"]
+

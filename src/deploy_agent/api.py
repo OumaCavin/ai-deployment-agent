@@ -10,7 +10,7 @@ from pathlib import Path
 
 import hmac
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -120,6 +120,20 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             )
 
     guard = [Depends(require_token)]
+
+    @app.middleware("http")
+    async def without_caching(request: Request, call_next):
+        """Never hand a stale file to the browser.
+
+        The portal is a developer tool that runs on the machine of the
+        developer, so a pull and a restart must be enough to see the
+        change. A browser that keeps the old script serves a portal that
+        no longer matches the agent behind it.
+        """
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static"):
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
 
     if PORTAL_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=PORTAL_DIR), name="static")
@@ -238,6 +252,17 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if not app.state.plans:
             raise HTTPException(status_code=400, detail="no plan available")
         plan = list(app.state.plans.values())[-1]
+        if not payload.approver.strip():
+            # The approver names the person who accepted the change, so
+            # the job record and the audit log carry a name and not a
+            # placeholder.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "the approver name is required: it names the person who"
+                    " approved the change"
+                ),
+            )
         if plan.request.target == "vm":
             # The portal deploys the local path and the cloud path. A plan
             # of the machine path is refused with the command that deploys

@@ -224,9 +224,15 @@ executeButton.addEventListener("click", async () => {
   if (!state.planId) {
     return;
   }
+  const approver = approverInput.value.trim();
+  if (!approver) {
+    findingsOutput.textContent =
+      "the approver name is required: it names the person who approved the change";
+    return;
+  }
   executeButton.disabled = true;
   try {
-    const job = await post("/api/jobs", { approver: approverInput.value || "unknown" });
+    const job = await post("/api/jobs", { approver: approver });
     state.jobId = job.id;
     observeButton.disabled = false;
     findingsOutput.textContent = describeJob(job);
