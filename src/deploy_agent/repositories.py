@@ -9,6 +9,7 @@ message rather than being sent to the wrong connector.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -57,6 +58,26 @@ def _clean(url: str) -> str:
         cleaned = cleaned[4:].replace(":", "/", 1)
     cleaned = cleaned.removesuffix(".git").rstrip("/")
     return cleaned
+
+
+# The characters a name of a workload may hold in Kubernetes.
+_UNSAFE_NAME = re.compile(r"[^a-z0-9-]+")
+
+
+def service_name_from_url(url: str) -> str:
+    """Return a name a workload may carry, taken from the address.
+
+    A developer who pastes the address of a repository should not have to
+    invent a second name for the same application, so the name of the
+    repository becomes the name of the workload. The name is reduced to
+    the characters Kubernetes accepts.
+    """
+    cleaned = _clean(url)
+    candidate = cleaned.rsplit("/", 1)[-1] if "/" in cleaned else cleaned
+    candidate = candidate.lower()
+    candidate = _UNSAFE_NAME.sub("-", candidate)
+    candidate = re.sub(r"-{2,}", "-", candidate).strip("-")
+    return candidate[:63].strip("-")
 
 
 def parse_repository_url(url: str, default_owner: str = "") -> RepositoryReference:

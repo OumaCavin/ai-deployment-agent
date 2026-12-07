@@ -797,6 +797,7 @@ stack the agent found and the findings that tell you what is still missing.
 | | Provider | leave it on "read from the address" | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector | `bitbucket` |
 | | Branch | leave it empty and the branch the repository publishes is used | the plan describes that branch, so the image and the manifests match the code that is deployed | `main` |
 | | Repository token | only for a private repository, never stored in the plan | it reads the repository, and it is used for the check and the clone alone | empty, the credential of the environment file is used |
+| | Service name | the name of the workload, empty takes the name of the repository | Kubernetes names the deployment, the service and the image repository after it | empty, which is `catalog-service` for this repository |
 | the target cluster | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path, never a credential | `/home/cavin/.kube/config` |
 | | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target | `kind-kind-deploy-agent` |
 | | Cluster connection | the name of the Kubernetes service connection of the cloud path | only the cloud path: the manifest task applies through it | `kubernetes-service-connection` |
@@ -808,6 +809,12 @@ stack the agent found and the findings that tell you what is still missing.
 | | Container port | leave it empty and the port is read from the code | the probe, the service and the live URL need the port the application listens on | empty, which is `8080` for this service |
 | | Public host | the host the live URL carries | it becomes the host of the ingress | `app.example.com` on the cloud path |
 | | Workspace repository, Workspace folder | where the generated artifacts are published | Azure DevOps reads the pipeline definition from that repository, and every application gets a folder of its own | `oumacavin/deployment-workspace`, `catalog-service` |
+Both names of a deployment may be left alone: an empty namespace takes the
+namespace of the path (`apps` on the local path), and an empty service name
+takes the name of the repository. The same pair of names is always the same
+workload, so a second deployment of the same application updates it instead
+of creating a second one.
+
 Press **Check repository** before generating a plan: it answers whether the
 address may be read, which provider holds it and which branch it publishes,
 without generating anything.

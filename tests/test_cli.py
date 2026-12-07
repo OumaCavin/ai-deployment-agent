@@ -86,6 +86,29 @@ def test_the_plan_carries_the_target_environment_of_the_machine(monkeypatch, tmp
     assert plan["request"]["target_environment"] == "Development"
 
 
+def test_the_service_name_may_be_left_out(monkeypatch, tmp_path, capsys):
+    """The name of the repository becomes the name of the workload."""
+    _isolate(monkeypatch, tmp_path)
+    app = _sample_app(tmp_path)
+    plan_path = tmp_path / "plan.json"
+
+    exit_code = main(
+        [
+            "plan",
+            "--repo",
+            str(app),
+            "--provider",
+            "local",
+            "--output",
+            str(plan_path),
+        ]
+    )
+
+    assert exit_code == 0
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["request"]["service_name"] == "app"
+
+
 def test_the_target_environment_can_be_stated(monkeypatch, tmp_path, capsys):
     _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("ENVIRONMENT", "Development")

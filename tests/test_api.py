@@ -10,6 +10,46 @@ from deploy_agent.config import Settings
 from conftest import FakeAzureDevOps, FakeKubernetes
 
 
+def test_a_plan_without_a_service_name_names_the_workload_after_the_repository(
+    tmp_path, sample_app
+):
+    """The form may leave the name empty, and the repository supplies it."""
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "",
+            "namespace": "apps",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["request"]["service_name"] == "hello-world"
+
+
+def test_a_plan_refuses_a_service_name_the_cluster_would_not_accept(
+    tmp_path, sample_app
+):
+    """A name the cluster rejects is refused while the plan is written."""
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "Tour Service",
+            "namespace": "apps",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "not a name Kubernetes accepts" in response.json()["detail"]
+
+
 def test_health_reports_configuration(tmp_path, sample_app):
     app = create_app()
     client = TestClient(app)

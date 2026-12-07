@@ -33,8 +33,13 @@ from .integrations.service_connections import (
     type_descriptor,
 )
 from .models import DeploymentRequest, RepositoryRef
-from .repositories import RepositoryAccessError, parse_repository_url
+from .repositories import (
+    RepositoryAccessError,
+    parse_repository_url,
+    service_name_from_url,
+)
 from .orchestrator import DeploymentAgent
+from .validation import check_service_name
 
 ENV_FILE_HELP = "path to an environment file with credentials (default: ./.env)"
 
@@ -176,7 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="branch to build from (default: the branch the repository publishes)",
     )
-    plan.add_argument("--service", required=True, help="service name used for workloads and URLs")
+    plan.add_argument(
+        "--service",
+        default="",
+        help="service name used for workloads and URLs (default: the name of the repository)",
+    )
     plan.add_argument(
         "--target",
         default="cloud",
@@ -1207,6 +1216,28 @@ def _local_deploy(args, settings, agent) -> int:
     return 0
 
 
+def _service_name(stated: str, repo: str) -> str:
+    """Return the name of the workload of a plan.
+
+    The name may be left out, and then the name of the repository becomes
+    the name, so the same application keeps the same workload. A name the
+    cluster would refuse is reported while the plan is written.
+    """
+    name = (stated or "").strip()
+    if not name:
+        name = service_name_from_url(repo)
+    problems = check_service_name(name)
+    if problems:
+        raise ConfigurationError(
+            problems[0],
+            hint=(
+                "the name of the workload must be a lowercase name of letters,"
+                " digits and dashes, such as catalog-service."
+            ),
+        )
+    return name
+
+
 def _dispatch(
     args: argparse.Namespace,
     settings: Settings,
@@ -1217,6 +1248,7 @@ def _dispatch(
     if args.command == "plan":
         workspace = args.workspace_repo
         provider = _resolve_provider(args.provider, args.repo, settings)
+        service_name = _service_name(args.service, args.repo)
         if args.target == "vm":
             # The machine path carries its own coordinates: a host to
             # reach, a registry to pull the image from and no service
@@ -1225,7 +1257,7 @@ def _dispatch(
                 repository=RepositoryRef(
                     provider=provider, url=args.repo, branch=args.branch
                 ),
-                service_name=args.service,
+                service_name=service_name,
                 workspace_path=args.workspace_path,
                 target="vm",
                 namespace=args.namespace or "default",
@@ -1245,7 +1277,7 @@ def _dispatch(
         profile = settings.local if args.target == "local" else settings.cloud
         request = DeploymentRequest(
             repository=RepositoryRef(provider=provider, url=args.repo, branch=args.branch),
-            service_name=args.service,
+            service_name=service_name,
             workspace_path=args.workspace_path,
             target=args.target,
             namespace=args.namespace or profile.namespace,

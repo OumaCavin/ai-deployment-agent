@@ -23,7 +23,8 @@ from .errors import ConfigurationError
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 from . import prompts
-from .repositories import parse_repository_url
+from .repositories import parse_repository_url, service_name_from_url
+from .validation import check_service_name
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
 
@@ -219,6 +220,15 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             ).provider
         target = payload.target or "cloud"
         profile = settings.local if target == "local" else settings.cloud
+        # The form may leave the name of the workload empty, and then the
+        # name of the repository becomes the name, so a developer who
+        # pastes an address and presses the button gets a plan.
+        service_name = (payload.service_name or "").strip() or service_name_from_url(
+            payload.repository.url
+        )
+        problems = check_service_name(service_name)
+        if problems:
+            raise HTTPException(status_code=400, detail=problems[0])
         if target == "vm":
             namespace = payload.namespace or "default"
             registry = payload.image_registry or settings.vm.registry
@@ -241,6 +251,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 # line are the same plan.
                 "namespace": namespace,
                 "image_registry": registry,
+                "service_name": service_name,
                 "service_connections": {
                     "source": payload.service_connections.source
                     or profile.source_connection,

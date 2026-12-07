@@ -357,7 +357,7 @@ local path.
 | Provider | read from the address, or stated | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector; stating it skips the lookup | `bitbucket` |
 | Branch | the branch the repository publishes | the plan describes that branch, so the image and the manifests match the code that is deployed | `main` |
 | Repository token | only for a private repository | it reads the repository; it is used for the check and the clone, and it never enters the plan, the job record, the audit log or the arguments of a process | empty, because the credential of the environment file is used |
-| Service name | the name of the workload and of the service | Kubernetes names the deployment, the service and the image repository after it, and the live URL carries it | `catalog-service` |
+| Service name | the name of the workload and of the service | Kubernetes names the deployment, the service and the image repository after it, and the live URL carries it; empty takes the name of the repository | empty, which is `catalog-service` for this repository |
 | Deployment path | local, cloud or machine | the path decides which configuration is read and which artifacts are produced; every command refuses a plan of another path | `local` |
 | Namespace | the namespace of the deployment | the manifests are applied in it; empty means the namespace of the path | empty, which is `apps` on the local path |
 | Container port | empty reads the port from the code | the probe, the service and the live URL need the port the application listens on | empty, which is `8080` for this service |
@@ -405,6 +405,26 @@ evidence for every decision it took.
 | health_path | the route the repository serves for a health check | the readiness probe points at it, so the pod becomes ready when the application answers | `/health` |
 | missing_dependencies | the modules the source requires but the manifest does not declare | the container would exit at once, so it is reported before the image is built | `[]` |
 | findings | what is still missing | they are the checklist a reviewer reads before the deployment runs | `["the source requires '@supabase/supabase-js', which the manifest does not declare"]` |
+
+#### The two names of a deployment
+
+A deployment is identified by two names, and both of them may be left alone.
+
+| Name | What it decides | When you change it |
+| --- | --- | --- |
+| Namespace | where the workload lives: the deployment, the service and the ingress are applied in it, and the observation reads the pods of it | when two applications of the same team have to live apart. The agent creates it on the local path |
+| Service name | the name of the workload itself: the deployment, the service, the image repository when it is empty, and the selector `app=<name>` the observation finds the pods with | never for the same application. The name is what makes a later deployment an update of the first one |
+
+The same pair of names always means the same workload. A new image of that
+name replaces the pods of the workload, and the tunnel that carries its
+address stays valid. A different name is a second workload beside the first
+one, and the first one keeps running: a deployment never deletes anything.
+
+On the local path the address of a workload is a tunnel on the machine of
+the operator, and one port carries one address. A second deployment while
+the tunnel of the first is still open cannot open a tunnel of its own, so
+the agent names that reason and hands over no address, instead of the
+address of the deployment that holds the port.
 
 #### Findings and remediation
 

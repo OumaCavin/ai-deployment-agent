@@ -112,6 +112,29 @@ def check_container_user(text: str) -> list[str]:
     return []
 
 
+# A name a workload may carry in Kubernetes: a lowercase name of letters,
+# digits and dashes that starts and ends with a letter or a digit.
+_SERVICE_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def check_service_name(name: str) -> list[str]:
+    """Report a name of a workload that the cluster would refuse.
+
+    The name carries the deployment, the service, the image and the
+    selector of the workload, so a name the cluster rejects stops the
+    deployment at the worst moment. It is refused while the plan is
+    written instead.
+    """
+    if not name:
+        return ["the name of the workload is required"]
+    if not _SERVICE_NAME.match(name):
+        return [
+            f"the name of the workload '{name}' is not a name Kubernetes accepts:"
+            " use lowercase letters, digits and dashes, such as catalog-service"
+        ]
+    return []
+
+
 def check_secrets(files: dict[str, str]) -> list[str]:
     """Report a credential that reached a generated file.
 

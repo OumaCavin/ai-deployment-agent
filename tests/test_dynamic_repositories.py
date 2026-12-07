@@ -22,7 +22,22 @@ from deploy_agent.integrations.bitbucket import BitbucketClient
 from deploy_agent.integrations.github import GitHubClient
 from deploy_agent.models import DeploymentRequest, RepositoryRef, StackSpec
 from deploy_agent.orchestrator import DeploymentAgent
-from deploy_agent.repositories import RepositoryAccessError, parse_repository_url
+from deploy_agent.repositories import (
+    RepositoryAccessError,
+    parse_repository_url,
+    service_name_from_url,
+)
+
+
+def test_the_name_of_the_workload_comes_from_the_address():
+    """The repository names the workload when no name is stated."""
+    assert service_name_from_url("https://github.com/OumaCavin/Tour") == "tour"
+    assert (
+        service_name_from_url("https://bitbucket.org/oumacavin/catalog-service")
+        == "catalog-service"
+    )
+    assert service_name_from_url("/tmp/builds/Hello_World") == "hello-world"
+    assert service_name_from_url("https://github.com/OumaCavin/tour.git") == "tour"
 
 
 def test_a_bitbucket_address_is_read():
