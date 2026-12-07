@@ -24,7 +24,7 @@ from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 from . import prompts
 from .repositories import parse_repository_url, service_name_from_url
-from .validation import check_service_name
+from .validation import check_namespace, check_service_name
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
 
@@ -226,9 +226,6 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         service_name = (payload.service_name or "").strip() or service_name_from_url(
             payload.repository.url
         )
-        problems = check_service_name(service_name)
-        if problems:
-            raise HTTPException(status_code=400, detail=problems[0])
         if target == "vm":
             namespace = payload.namespace or "default"
             registry = payload.image_registry or settings.vm.registry
@@ -237,6 +234,9 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             registry = payload.image_registry or (
                 settings.local.registry if target == "local" else ""
             )
+        problems = check_service_name(service_name) + check_namespace(namespace)
+        if problems:
+            raise HTTPException(status_code=400, detail=problems[0])
         request = DeploymentRequest.model_validate(
             {
                 **payload.model_dump(exclude={"repository_token", "repository"}),

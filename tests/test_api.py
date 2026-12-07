@@ -50,6 +50,26 @@ def test_a_plan_refuses_a_service_name_the_cluster_would_not_accept(
     assert "not a name Kubernetes accepts" in response.json()["detail"]
 
 
+def test_a_plan_refuses_a_namespace_the_cluster_would_not_accept(
+    tmp_path, sample_app
+):
+    """An underscore in the namespace is refused by the API server."""
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "hello-world",
+            "namespace": "default_t2",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "not a name Kubernetes accepts" in response.json()["detail"]
+
+
 def test_health_reports_configuration(tmp_path, sample_app):
     app = create_app()
     client = TestClient(app)

@@ -109,6 +109,33 @@ def test_the_service_name_may_be_left_out(monkeypatch, tmp_path, capsys):
     assert plan["request"]["service_name"] == "app"
 
 
+def test_a_namespace_the_cluster_would_refuse_is_reported(
+    monkeypatch, tmp_path, capsys
+):
+    """The namespace is checked while the plan is written."""
+    _isolate(monkeypatch, tmp_path)
+    app = _sample_app(tmp_path)
+
+    exit_code = main(
+        [
+            "plan",
+            "--repo",
+            str(app),
+            "--provider",
+            "local",
+            "--service",
+            "hello-world",
+            "--namespace",
+            "default_t2",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "not a name Kubernetes accepts" in captured.err
+    assert "Traceback" not in captured.err
+
+
 def test_the_target_environment_can_be_stated(monkeypatch, tmp_path, capsys):
     _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("ENVIRONMENT", "Development")

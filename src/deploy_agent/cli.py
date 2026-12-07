@@ -39,7 +39,7 @@ from .repositories import (
     service_name_from_url,
 )
 from .orchestrator import DeploymentAgent
-from .validation import check_service_name
+from .validation import check_namespace, check_service_name
 
 ENV_FILE_HELP = "path to an environment file with credentials (default: ./.env)"
 
@@ -1216,6 +1216,27 @@ def _local_deploy(args, settings, agent) -> int:
     return 0
 
 
+def _namespace(stated: str, profile_namespace: str) -> str:
+    """Return the namespace of a plan, and refuse a name the cluster rejects.
+
+    The namespace is where the workload lives, so it is checked while the
+    plan is written: an underscore in it is refused by the API server
+    when the manifests are applied.
+    """
+    name = (stated or "").strip() or profile_namespace
+    problems = check_namespace(name)
+    if problems:
+        raise ConfigurationError(
+            problems[0],
+            hint=(
+                "the namespace holds the deployment, the service and the ingress,"
+                " and Kubernetes accepts a lowercase name of letters, digits and"
+                " dashes."
+            ),
+        )
+    return name
+
+
 def _service_name(stated: str, repo: str) -> str:
     """Return the name of the workload of a plan.
 
@@ -1248,7 +1269,12 @@ def _dispatch(
     if args.command == "plan":
         workspace = args.workspace_repo
         provider = _resolve_provider(args.provider, args.repo, settings)
+        profile = settings.local if args.target == "local" else settings.cloud
         service_name = _service_name(args.service, args.repo)
+        namespace = _namespace(
+            args.namespace,
+            "default" if args.target == "vm" else profile.namespace,
+        )
         if args.target == "vm":
             # The machine path carries its own coordinates: a host to
             # reach, a registry to pull the image from and no service
@@ -1260,7 +1286,7 @@ def _dispatch(
                 service_name=service_name,
                 workspace_path=args.workspace_path,
                 target="vm",
-                namespace=args.namespace or "default",
+                namespace=namespace,
                 container_port=args.port or None,
                 image_repository=args.image_repository,
                 image_registry=args.registry or settings.vm.registry,
@@ -1274,13 +1300,12 @@ def _dispatch(
             _save_json(args.output, plan.model_dump())
             print(json.dumps(plan.model_dump(), indent=2))
             return 0
-        profile = settings.local if args.target == "local" else settings.cloud
         request = DeploymentRequest(
             repository=RepositoryRef(provider=provider, url=args.repo, branch=args.branch),
             service_name=service_name,
             workspace_path=args.workspace_path,
             target=args.target,
-            namespace=args.namespace or profile.namespace,
+            namespace=namespace,
             container_port=args.port or None,
             image_repository=args.image_repository,
             image_registry=args.registry

@@ -420,6 +420,11 @@ name replaces the pods of the workload, and the tunnel that carries its
 address stays valid. A different name is a second workload beside the first
 one, and the first one keeps running: a deployment never deletes anything.
 
+Kubernetes accepts a lowercase name of letters, digits and dashes, and it
+refuses the rest. A name with an underscore or an upper case letter is
+reported while the plan is written, so a deployment never reaches the
+cluster with a name the API server would reject.
+
 On the local path the address of a workload is a tunnel on the machine of
 the operator, and one port carries one address. A second deployment while
 the tunnel of the first is still open cannot open a tunnel of its own, so
