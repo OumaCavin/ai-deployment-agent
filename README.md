@@ -507,6 +507,10 @@ The script is safe to run again. A cluster that was created without the
 registry mirror cannot pull from the registry, so the script says so and
 offers to recreate it.
 
+A reboot takes the registry container and the cluster with it. The same
+three steps bring them back, Docker first, and the
+[runbook](docs/RUNBOOK.md#after-a-reboot) carries the exact sequence.
+
 The name of the cluster and the name of its context are not the same. kind
 names the context after the cluster, so the cluster kind-deploy-agent gives
 the context kind-kind-deploy-agent. The --cluster flag of the deployment
@@ -786,23 +790,23 @@ Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
 The form carries three groups of input, and the plan panel answers with the
 stack the agent found and the findings that tell you what is still missing.
 
-| Group | Field | What it is |
-| --- | --- | --- |
-| the repository | Repository URL | the address of the application repository |
-| | Provider | leave it on "read from the address" |
-| | Branch | leave it empty and the branch the repository publishes is used |
-| | Repository token | only for a private repository, never stored in the plan |
-| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster |
-| | Kubeconfig context | the context of that kubeconfig |
-| | Cluster connection | the name of the Kubernetes service connection of the cloud path |
-| the connection parameters | Bitbucket connection | the name of the service connection that reads the source |
-| | Registry connection | the name of the service connection of the registry |
-| | Registry | the host the target pulls the image from |
-| | Image repository | the name of the image |
-| | Namespace | the namespace of the deployment, the one of the path when it is empty |
-| | Container port | leave it empty and the port is read from the code |
-| | Public host | the host the live URL carries |
-| | Workspace repository, Workspace folder | where the generated artifacts are published |
+| Group | Field | What it is | Why the agent needs it |
+| --- | --- | --- | --- |
+| the repository | Repository URL | the address of the application repository | the agent clones it to read the stack, the start command and the health route of the application |
+| | Provider | leave it on "read from the address" | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector |
+| | Branch | leave it empty and the branch the repository publishes is used | the plan describes that branch, so the image and the manifests match the code that is deployed |
+| | Repository token | only for a private repository, never stored in the plan | it reads the repository, and it is used for the check and the clone alone |
+| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path, never a credential |
+| | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target |
+| | Cluster connection | the name of the Kubernetes service connection of the cloud path | only the cloud path: the manifest task applies through it |
+| the connection parameters | Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it |
+| | Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it |
+| | Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed |
+| | Image repository | the name of the image | it is the name the registry holds and the cluster pulls |
+| | Namespace | the namespace of the deployment, the one of the path when it is empty | the manifests are applied in it |
+| | Container port | leave it empty and the port is read from the code | the probe, the service and the live URL need the port the application listens on |
+| | Public host | the host the live URL carries | it becomes the host of the ingress |
+| | Workspace repository, Workspace folder | where the generated artifacts are published | Azure DevOps reads the pipeline definition from that repository, and every application gets a folder of its own |
 
 Press **Check repository** before generating a plan: it answers whether the
 address may be read, which provider holds it and which branch it publishes,
@@ -821,17 +825,29 @@ the portal, and **Execute pipeline** creates the pipeline of the cloud path
 and runs it. **Observe cluster** reads the workload and lists the findings
 with the actions that would fix them.
 
-The local path runs on the machine that holds the portal, so the browser
-deploys against the kind cluster of that machine. A plan of the machine path
-is refused with the command that deploys it, because the portal does not
-reach a machine over SSH:
+### The panels
 
-```text
-the plan was built for the machine path, and the portal deploys the local
-path and the cloud path. Deploy a plan of the machine path with
-'deploy-agent vm-deploy --plan <the plan file>'.
-```
+**Plan** holds the reviewable record of what the agent intends to do: the
+identity of the plan, the path it belongs to, the stack it found and the
+findings that still stand in the way. Every decision in it carries its
+evidence, so a reviewer can audit the plan without reading the code.
 
+**Findings and remediation** holds the record of the job after a deployment,
+and the findings of the workload after an observation: what failed, the lines
+that prove it, and the actions that would fix it. The agent may propose only
+six of them, and each one waits for an approval that names the person who
+accepted it: roll the deployment back, restart its pods, raise the replicas,
+raise the memory limit, relax the readiness probe, recreate the pull secret.
+
+**Agent prompts** holds the prompts the advisory model is given. They are
+reviewed code, and they are shown here so a developer sees how the agent is
+told to answer before the agent answers. The model explains a failure and
+nothing else: it never selects a remediation, never writes an artifact and
+never receives a credential. The model is optional, and the agent plans,
+deploys, observes and remediates without it.
+
+The [runbook](docs/RUNBOOK.md#the-four-panels) lists every field of the four
+panels and why the agent needs it.
 
 ## The virtual machine path
 
