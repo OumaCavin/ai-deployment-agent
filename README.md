@@ -862,7 +862,9 @@ deploys, observes and remediates without it.
 The [runbook](docs/RUNBOOK.md#the-four-panels) lists every field of the four
 panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
-record of the deployment.
+record of the deployment. It also explains the **Deployment path** field and
+carries a filled form for each of the three paths, so a form that only names
+a repository and a target is enough to deploy.
 
 ## The live URL
 

@@ -379,6 +379,104 @@ holds it and which branch it publishes, without generating anything:
 bitbucket: oumacavin/catalog-service on main, readable
 ```
 
+#### The three paths in the panel
+
+The **Deployment path** field is the target of the deployment. It decides
+which configuration the agent reads, which artifacts it generates and which
+command carries the deployment out, and every command refuses a plan of
+another path.
+
+| Path | What the agent does | What you get | Where it runs |
+| --- | --- | --- | --- |
+| local | it clones the source itself, builds the image with Docker, pushes it to the registry, applies the manifests with kubectl and opens a tunnel to the workload | `http://localhost:8080` | on the machine of the operator |
+| cloud | it writes the container file, the pipeline definition and the manifests, creates the pipeline in Azure DevOps and waits for the run and for the ingress to answer | `https://app.example.com` | in the pipeline, against the cluster of the cloud |
+| machine | it builds the image, pushes it to a registry the machine can pull from, copies a compose file over SSH and starts the container | `http://203.0.113.10:3000` | on the machine |
+
+The fields that matter change with the path, and every field the path does
+not read may be left empty.
+
+**The local path, filled in**
+
+| Field | Value |
+| --- | --- |
+| Repository URL | `https://github.com/OumaCavin/tour` |
+| Provider | read from the address |
+| Branch | empty, the branch the repository publishes is used |
+| Repository token | empty, the repository is public |
+| Service name | empty, the name of the repository is used: `tour` |
+| Deployment path | local (kind cluster on this machine) |
+| Namespace | empty, the namespace of the path is used: `apps` |
+| Container port | empty, the port is read from the code: `3000` |
+| Image repository | empty, the name of the workload is used: `tour` |
+| Registry | `localhost:5000`, the registry the setup script starts; empty when `DEPLOY_AGENT_LOCAL_REGISTRY` holds it, and without a registry the image is loaded into the kind nodes instead |
+| Public host | empty, the local path has no ingress; the tunnel carries the address |
+| Workspace repository, workspace folder | empty, only the cloud path publishes the artifacts |
+| The three service connections | empty, only the cloud path uses them |
+| Kubeconfig, kubeconfig context | empty, kubectl selects the kind cluster by itself |
+| Approver | `cavin` |
+
+**The cloud path, filled in**
+
+| Field | Value |
+| --- | --- |
+| Repository URL | `https://bitbucket.org/oumacavin/catalog-service` |
+| Provider | read from the address |
+| Branch | `main` |
+| Repository token | empty, the credential of the environment file is used |
+| Service name | empty, the name of the repository is used: `catalog-service` |
+| Deployment path | cloud (Azure DevOps pipeline) |
+| Namespace | empty, the namespace of the path is used: `default` |
+| Container port | empty, the port is read from the code |
+| Image repository | empty, the name of the workload is used |
+| Registry | `myregistry.azurecr.io`, the registry the pipeline pushes to |
+| Public host | `app.example.com`, the host of the ingress |
+| Workspace repository | `oumacavin/deployment-workspace` |
+| Workspace folder | `catalog-service`, the folder of the application in that repository |
+| Bitbucket connection | `bitbucket-cloud` |
+| Registry connection | `acr-service-connection` |
+| Cluster connection | `kubernetes-service-connection` |
+| Kubeconfig, kubeconfig context | empty, the pipeline reaches the cluster through the cluster connection |
+| Approver | `cavin` |
+
+The cloud path reads the pipeline definition from the workspace repository,
+so the artifacts have to be there before the pipeline is created:
+
+```bash
+deploy-agent publish --plan plan.json --destination ../deployment-workspace
+git -C ../deployment-workspace add . && git -C ../deployment-workspace commit -m "feat(pipeline): add generated deployment pipeline"
+git -C ../deployment-workspace push
+```
+
+**The machine path, filled in**
+
+The machine path is deployed from the command line, so the panel refuses it
+and names the command that deploys it.
+
+| Field | Value |
+| --- | --- |
+| Repository URL | `https://bitbucket.org/oumacavin/hello-world` |
+| Provider | read from the address |
+| Branch | empty |
+| Repository token | empty, the credential of the environment file is used |
+| Service name | empty, the name of the repository is used: `hello-world` |
+| Deployment path | machine (virtual machine over SSH) |
+| Namespace | empty, the namespace of the path is used: `default` |
+| Container port | empty, the port is read from the code |
+| Image repository | empty, the name of the workload is used |
+| Registry | `registry.example.com`, the registry the machine pulls from |
+| Public host | empty, the address of the machine comes from `DEPLOY_AGENT_VM_HOST` |
+| Workspace repository, workspace folder | empty, the machine path creates no pipeline |
+| The three service connections | empty, the machine path creates no pipeline |
+| Kubeconfig, kubeconfig context | empty, the machine path reaches no cluster |
+| Approver | `cavin` |
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world --target vm \
+  --registry registry.example.com --output plan.json
+
+deploy-agent vm-deploy --plan plan.json --approver cavin.otieno --output job.json
+```
+
 #### Plan
 
 The plan is the reviewable record of what the agent intends to do. It names
