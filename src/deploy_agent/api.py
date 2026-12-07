@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import hashlib
 import hmac
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -138,10 +139,27 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
     if PORTAL_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=PORTAL_DIR), name="static")
 
-    @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(PORTAL_DIR / "index.html")
+    def _portal_version() -> str:
+        """Return a token that changes when a file of the portal changes.
 
+        A browser keeps the script it has seen, so a portal file is
+        addressed with the token of its content. A pull and a restart
+        then show the current portal, without a manual reload.
+        """
+        digest = hashlib.sha256()
+        for name in ("app.js", "styles.css", "index.html"):
+            path = PORTAL_DIR / name
+            if path.is_file():
+                digest.update(path.read_bytes())
+        return digest.hexdigest()[:12]
+
+    @app.get("/", include_in_schema=False)
+    def index() -> HTMLResponse:
+        page = (PORTAL_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            page.replace("{{version}}", _portal_version()),
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
     @app.get("/api/health")
     def health() -> dict:
         return {
