@@ -315,6 +315,34 @@ written to disk carries no credential.
 Rotate a token that was ever pasted into a chat, a ticket or a commit. The
 old token stays usable until it is revoked in the settings of the provider.
 
+### What the plan checks before the image is built
+
+Two checks read the repository, because both of them stop a deployment
+that would otherwise wait for a rollout that never comes:
+
+| Finding | What it means | What to do |
+| --- | --- | --- |
+| the source requires a module the manifest does not declare | the image installs another package and the container exits at once | add the module to the manifest, or require the one the manifest declares |
+| the repository serves no health route | the readiness probe checks that the port answers, not a path | nothing to do; the pod becomes ready when the process listens |
+
+A repository that serves a health route is probed on that route, so the
+route is read from the source:
+
+```text
+  readinessProbe:
+    httpGet:
+      path: /api/health
+      port: 3000
+```
+
+A repository that serves none is probed on the port, because a path it
+does not answer would keep the pod from ever becoming ready:
+
+```text
+  readinessProbe:
+    tcpSocket:
+      port: 3000
+```
 
 ## Bitbucket repositories
 

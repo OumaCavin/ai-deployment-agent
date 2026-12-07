@@ -249,8 +249,15 @@ the agent works out the rest:
   that has no image, such as a .NET Framework project, gets the nearest
   one that runs in a container, and the plan says which version the image
   carries and why.
-- The credential of a private repository travels with the request. It is read
-  from a password field in the portal or from an environment variable on the
+- The readiness probe points at a path the application answers. A route that
+  names a health check is read from the source and used by the probe, and a
+  repository that serves no such route is probed on the port, because a path
+  it does not answer would keep the pod from ever becoming ready.
+- The modules the source requires are compared with the manifest that ships
+  them. A module the manifest does not declare is named in the findings,
+  because the container would exit at once and the deployment would wait for
+  a rollout that never comes.
+- The credential of a private repository travels with the request. It is read  from a password field in the portal or from an environment variable on the
   command line, it is used for the check and for the clone, and it never
   enters the plan, the job record, the audit log or the arguments of a
   process.
