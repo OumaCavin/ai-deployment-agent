@@ -806,8 +806,9 @@ field the form leaves empty falls back to the profile of the path, the same
 way the command line falls back, so the plan of the portal and the plan of
 the command line are the same plan.
 
-The two buttons under the plan need the approver name. The button follows
-the path of the plan: **Deploy to the local cluster** builds the image,
+The two buttons under the plan need the approver name, and the deployment is
+refused without one: the name is the record of who accepted the change. The
+button follows the path of the plan: **Deploy to the local cluster** builds the image,
 pushes it to the registry and applies the manifests on the machine that runs
 the portal, and **Execute pipeline** creates the pipeline of the cloud path
 and runs it. **Observe cluster** reads the workload and lists the findings
