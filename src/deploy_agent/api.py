@@ -185,6 +185,16 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             provider = parse_repository_url(
                 payload.repository.url, default_owner=workspace
             ).provider
+        target = payload.target or "cloud"
+        profile = settings.local if target == "local" else settings.cloud
+        if target == "vm":
+            namespace = payload.namespace or "default"
+            registry = payload.image_registry or settings.vm.registry
+        else:
+            namespace = payload.namespace or profile.namespace
+            registry = payload.image_registry or (
+                settings.local.registry if target == "local" else ""
+            )
         request = DeploymentRequest.model_validate(
             {
                 **payload.model_dump(exclude={"repository_token", "repository"}),
@@ -192,6 +202,20 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                     "provider": provider,
                     "url": payload.repository.url,
                     "branch": payload.repository.branch,
+                },
+                # A field the form leaves empty falls back to the profile of
+                # the path, the same way the command line falls back, so a
+                # plan built in the portal and a plan built on the command
+                # line are the same plan.
+                "namespace": namespace,
+                "image_registry": registry,
+                "service_connections": {
+                    "source": payload.service_connections.source
+                    or profile.source_connection,
+                    "registry": payload.service_connections.registry
+                    or profile.registry_connection,
+                    "cluster": payload.service_connections.cluster
+                    or profile.cluster_connection,
                 },
             }
         )
@@ -214,23 +238,27 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if not app.state.plans:
             raise HTTPException(status_code=400, detail="no plan available")
         plan = list(app.state.plans.values())[-1]
-        if plan.request.target != "cloud":
-            # The portal creates the pipeline of the cloud path. A plan of
-            # another path is refused with the command that deploys it,
-            # instead of failing with an error nobody can act on.
+        if plan.request.target == "vm":
+            # The portal deploys the local path and the cloud path. A plan
+            # of the machine path is refused with the command that deploys
+            # it, instead of failing with an error nobody can act on.
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"the plan was built for the {plan.request.target} path, and"
-                    " the portal creates the pipeline of the cloud path."
-                    " Deploy a plan of the local path with 'deploy-agent"
-                    " local-deploy --plan <the plan file>' and a plan of the"
-                    " machine path with 'deploy-agent vm-deploy --plan <the plan"
-                    " file>'."
+                    "the plan was built for the machine path, and the portal"
+                    " deploys the local path and the cloud path. Deploy a plan"
+                    " of the machine path with 'deploy-agent vm-deploy --plan"
+                    " <the plan file>'."
                 ),
             )
         try:
-            job = agent.execute(plan, payload.approver)
+            if plan.request.target == "local":
+                # The local path runs against the cluster of the machine that
+                # runs the portal, so the portal builds the image, pushes it
+                # and applies the manifests itself.
+                job = agent.deploy_local(plan, payload.approver)
+            else:
+                job = agent.execute(plan, payload.approver)
         except ConfigurationError as error:
             detail = error.message
             if error.hint:
@@ -250,7 +278,16 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         job = agent.get_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="unknown job")
-        return agent.observe(job).model_dump()
+        # The observation reaches the cluster the job was deployed against,
+        # which is not always the cluster kubectl selects by default.
+        bound = agent.bound_to(
+            context=str(job.extra.get("context", "")),
+            kubeconfig=str(job.extra.get("kubeconfig", "")),
+        )
+        plan = app.state.plans.get(job.plan_id)
+        if plan is not None:
+            bound.register_plan(plan)
+        return bound.observe(job).model_dump()
 
     @app.get("/api/jobs/{job_id}/remediation", dependencies=guard)
     def list_remediation(job_id: str) -> dict:

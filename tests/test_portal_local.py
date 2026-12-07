@@ -1,0 +1,163 @@
+"""Tests for the local path in the portal.
+
+The portal runs on the machine that holds the cluster, so it deploys a
+plan of the local path itself: it builds the image, pushes it and applies
+the manifests. A plan of the machine path is refused with the command that
+deploys it.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import pytest
+from fastapi.testclient import TestClient
+
+from deploy_agent.api import create_app
+
+PORTAL_SCRIPT = (
+    __import__("pathlib").Path(__file__).resolve().parents[1]
+    / "src"
+    / "deploy_agent"
+    / "portal"
+    / "app.js"
+)
+
+
+class FakeCluster:
+    """A cluster that answers every question the local path asks."""
+
+    def __init__(self, settings=None, runner=None) -> None:
+        self.settings = settings
+
+    def contexts(self) -> list[str]:
+        return ["kind-deploy-agent"]
+
+    def current_context(self) -> str:
+        return "kind-deploy-agent"
+
+    def probe(self, args, context: str = "", namespace: str | None = None):
+        return 0, "node/kind-deploy-agent-control-plane"
+
+    def pod_states(self, namespace, selector=None):
+        return []
+
+    def events(self, namespace, selector=None):
+        return []
+
+    def logs(self, namespace, pod, previous=False, tail=200):
+        return ""
+
+    def ingress_host(self, namespace, ingress):
+        return "app.example.com"
+
+    def run_admin(self, args, namespace=None):
+        return "ok"
+
+
+def _successful_steps(monkeypatch):
+    def fake_run_steps(steps, runner=None):
+        transcript = [
+            {
+                "purpose": step.purpose,
+                "command": " ".join(step.command),
+                "returncode": 0,
+                "output": "ok",
+            }
+            for step in steps
+        ]
+        return transcript, []
+
+    monkeypatch.setattr("deploy_agent.local.run_steps", fake_run_steps)
+
+
+def _plan(client, sample_app, target: str = "local"):
+    return client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(sample_app), "branch": "main"},
+            "service_name": "hello-world",
+            "namespace": "apps",
+            "target": target,
+        },
+    )
+
+
+def test_the_portal_deploys_a_plan_of_the_local_path(monkeypatch, tmp_path, sample_app):
+    """The portal builds the image and applies the manifests itself."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    _successful_steps(monkeypatch)
+    app = create_app()
+    client = TestClient(app)
+
+    assert _plan(client, sample_app).status_code == 200
+
+    response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
+
+    assert response.status_code == 200
+    job = response.json()
+    assert job["status"] == "deployed"
+    assert job["extra"]["mode"] == "local"
+    assert job["extra"]["namespace"] == "apps"
+    assert job["extra"]["steps"]
+    assert "port-forward" in job["extra"]["port_forward"]
+
+
+def test_the_portal_refuses_a_plan_of_the_machine_path(tmp_path, sample_app):
+    """The machine path is deployed over SSH, not from the browser."""
+    app = create_app()
+    client = TestClient(app)
+
+    assert _plan(client, sample_app, target="vm").status_code == 200
+
+    response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "vm-deploy" in detail
+
+
+def test_a_local_plan_demands_no_service_connection(tmp_path, sample_app):
+    """The local path reads the source itself and applies the manifests itself."""
+    app = create_app()
+    client = TestClient(app)
+
+    response = _plan(client, sample_app)
+
+    assert response.status_code == 200
+    findings = response.json()["findings"]
+    assert not any("service connection" in finding for finding in findings)
+
+
+def test_the_portal_script_starts_without_a_temporal_dead_zone(tmp_path):
+    """Every element is bound before the first request carries the token."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    harness = tmp_path / "harness.js"
+    harness.write_text(
+        "const elements = {};\n"
+        "globalThis.document = {\n"
+        "  getElementById: (name) => {\n"
+        "    if (!elements[name]) {\n"
+        "      elements[name] = { value: \"\", textContent: \"\", className: \"\", addEventListener: () => {} };\n"
+        "    }\n"
+        "    return elements[name];\n"
+        "  },\n"
+        "};\n"
+        "globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };\n"
+        "globalThis.fetch = async () => ({ ok: true, json: async () => ({ prompts: {} }) });\n"
+        "require(process.argv[2]);\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [node, str(harness), str(PORTAL_SCRIPT)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "before initialization" not in result.stderr
+

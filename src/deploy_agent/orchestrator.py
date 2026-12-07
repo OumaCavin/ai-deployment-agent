@@ -554,6 +554,196 @@ class DeploymentAgent:
         self.record_job(job)
         return job
 
+    def deploy_local(
+        self,
+        plan: DeploymentPlan,
+        approver: str = "local",
+        namespace: str = "",
+        cluster: str = "",
+        port: int = 0,
+        kubeconfig: str = "",
+        context: str = "",
+        dry_run: bool = False,
+        token: str = "",
+        rollout_timeout: int = 180,
+    ) -> DeploymentJob:
+        """Build the image, publish it and apply the manifests on this machine.
+
+        The local path runs against the cluster of the machine that runs
+        the agent, so the command line and the portal deploy through the
+        same steps. The job records every command, so a failure can be
+        read without repeating the deployment.
+        """
+        from .local import local_steps, port_forward_command, run_steps
+
+        if plan.request.target != "local":
+            raise ConfigurationError(
+                f"the plan was built for the {plan.request.target} path",
+                hint=(
+                    "the local path deploys a plan built with --target local."
+                    " Regenerate the plan and try again."
+                ),
+            )
+        request = plan.request
+        namespace = namespace or request.namespace or self._settings.local.namespace
+        service = request.service_name
+        cluster = cluster or self._settings.local.cluster
+        port = port or self._settings.local.port
+        kubeconfig = (
+            kubeconfig or request.kubeconfig or self._settings.local.kubeconfig or ""
+        )
+        bound = self.bound_to(context=context or request.context, kubeconfig=kubeconfig)
+        context = self._resolve_local_context(context or request.context, bound)
+        image = self.local_image_reference(plan)
+        if not image:
+            raise ConfigurationError(
+                "the plan carries no image reference",
+                hint="Regenerate the plan with 'deploy-agent plan' and try again.",
+            )
+
+        if not dry_run:
+            code, output = bound.kubernetes.probe(["get", "nodes"], context=context)
+            if code != 0:
+                if not context:
+                    raise ConfigurationError(
+                        "no kubeconfig context was found",
+                        hint=(
+                            "kubectl could not read a kubeconfig, so the target cluster "
+                            "is unknown. Check that KUBECONFIG points at a real file, "
+                            "that the cluster exists, and that the context kubectl "
+                            "selects is the one kind created."
+                        ),
+                    )
+                raise ConfigurationError(
+                    "the local cluster cannot be reached",
+                    hint=(
+                        "kubectl could not list the nodes of the context "
+                        f"'{context}': {output[:200]}. Create the cluster "
+                        "with ./scripts/setup_local_registry.sh, or point the command "
+                        "at another context with --context."
+                    ),
+                )
+
+        source_root = self._local_source_root(plan, token)
+        dockerfile = source_root / "Dockerfile.agent"
+        dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
+        work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-local-"))
+        self.publish(plan, work_dir)
+        manifests = work_dir / "k8s"
+
+        steps = local_steps(
+            image=image,
+            source_root=source_root,
+            dockerfile=dockerfile,
+            manifests=manifests,
+            namespace=namespace,
+            service=service,
+            cluster=cluster,
+            context=context,
+            registry=request.image_registry,
+            rollout_timeout=rollout_timeout,
+        )
+
+        transcript: list[dict] = []
+        failures: list[str] = []
+        if dry_run:
+            transcript = [
+                {"purpose": step.purpose, "command": " ".join(step.command)}
+                for step in steps
+            ]
+        else:
+            transcript, failures = run_steps(steps)
+
+        healthy = not failures
+        job = DeploymentJob(
+            id=uuid.uuid4().hex[:12],
+            plan_id=plan.id,
+            status="planned" if dry_run else ("deployed" if healthy else "failed"),
+            build_status="completed",
+            build_result="succeeded" if healthy else "failed",
+            live_url="" if dry_run else f"http://localhost:{port}",
+            approved_by=approver,
+            approved_at=utc_now(),
+            events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
+            extra={
+                "mode": "local",
+                "target": "local",
+                "image": image,
+                "cluster": cluster,
+                "context": context,
+                "kubeconfig": kubeconfig,
+                "namespace": namespace,
+                "service": service,
+                "port": port,
+                "source": str(source_root),
+                "steps": transcript,
+                "failures": failures,
+                "port_forward": port_forward_command(
+                    service=service, namespace=namespace, port=port, context=context
+                ),
+            },
+        )
+        self._audit.record(
+            "deployment.local",
+            plan_id=plan.id,
+            job_id=job.id,
+            image=image,
+            namespace=namespace,
+            cluster=cluster,
+            approver=approver,
+            status=job.status,
+            failures=failures[:5],
+        )
+        self.record_job(job)
+        return job
+
+    def _resolve_local_context(self, requested: str, bound: "DeploymentAgent") -> str:
+        """Choose the kubeconfig context of a local deployment.
+
+        An explicit request wins. A configured context is used only when
+        the kubeconfig really holds it, so an example value never reaches
+        kubectl. Otherwise the context kubectl uses by default is taken,
+        which is the one a fresh kind cluster selects.
+        """
+        if requested:
+            return requested
+        configured = self._settings.local.context.strip()
+        if configured and configured in bound.kubernetes.contexts():
+            return configured
+        return bound.kubernetes.current_context()
+
+    def _local_source_root(self, plan: DeploymentPlan, token: str = "") -> Path:
+        """Return a checkout of the application source the plan was built from.
+
+        The provider of the plan decides which connector reads the source,
+        so the local path deploys an application of Bitbucket and an
+        application of GitHub in the same way.
+        """
+        request = plan.request
+        if request.repository.provider == "local":
+            return Path(request.repository.url).resolve()
+        target = Path(tempfile.mkdtemp(prefix="deploy-agent-source-"))
+        return self.checkout_source(request, target / "source", token)
+
+    def local_image_reference(self, plan: DeploymentPlan) -> str:
+        """Read the image reference out of the generated deployment manifest."""
+        import yaml
+
+        manifest = plan.artifacts.manifests.get("k8s/deployment.yaml", "")
+        try:
+            document = yaml.safe_load(manifest) or {}
+        except yaml.YAMLError:
+            return ""
+        containers = (
+            document.get("spec", {})
+            .get("template", {})
+            .get("spec", {})
+            .get("containers", [])
+        )
+        if containers:
+            return str(containers[0].get("image", ""))
+        return ""
+
     # -- observation ------------------------------------------------------
 
     def observe(
@@ -1024,7 +1214,11 @@ class DeploymentAgent:
                     "the machine pulls the image from a registry, and none is"
                     " configured, so the deployment cannot push the image"
                 )
-        else:
+        elif request.target == "cloud":
+            # Only the cloud path reads a service connection: the pipeline
+            # checks the source out and applies the manifests through one.
+            # The local path reads the source itself and applies the
+            # manifests with kubectl, so it demands no connection at all.
             if not request.service_connections.source:
                 findings.append(
                     "no source service connection is configured for checkout"

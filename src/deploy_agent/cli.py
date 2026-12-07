@@ -1078,114 +1078,49 @@ def _source_root(plan, agent, token: str = "") -> Path:
     return agent.checkout_source(request, target / "source", token)
 
 
-def _image_reference(plan) -> str:
-    """Read the image reference out of the generated deployment manifest."""
-    import yaml
-
-    manifest = plan.artifacts.manifests.get("k8s/deployment.yaml", "")
-    try:
-        document = yaml.safe_load(manifest) or {}
-    except yaml.YAMLError:
-        return ""
-    containers = (
-        document.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
-    )
-    if containers:
-        return str(containers[0].get("image", ""))
-    return ""
-
-
 def _local_deploy(args, settings, agent) -> int:
     """Build the image, load it into a local cluster and apply the manifests."""
-    from .local import local_steps, port_forward_command, run_steps
     from .models import DeploymentPlan
 
     plan = DeploymentPlan.model_validate(_load_json(args.plan))
-    request = plan.request
     _require_target(plan, "local")
-    namespace = args.namespace or request.namespace
-    service = request.service_name
+    namespace = args.namespace or plan.request.namespace or settings.local.namespace
     cluster = args.cluster or settings.local.cluster
-    port = args.port or settings.local.port
-    kubeconfig = args.kubeconfig or request.kubeconfig or settings.local.kubeconfig or ""
-    context = _resolve_context(
-        agent.bound_to(context=args.context or request.context, kubeconfig=kubeconfig),
-        settings,
-        args.context or request.context,
-    )
-    image = _image_reference(plan)
-    if not image:
-        raise ConfigurationError(
-            "the plan carries no image reference",
-            hint="Regenerate the plan with 'deploy-agent plan' and try again.",
-        )
+    image = agent.local_image_reference(plan)
 
-    # Fail before the image is built when the cluster cannot be reached.
-    if not args.dry_run:
-        code, output = agent.kubernetes.probe(["get", "nodes"], context=context)
-        if code != 0:
-            if not context:
-                raise ConfigurationError(
-                    "no kubeconfig context was found",
-                    hint=(
-                        "kubectl could not read a kubeconfig, so the target cluster "
-                        "is unknown. Check that KUBECONFIG points at a real file, "
-                        "that the cluster exists, and that the context kubectl "
-                        "selects is the one kind created."
-                    ),
-                )
-            raise ConfigurationError(
-                "the local cluster cannot be reached",
-                hint=(
-                    "kubectl could not list the nodes of the context "
-                    f"'{context}': {output[:200]}. Create the cluster "
-                    "with ./scripts/setup_local_registry.sh, or point the command "
-                    "at another context with --context."
-                ),
-            )
-
-    source_root = _source_root(
-        plan,
-        agent,
-        _token_from(getattr(args, "token_env", ""), request.repository.provider),
-    )
-    dockerfile = source_root / "Dockerfile.agent"
-    dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
-
-    work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-local-"))
-    agent.publish(plan, work_dir)
-    manifests = work_dir / "k8s"
-
-    steps = local_steps(
-        image=image,
-        source_root=source_root,
-        dockerfile=dockerfile,
-        manifests=manifests,
-        namespace=namespace,
-        service=service,
-        cluster=cluster,
-        context=context,
-        registry=request.image_registry,
-        rollout_timeout=args.rollout_timeout,
-    )
-
-    print(f"Local deployment of {service}")
+    print(f"Local deployment of {plan.request.service_name}")
     print()
     print(f"  image      : {image}")
     print(f"  namespace  : {namespace}")
     print(f"  cluster    : {cluster}")
-    print(f"  source     : {source_root}")
+    print()
+
+    job = agent.deploy_local(
+        plan,
+        approver="local",
+        namespace=namespace,
+        cluster=cluster,
+        port=args.port or 0,
+        kubeconfig=args.kubeconfig or "",
+        context=args.context or "",
+        dry_run=args.dry_run,
+        token=_token_from(
+            getattr(args, "token_env", ""), plan.request.repository.provider
+        ),
+        rollout_timeout=args.rollout_timeout,
+    )
+    extra = job.extra
+    print(f"  source     : {extra['source']}")
     print()
 
     if args.dry_run:
-        for index, step in enumerate(steps, start=1):
-            print(f"  {index}. {step.purpose}: {' '.join(step.command)}")
+        for index, step in enumerate(extra["steps"], start=1):
+            print(f"  {index}. {step['purpose']}: {step['command']}")
         print()
         print("Dry run, nothing was executed.")
         return 0
 
-    transcript, failures = run_steps(steps)
-    for index, entry in enumerate(transcript, start=1):
+    for index, entry in enumerate(extra["steps"], start=1):
         state = "ok" if entry["returncode"] == 0 else "failed"
         print(f"  {index}. {entry['purpose']}: {state}")
         print(f"     {entry['command']}")
@@ -1200,23 +1135,11 @@ def _local_deploy(args, settings, agent) -> int:
 
     # The job is written even when the deployment failed: the observation
     # loop exists to diagnose exactly that case.
-    healthy = not failures
-    job = _local_job(
-        plan,
-        image,
-        namespace,
-        service,
-        args,
-        context,
-        healthy,
-        port=port,
-        kubeconfig=settings.local.kubeconfig or "",
-        cluster=cluster,
-    )
     agent.register_plan(plan)
-    agent.record_job(job)
-    _save_json(args.output, job.model_dump())
+    if args.output:
+        _save_json(args.output, job.model_dump())
 
+    failures = extra["failures"]
     if failures:
         for failure in failures:
             print(f"error: {failure}")
@@ -1237,14 +1160,10 @@ def _local_deploy(args, settings, agent) -> int:
             )
         return 1
 
-    forward = port_forward_command(
-        service=service, namespace=namespace, port=port, context=context
-    )
-
     print("The workload is running. Reach it with a port forward:")
     print()
-    print(f"  {forward}")
-    print(f"  then open http://localhost:{port}")
+    print(f"  {extra['port_forward']}")
+    print(f"  then open http://localhost:{extra['port']}")
     if args.output:
         print()
         print(f"  the deployment job was written to {args.output}")
