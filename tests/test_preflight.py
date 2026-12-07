@@ -22,6 +22,15 @@ class UnreachableKubernetes:
     def probe(self, args, context: str = "", namespace: str | None = None):
         return 1, "dial tcp 127.0.0.1:8080: connect: connection refused"
 
+    def port_forward(
+        self,
+        service,
+        namespace,
+        local_port=8080,
+        remote_port=80,
+        context="",
+    ):
+        return 0, "kubectl is not installed"
 
 def _plan(tmp_path) -> str:
     app = tmp_path / "app"

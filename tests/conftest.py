@@ -35,6 +35,8 @@ class FakeAzureDevOps:
     def get_build(self, build_id):
         return dict(self.build_result)
 
+    def get_run(self, pipeline_id, run_id):
+        return {"state": "completed", "result": "succeeded"}
 
 class FakeKubernetes:
     """Returns canned cluster signals."""
@@ -63,6 +65,20 @@ class FakeKubernetes:
     def run_admin(self, args, namespace=None):
         self.executed.append(list(args))
         return "ok"
+
+
+@pytest.fixture(autouse=True)
+def answered_workload(monkeypatch):
+    """Let the tests run without a workload on the other side of a tunnel.
+
+    The agent waits for the application to answer before it reports an
+    address, so a test that deploys needs an answer that never comes
+    from the network.
+    """
+    monkeypatch.setattr(
+        "deploy_agent.orchestrator.wait_for_url",
+        lambda url, timeout=60.0, interval=1.0: (True, "the workload answered with 200"),
+    )
 
 
 @pytest.fixture()

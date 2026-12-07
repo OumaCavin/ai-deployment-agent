@@ -49,6 +49,7 @@ from .integrations import (
     LLMClient,
 )
 from .integrations import git
+from .live import wait_for_url
 from .integrations.bitbucket import parse_repository_reference
 from .integrations.vm import VMClient
 from .repositories import (
@@ -361,8 +362,18 @@ class DeploymentAgent:
 
     # -- execution --------------------------------------------------------
 
-    def execute(self, plan: DeploymentPlan, approver: str) -> DeploymentJob:
-        """Create the pipeline, run it and record the outcome."""
+    def execute(
+        self,
+        plan: DeploymentPlan,
+        approver: str,
+        wait: bool = False,
+        timeout: int = 900,
+    ) -> DeploymentJob:
+        """Create the pipeline, run it and record the outcome.
+
+        With wait the command stays until the run completes, so the
+        address it hands over is one that works.
+        """
         if not approver:
             raise PermissionError("execution requires an approver")
         if self._ado is None:
@@ -420,20 +431,29 @@ class DeploymentAgent:
             pipeline_id=pipeline_id,
             run_id=run_id,
         )
+        if wait:
+            job = self.wait_for_build(job, timeout=timeout)
         return job
 
     def wait_for_build(self, job: DeploymentJob, timeout: int = 900, interval: int = 10) -> DeploymentJob:
         """Poll the build until it completes or the timeout expires."""
-        if self._ado is None or job.build_id is None:
+        if self._ado is None:
             raise RuntimeError("Azure DevOps client is not configured")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            build = self._ado.get_build(job.build_id)
-            job.build_status = build.get("status", "")
-            job.build_result = build.get("result", "")
+            if job.build_id is not None:
+                build = self._ado.get_build(job.build_id)
+                job.build_status = build.get("status", "")
+                job.build_result = build.get("result", "")
+            else:
+                run = self._ado.get_run(job.pipeline_id, job.run_id)
+                job.build_status = run.get("state", "")
+                job.build_result = run.get("result", "")
             job.updated_at = utc_now()
             if job.build_status == "completed":
                 job.status = "deployed" if job.build_result == "succeeded" else "failed"
+                if job.status == "deployed":
+                    self._confirm_live_url(job)
                 self._audit.record(
                     "build.completed",
                     job_id=job.id,
@@ -453,6 +473,7 @@ class DeploymentAgent:
         token: str = "",
         runner=None,
         dry_run: bool = False,
+        url_timeout: float = 60.0,
     ) -> DeploymentJob:
         """Deploy an application to a virtual machine, after an approval.
 
@@ -531,8 +552,14 @@ class DeploymentAgent:
             transcript, failures = run_steps(steps, runner=runner)
 
         live_url = ""
+        verified = False
+        reason = ""
         if not failures and not dry_run:
+            # The machine serves the application on its own port, so the
+            # agent waits for it to answer before it hands over the
+            # address.
             live_url = f"http://{settings.host}:{plan.stack.port}"
+            verified, reason = wait_for_url(live_url, timeout=url_timeout)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -543,6 +570,20 @@ class DeploymentAgent:
             events=[
                 f"{entry['purpose']}: {entry['command']}" for entry in transcript
             ],
+            findings=[] if verified else ([
+                Finding(
+                    id="live_url_not_live",
+                    signature="live_url_not_live",
+                    severity="warning",
+                    summary=(
+                        f"The container was started, but {live_url} does not answer:"
+                        f" {reason}."
+                    ),
+                    evidence=[reason] if reason else [],
+                    proposed_actions=[],
+                    status="open",
+                )
+            ] if live_url else []),
             extra={
                 "target": "vm",
                 "host": settings.host,
@@ -575,6 +616,7 @@ class DeploymentAgent:
         dry_run: bool = False,
         token: str = "",
         rollout_timeout: int = 180,
+        url_timeout: float = 60.0,
     ) -> DeploymentJob:
         """Build the image, publish it and apply the manifests on this machine.
 
@@ -664,16 +706,42 @@ class DeploymentAgent:
             transcript, failures = run_steps(steps)
 
         healthy = not failures
+        live_url = ""
+        verified = False
+        reason = ""
+        tunnel = 0
+        if healthy and not dry_run:
+            # The workload is only reachable through a tunnel, so the
+            # agent opens it and waits for the application to answer. The
+            # address it hands over is one that works.
+            live_url = f"http://localhost:{port}"
+            tunnel, reason = self._open_tunnel(service, namespace, port, context)
+            verified, reason = wait_for_url(live_url, timeout=url_timeout)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
             status="planned" if dry_run else ("deployed" if healthy else "failed"),
             build_status="completed",
             build_result="succeeded" if healthy else "failed",
-            live_url="" if dry_run else f"http://localhost:{port}",
+            live_url=live_url,
             approved_by=approver,
             approved_at=utc_now(),
             events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
+            findings=[] if verified else ([
+                Finding(
+                    id="live_url_not_live",
+                    signature="live_url_not_live",
+                    severity="warning",
+                    summary=(
+                        f"The workload was deployed, but {live_url} does not answer:"
+                        f" {reason}. The application may still be starting, or it may"
+                        " have exited."
+                    ),
+                    evidence=[reason] if reason else [],
+                    proposed_actions=[],
+                    status="open",
+                )
+            ] if live_url else []),
             extra={
                 "mode": "local",
                 "target": "local",
@@ -687,6 +755,8 @@ class DeploymentAgent:
                 "source": str(source_root),
                 "steps": transcript,
                 "failures": failures,
+                "live_url_verified": verified,
+                "port_forward_pid": tunnel,
                 "port_forward": port_forward_command(
                     service=service, namespace=namespace, port=port, context=context
                 ),
@@ -705,6 +775,22 @@ class DeploymentAgent:
         )
         self.record_job(job)
         return job
+
+    def _open_tunnel(
+        self, service: str, namespace: str, port: int, context: str
+    ) -> tuple[int, str]:
+        """Open the tunnel to the workload and return its process id.
+
+        The tunnel is owned by the agent, so the address it hands over
+        works at the moment it hands it over.
+        """
+        return self._kube.port_forward(
+            service,
+            namespace,
+            local_port=port,
+            remote_port=80,
+            context=context,
+        )
 
     def _resolve_local_context(self, requested: str, bound: "DeploymentAgent") -> str:
         """Choose the kubeconfig context of a local deployment.
@@ -1297,6 +1383,41 @@ class DeploymentAgent:
             "type": "bitbucket",
             "refName": request.repository.branch,
         }
+
+    def _confirm_live_url(self, job: DeploymentJob, timeout: float = 60.0) -> None:
+        """Wait for the address of the deployment to answer.
+
+        The cloud path publishes the application through an ingress, so
+        the address only answers once the controller and the name of the
+        host are in place. An address that does not answer is reported
+        as such and never handed over as if it were live.
+        """
+        plan = self._plans.get(job.plan_id)
+        if plan is None:
+            return
+        url = self._live_url(plan)
+        if not url:
+            return
+        job.live_url = url
+        ok, reason = wait_for_url(url, timeout=timeout)
+        job.extra["live_url_verified"] = ok
+        if ok:
+            return
+        job.findings.append(
+            Finding(
+                id="live_url_not_live",
+                signature="live_url_not_live",
+                severity="warning",
+                summary=(
+                    f"The pipeline succeeded, but {url} does not answer: {reason}."
+                    " The ingress controller or the name of the host may not be"
+                    " in place yet."
+                ),
+                evidence=[reason] if reason else [],
+                proposed_actions=[],
+                status="open",
+            )
+        )
 
     def _live_url(self, plan: DeploymentPlan) -> str:
         host = plan.request.live_url_host

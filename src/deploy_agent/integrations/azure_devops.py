@@ -125,6 +125,14 @@ class AzureDevOpsClient:
         )
         return self._request("POST", url, json=payload)
 
+    def get_run(self, pipeline_id: int, run_id: int) -> dict[str, Any]:
+        """Read the state and the result of a queued run."""
+        url = (
+            f"{self.project_url}/_apis/pipelines/{pipeline_id}/runs/{run_id}"
+            f"?api-version={self._settings.api_version}"
+        )
+        return self._request("GET", url)
+
     def get_build(self, build_id: int) -> dict[str, Any]:
         """Read the status and result of a build."""
         url = f"{self.project_url}/_apis/build/{build_id}?api-version={self._settings.api_version}"

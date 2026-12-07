@@ -84,7 +84,9 @@ def test_a_failed_deployment_still_writes_the_job(monkeypatch, tmp_path, capsys)
     job = json.loads(job_path.read_text(encoding="utf-8"))
     assert job["status"] == "failed"
     assert job["build_result"] == "failed"
-    assert job["live_url"].startswith("http://localhost:")
+    # A deployment that failed carries no address: the agent hands over an
+    # address only when the workload answers on it.
+    assert job["live_url"] == ""
 
 
 def test_the_observation_keeps_the_local_url(monkeypatch, tmp_path, capsys):

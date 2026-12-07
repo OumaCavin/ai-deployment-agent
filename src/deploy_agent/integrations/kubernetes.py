@@ -8,7 +8,9 @@ cluster sees.
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
+import time
 from typing import Callable, Sequence
 
 from ..config import KubernetesSettings
@@ -70,8 +72,57 @@ class KubernetesClient:
             return ""
         return (result.stdout or "").strip()
 
-    def probe(
-        self, args: Sequence[str], context: str = "", namespace: str | None = None
+    def port_forward(
+        self,
+        service: str,
+        namespace: str,
+        local_port: int = 8080,
+        remote_port: int = 80,
+        context: str = "",
+    ) -> tuple[int, str]:
+        """Open a tunnel to a service and return the process id and the reason.
+
+        The tunnel is what makes the workload reachable on the machine of
+        the developer, so the agent opens it itself and waits for the port
+        to accept a connection. The reason is empty when the tunnel is
+        open, and it says why when it is not.
+        """
+        command = ["kubectl"]
+        if context:
+            command += ["--context", context]
+        command += [
+            "port-forward",
+            f"service/{service}",
+            "-n",
+            namespace,
+            f"{local_port}:{remote_port}",
+        ]
+        try:
+            process = subprocess.Popen(  # noqa: S603 - the command is built here
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            return 0, f"{type(error).__name__}: {error}"
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                reason = ""
+                if process.stderr is not None:
+                    reason = process.stderr.read().strip()
+                return 0, reason[:300] or "kubectl port-forward exited"
+            try:
+                with socket.create_connection(("127.0.0.1", local_port), timeout=1.0):
+                    return process.pid, ""
+            except OSError:
+                time.sleep(0.5)
+        process.terminate()
+        return 0, "the tunnel did not open the port in time"
+
+    def probe(        self, args: Sequence[str], context: str = "", namespace: str | None = None
     ) -> tuple[int, str]:
         """Run a kubectl command and report its status without raising.
 

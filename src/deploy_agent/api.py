@@ -301,7 +301,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 # and applies the manifests itself.
                 job = agent.deploy_local(plan, payload.approver)
             else:
-                job = agent.execute(plan, payload.approver)
+                job = agent.execute(plan, payload.approver, wait=False)
         except ConfigurationError as error:
             detail = error.message
             if error.hint:
@@ -330,6 +330,10 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         plan = app.state.plans.get(job.plan_id)
         if plan is not None:
             bound.register_plan(plan)
+        if job.status == "pipeline_created":
+            # The run of the cloud path is still going, so the
+            # observation waits for it before it reads the workload.
+            bound.wait_for_build(job)
         return bound.observe(job).model_dump()
 
     @app.get("/api/jobs/{job_id}/remediation", dependencies=guard)

@@ -51,6 +51,24 @@ def _save_json(path: str | None, payload: dict) -> None:
     target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
+def _print_live_url(job) -> None:
+    """Print the address of the workload and whether it answers.
+
+    The agent hands over an address that works, so it says whether the
+    application answered on it.
+    """
+    if not job.live_url:
+        return
+    print()
+    if job.extra.get("live_url_verified"):
+        print(f"The application answers at {job.live_url}")
+    else:
+        print(
+            f"The application was deployed at {job.live_url}, but it does not"
+            " answer yet"
+        )
+
+
 def _transcript_lines(entry: dict) -> list[str]:
     """Return the lines of a step that are worth showing.
 
@@ -221,6 +239,9 @@ def build_parser() -> argparse.ArgumentParser:
     execute.add_argument("--plan", required=True)
     execute.add_argument("--approver", required=True)
     execute.add_argument("--output", default="")
+    execute.add_argument(
+        "--timeout", type=int, default=900, help="seconds to wait for the run"
+    )
     _add_env_file_option(execute)
 
     observe = sub.add_parser("observe", help="collect cluster signals and diagnose findings")
@@ -1160,10 +1181,22 @@ def _local_deploy(args, settings, agent) -> int:
             )
         return 1
 
-    print("The workload is running. Reach it with a port forward:")
-    print()
-    print(f"  {extra['port_forward']}")
-    print(f"  then open http://localhost:{extra['port']}")
+    if extra.get("live_url_verified"):
+        print("The workload is running and answers at:")
+        print()
+        print(f"  {job.live_url}")
+        print()
+        if extra.get("port_forward_pid"):
+            print(
+                "  the tunnel that carries it runs until you stop it:"
+                f" kill {extra['port_forward_pid']}"
+            )
+    else:
+        print("The workload was deployed, but it does not answer yet:")
+        print()
+        print(f"  {job.live_url}")
+        print()
+        print(f"  open the tunnel yourself with: {extra['port_forward']}")
     if args.output:
         print()
         print(f"  the deployment job was written to {args.output}")
@@ -1259,9 +1292,10 @@ def _dispatch(
         plan = DeploymentPlan.model_validate(_load_json(args.plan))
         _require_target(plan, "cloud")
         agent.register_plan(plan)
-        job = agent.execute(plan, args.approver)
+        job = agent.execute(plan, args.approver, wait=True, timeout=args.timeout)
         _save_json(args.output, job.model_dump())
         print(json.dumps(job.model_dump(), indent=2))
+        _print_live_url(job)
         return 0
 
     if args.command == "observe":

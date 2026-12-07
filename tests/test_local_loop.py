@@ -40,6 +40,15 @@ class FakeKubernetes:
     def probe(self, args, context: str = "", namespace: str | None = None):
         return 0, "node/kind-deploy-agent-control-plane"
 
+    def port_forward(
+        self,
+        service,
+        namespace,
+        local_port=8080,
+        remote_port=80,
+        context="",
+    ):
+        return 4321, ""
     def pod_states(self, namespace, selector=None):
         return list(self.states)
 

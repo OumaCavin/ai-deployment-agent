@@ -56,6 +56,21 @@ function value(form, name) {
 function describeJob(job) {
   const lines = [];
   const extra = job.extra || {};
+  if (job.status === "pipeline_created") {
+    lines.push("the pipeline was created and the run is in progress");
+    lines.push("");
+    lines.push("press Observe cluster to wait for the run and read the workload");
+    lines.push("");
+  }
+  if (job.live_url) {
+    const live = extra.live_url_verified === true;
+    lines.push(
+      live
+        ? "the application answers at " + job.live_url
+        : "the application was deployed at " + job.live_url + ", but it does not answer yet"
+    );
+    lines.push("");
+  }
   if (extra.mode === "local") {
     lines.push("the workload was deployed on the local cluster");
     lines.push("");
