@@ -93,9 +93,18 @@ READABLE_FILES = (
     "pom.xml",
     "app.py",
     "main.py",
+    "wsgi.py",
+    "asgi.py",
     "server.js",
     "index.js",
+    "app.js",
+    "main.js",
     "appsettings.json",
+    "program.cs",
+    "startup.cs",
+    "main.go",
+    "main.java",
+    "application.java",
     "Dockerfile",
     "README.md",
     "settings.gradle",
@@ -1142,7 +1151,10 @@ class DeploymentAgent:
         contents: dict[str, str] = {}
         for relative in files:
             name = relative.split("/")[-1]
-            if name not in READABLE_FILES and not name.endswith((".csproj", ".fsproj")):
+            if (
+                name.lower() not in READABLE_FILES
+                and not name.endswith((".csproj", ".fsproj"))
+            ):
                 continue
             path = root / relative
             try:

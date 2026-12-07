@@ -87,6 +87,38 @@ def test_a_repository_without_a_health_route_is_probed_on_the_port():
     assert "httpGet" not in manifest
 
 
+def test_the_health_route_of_a_dotnet_application_is_read(tmp_path, capsys):
+    """The source of a .NET application is read, so its route is found."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "CatalogService.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+        "<TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>",
+        encoding="utf-8",
+    )
+    (app / "Program.cs").write_text(
+        'app.MapGet("/health", () => Results.Ok());', encoding="utf-8"
+    )
+
+    main(
+        [
+            "plan",
+            "--repo",
+            str(app),
+            "--provider",
+            "local",
+            "--target",
+            "local",
+            "--service",
+            "catalog-service",
+        ]
+    )
+
+    plan = json.loads(capsys.readouterr().out)
+
+    assert plan["stack"]["health_path"] == "/health"
+
+
 def test_a_module_the_manifest_does_not_declare_is_named():
     contents = {
         "package.json": _package(dependencies={"express": "^4.18.0"}),
