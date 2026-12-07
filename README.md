@@ -710,13 +710,14 @@ evidence: ['catalogservice.csproj']
 base    : mcr.microsoft.com/dotnet/sdk:9.0
 start   : dotnet CatalogService.dll
 port    : 8080
-findings: ['no host configured, so the deployment will not publish a live URL']
+findings: []
 ```
 
 The start command names the assembly the project file builds, so the image
-never starts a file the project does not have. The one finding is about the
-live URL, and it is correct: the local path has no ingress controller, so
-the endpoint is a port forward and there is no host to publish.
+never starts a file the project does not have. The plan of the local path
+carries no finding about the address: the local path has no ingress
+controller, so the agent opens the tunnel to the workload itself and hands
+over the address that answers.
 
 The container file the agent writes is a multi stage build, and the runtime
 stage runs as the account of the image, not as root:

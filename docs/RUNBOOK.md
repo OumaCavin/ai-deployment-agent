@@ -363,7 +363,7 @@ local path.
 | Container port | empty reads the port from the code | the probe, the service and the live URL need the port the application listens on | empty, which is `8080` for this service |
 | Image repository | the name of the image | it is the name the registry holds and the cluster pulls; empty means the service name | `catalog-service` |
 | Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed; empty loads the image into the kind nodes instead | `localhost:5000` |
-| Public host | the host the live URL carries | it becomes the host of the ingress; empty means the deployment publishes no public URL | `app.example.com` on the cloud path, empty on the local path |
+| Public host | the host the live URL carries | it becomes the host of the ingress; empty means the deployment publishes no public URL, because the local path publishes its own address through the tunnel instead | `app.example.com` on the cloud path, empty on the local path |
 | Workspace repository | the repository that holds the generated artifacts | Azure DevOps reads the pipeline definition from it, so it has to be a repository the organization can read | `oumacavin/deployment-workspace` |
 | Workspace folder | the name of the service | several teams share one workspace repository, so every application gets a folder of its own | `catalog-service` |
 | Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it | `bitbucket-cloud` |
@@ -404,7 +404,7 @@ evidence for every decision it took.
 | runtime_note | the deviation the detector found | it is reported as a finding, so the version in the image is never a surprise | empty, the image carries the version the project asks for |
 | health_path | the route the repository serves for a health check | the readiness probe points at it, so the pod becomes ready when the application answers | `/health` |
 | missing_dependencies | the modules the source requires but the manifest does not declare | the container would exit at once, so it is reported before the image is built | `[]` |
-| findings | what is still missing | they are the checklist a reviewer reads before the deployment runs | `["no host configured, so the deployment will not publish a live URL"]` |
+| findings | what is still missing | they are the checklist a reviewer reads before the deployment runs | `["the source requires '@supabase/supabase-js', which the manifest does not declare"]` |
 
 #### Findings and remediation
 
@@ -497,9 +497,7 @@ returned and the record of the deployment:
     "health_path": "/health",
     "missing_dependencies": []
   },
-  "findings": [
-    "no host configured, so the deployment will not publish a live URL"
-  ]
+  "findings": []
 }
 ```
 

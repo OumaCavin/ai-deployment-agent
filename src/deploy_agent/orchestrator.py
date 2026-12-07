@@ -1309,7 +1309,11 @@ class DeploymentAgent:
                     "no machine is configured, so the deployment has no address"
                     " to reach"
                 )
-        elif not request.live_url_host:
+        elif request.target == "cloud" and not request.live_url_host:
+            # Only the cloud path publishes an address of its own. The local
+            # path reaches the application through the tunnel the agent
+            # opens, so it needs no host, and the machine path reaches it
+            # through the address of the machine.
             findings.append(
                 "no host configured, so the deployment will not publish a live URL"
             )

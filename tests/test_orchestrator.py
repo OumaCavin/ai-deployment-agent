@@ -71,6 +71,24 @@ def test_plan_reports_missing_configuration(settings, sample_app, tmp_path):
     assert any("service connection" in finding for finding in plan.findings)
 
 
+def test_the_local_path_publishes_an_address_without_a_host(
+    settings, sample_app, tmp_path
+):
+    """The local path reaches the application through its own tunnel.
+
+    The tunnel is opened by the agent, so a plan of the local path needs
+    no host and reports no missing one.
+    """
+    request = _request(sample_app)
+    request.target = "local"
+    request.live_url_host = ""
+    agent = DeploymentAgent(settings, audit=AuditLog(path=tmp_path / "audit.log"))
+
+    plan = agent.plan(request)
+
+    assert not any("live URL" in finding for finding in plan.findings)
+
+
 def test_publish_writes_artifact_tree(settings, sample_app, tmp_path):
     agent = DeploymentAgent(settings, audit=AuditLog(path=tmp_path / "audit.log"))
     plan = agent.plan(_request(sample_app))
