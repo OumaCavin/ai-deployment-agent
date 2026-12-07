@@ -72,8 +72,25 @@ function describeJob(job) {
     lines.push("");
   }
   if (extra.mode === "local") {
-    lines.push("the workload was deployed on the local cluster");
+    const failures = extra.failures || [];
+    const failed = job.status === "failed" || failures.length > 0;
+    // The panel says what happened. A deployment that failed is never
+    // described as a workload that was deployed.
+    lines.push(
+      failed
+        ? "the deployment failed on the local cluster"
+        : "the workload was deployed on the local cluster"
+    );
     lines.push("");
+    if (failed) {
+      // The reasons come first, because they are what the reader needs.
+      lines.push("the reasons:");
+      lines.push("");
+      failures.forEach((failure) => {
+        lines.push("  " + failure);
+      });
+      lines.push("");
+    }
     lines.push("  image      : " + extra.image);
     lines.push("  namespace  : " + extra.namespace);
     lines.push("  cluster    : " + extra.cluster);
@@ -83,15 +100,16 @@ function describeJob(job) {
       lines.push("  " + (index + 1) + ". " + entry.purpose + ": " + outcome);
       lines.push("     " + entry.command);
     });
-    (extra.failures || []).forEach((failure) => {
+    lines.push("");
+    if (failed) {
+      lines.push("fix the reasons above and deploy again; the application answers");
+      lines.push("at http://localhost:" + extra.port + " once the rollout is ready.");
+    } else if (!job.live_url) {
+      lines.push("Reach it with a port forward:");
       lines.push("");
-      lines.push("  failed: " + failure);
-    });
-    lines.push("");
-    lines.push("Reach it with a port forward:");
-    lines.push("");
-    lines.push("  " + extra.port_forward);
-    lines.push("  then open http://localhost:" + extra.port);
+      lines.push("  " + extra.port_forward);
+      lines.push("  then open http://localhost:" + extra.port);
+    }
     lines.push("");
   }
   lines.push(JSON.stringify(job, null, 2));
@@ -274,4 +292,10 @@ observeButton.addEventListener("click", async () => {
 // The prompts are read after every element is bound, so the token field
 // is defined when the request carries the header.
 loadPrompts();
+
+// The portal is a plain script in the browser, so what it writes for a
+// reader is exported for the test that reads the same text.
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { describeJob: describeJob, describePlan: describePlan };
+}
 

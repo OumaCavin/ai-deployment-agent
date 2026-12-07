@@ -8,6 +8,7 @@ deploys it.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 
@@ -199,4 +200,90 @@ def test_the_portal_refuses_a_deployment_without_an_approver(
 
     assert response.status_code == 400
     assert "approver" in response.json()["detail"]
+
+
+def _describe_job(tmp_path, job) -> str:
+    """Read what the portal writes for a reader, through the same script."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    harness = tmp_path / "harness.js"
+    harness.write_text(
+        "const elements = {};\n"
+        "globalThis.document = {\n"
+        "  getElementById: (name) => {\n"
+        "    if (!elements[name]) {\n"
+        "      elements[name] = { value: \"\", textContent: \"\", className: \"\", addEventListener: () => {} };\n"
+        "    }\n"
+        "    return elements[name];\n"
+        "  },\n"
+        "};\n"
+        "globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };\n"
+        "globalThis.fetch = async () => ({ ok: true, json: async () => ({ prompts: {} }) });\n"
+        "const portal = require(process.argv[2]);\n"
+        "console.log(portal.describeJob(JSON.parse(process.argv[3])));\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [node, str(harness), str(PORTAL_SCRIPT), json.dumps(job)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def _local_job(status: str, failures: list[str]) -> dict:
+    return {
+        "status": status,
+        "live_url": "" if failures else "http://localhost:8080",
+        "extra": {
+            "mode": "local",
+            "image": "localhost:5000/tour:20261207200455-11ccdf",
+            "namespace": "default_t2",
+            "cluster": "kind-deploy-agent",
+            "port": 8080,
+            "steps": [
+                {
+                    "purpose": "build the image",
+                    "command": "docker build -t localhost:5000/tour:20261207200455-11ccdf",
+                    "returncode": 0,
+                },
+                {
+                    "purpose": "apply the manifests",
+                    "command": "kubectl --context kind-kind-deploy-agent apply -f /tmp/k8s",
+                    "returncode": 1 if failures else 0,
+                },
+            ],
+            "failures": failures,
+            "live_url_verified": not failures,
+            "port_forward": (
+                "kubectl --context kind-kind-deploy-agent port-forward"
+                " service/tour -n default_t2 8080:80"
+            ),
+        },
+    }
+
+
+def test_the_panel_calls_a_failed_deployment_a_failure(tmp_path):
+    """A deployment that failed is never described as a deployment."""
+    text = _describe_job(
+        tmp_path,
+        _local_job("failed", ['apply the manifests: namespaces "default_t2" not found']),
+    )
+
+    assert "the deployment failed on the local cluster" in text
+    assert 'namespaces "default_t2" not found' in text
+    assert "the workload was deployed on the local cluster" not in text
+    assert "Reach it with a port forward" not in text
+
+
+def test_the_panel_names_the_address_of_a_deployed_workload(tmp_path):
+    """A deployment that worked says so and names the address."""
+    text = _describe_job(tmp_path, _local_job("deployed", []))
+
+    assert "the workload was deployed on the local cluster" in text
+    assert "the application answers at http://localhost:8080" in text
 
