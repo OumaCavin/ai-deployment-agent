@@ -301,6 +301,18 @@ def _local_job(status: str, failures: list[str]) -> dict:
     }
 
 
+def test_the_form_does_not_demand_the_name_of_the_workload(tmp_path, sample_app):
+    """The name may be left empty, so the browser may not require it."""
+    app = create_app()
+    client = TestClient(app)
+
+    page = client.get("/")
+
+    assert page.status_code == 200
+    assert 'name="service" placeholder=' in page.text
+    assert 'name="service" placeholder="hello-world" required' not in page.text
+
+
 def test_the_panel_calls_a_failed_deployment_a_failure(tmp_path):
     """A deployment that failed is never described as a deployment."""
     text = _describe_job(
