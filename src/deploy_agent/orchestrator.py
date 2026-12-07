@@ -61,6 +61,7 @@ from .models import (
     DeploymentJob,
     DeploymentPlan,
     DeploymentRequest,
+    is_generated_path,
     Finding,
     RemediationAction,
     utc_now,
@@ -314,10 +315,12 @@ class DeploymentAgent:
         """
         root = destination / folder if folder else destination
         root.mkdir(parents=True, exist_ok=True)
-        for relative, content in plan.artifacts.as_file_map().items():
+        files = plan.artifacts.as_file_map()
+        for relative, content in files.items():
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
+        self._remove_stale(root, files)
         self._audit.record(
             "artifacts.published",
             plan_id=plan.id,
@@ -325,6 +328,27 @@ class DeploymentAgent:
             files=sorted(plan.artifacts.as_file_map()),
         )
         return root
+
+    def _remove_stale(self, root: Path, files: dict[str, str]) -> None:
+        """Remove the files of an earlier plan that the new plan does not write.
+
+        The agent owns the container file, the pipeline and the manifests,
+        so a file of those paths that the plan does not hold is a leftover
+        of an earlier publication. It would otherwise be applied to the
+        cluster next to the artifacts of the new plan.
+        """
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = str(path.relative_to(root))
+            if relative in files:
+                continue
+            if not is_generated_path(relative):
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                continue
 
     # -- execution --------------------------------------------------------
 

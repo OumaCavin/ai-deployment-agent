@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from .models import is_generated_path
+
 # The image tag of a plan carries the time of the plan and the first
 # characters of its identifier, so it is different on every run. It is the
 # identity of a deployment and not part of the result that has to be
@@ -203,12 +205,26 @@ def verify(
     if destination is not None:
         folder = published_folder(destination, plan)
         differences: list[str] = []
-        for name, content in plan.artifacts.as_file_map().items():
+        expected = plan.artifacts.as_file_map()
+        for name, content in expected.items():
             path = folder / name
             if not path.exists():
                 differences.append(f"{name} is not in {folder}")
             elif path.read_text(encoding="utf-8") != content:
                 differences.append(f"{name} in {folder} differs from the plan")
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = str(path.relative_to(folder))
+            if relative in expected:
+                continue
+            if is_generated_path(relative):
+                # A file of an earlier plan that the new plan does not
+                # write would be applied to the cluster next to the
+                # artifacts of the plan.
+                differences.append(
+                    f"{relative} in {folder} is not an artifact of the plan"
+                )
         checks.append(
             VerificationResult(
                 "the committed files are the artifacts of the plan",

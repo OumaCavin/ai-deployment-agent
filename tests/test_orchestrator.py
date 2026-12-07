@@ -153,3 +153,19 @@ def test_remediation_requires_approval_and_runs_allowlisted_action(settings, sam
     agent.remediate(job, actions[0].id, "cavin.otieno")
     assert kube.executed
     assert job.status == "remediated"
+
+def test_publish_removes_a_file_of_an_earlier_plan(settings, sample_app, tmp_path):
+    """A leftover would be applied to the cluster next to the new artifacts."""
+    agent = DeploymentAgent(settings, audit=AuditLog(path=tmp_path / "audit.log"))
+    plan = agent.plan(_request(sample_app))
+    destination = tmp_path / "workspace"
+    agent.publish(plan, destination)
+    stale = destination / "k8s" / "leftover.yaml"
+    stale.write_text("kind: Ingress" + chr(10), encoding="utf-8")
+
+    agent.publish(plan, destination)
+
+    assert not stale.exists()
+    assert (destination / "k8s" / "deployment.yaml").is_file()
+    assert (destination / "k8s" / "ingress.yaml").is_file()
+

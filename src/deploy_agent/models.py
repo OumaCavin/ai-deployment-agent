@@ -106,6 +106,20 @@ class DeploymentRequest(BaseModel):
         return _clean_path(self.service_name) or "application"
 
 
+# The paths the agent writes into the workspace repository. A file of one
+# of these paths that a plan does not hold is a leftover of an earlier
+# publication.
+GENERATED_FILES = ("Dockerfile", "azure-pipelines.yaml")
+GENERATED_DIRECTORIES = ("k8s/", "vm/")
+
+
+def is_generated_path(relative: str) -> bool:
+    """Whether the agent writes the file at that path."""
+    if relative in GENERATED_FILES:
+        return True
+    return relative.startswith(GENERATED_DIRECTORIES)
+
+
 class GeneratedArtifacts(BaseModel):
     """Infrastructure files produced for one deployment."""
 

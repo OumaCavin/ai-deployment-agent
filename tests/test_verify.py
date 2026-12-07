@@ -237,3 +237,26 @@ def test_the_report_carries_the_checks_of_every_kind():
     payload = report.as_dict()
     assert payload["ok"] is True
     assert json.dumps(payload)
+
+def test_a_file_of_an_earlier_plan_is_reported(tmp_path):
+    """A leftover of an earlier publication is drift as well."""
+    plan = _plan()
+    folder = tmp_path / "app"
+    (folder / "k8s").mkdir(parents=True)
+    for name, content in plan.artifacts.as_file_map().items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    (folder / "k8s" / "ingress.yaml").write_text("kind: Ingress" + chr(10), encoding="utf-8")
+
+    report = verify(_Agent(_plan()), plan, destination=tmp_path)
+
+    committed = [
+        check for check in report.checks if check.name.startswith("the committed files")
+    ][0]
+    assert not committed.ok
+    assert any(
+        "k8s/ingress.yaml" in line and "not an artifact of the plan" in line
+        for line in committed.evidence
+    )
+
