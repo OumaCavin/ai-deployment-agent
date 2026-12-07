@@ -152,7 +152,9 @@ def local_steps(
             "create the namespace",
             kubectl_prefix + ("create", "namespace", namespace),
             ignore_failure=True,
-            accepted_output=("AlreadyExists",),
+            # A namespace that is already there is a success, and kubectl
+            # words that in more than one way.
+            accepted_output=("AlreadyExists", "already exist"),
         ),
         Step(
             "apply the manifests",

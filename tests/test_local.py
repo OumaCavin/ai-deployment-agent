@@ -90,7 +90,9 @@ def test_run_steps_reports_a_failing_step():
 
 def test_run_steps_ignores_a_failure_when_the_step_allows_it():
     def runner(command, **kwargs):
-        return subprocess.CompletedProcess(command, 1, "", "already exists")
+        return subprocess.CompletedProcess(
+            command, 1, "", "the connection to the server was refused"
+        )
 
     steps = [
         local_steps(

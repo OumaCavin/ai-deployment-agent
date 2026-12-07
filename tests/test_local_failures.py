@@ -67,6 +67,30 @@ def test_an_existing_namespace_is_not_a_failure(tmp_path):
     assert transcript[0]["returncode"] == 0
 
 
+def test_an_existing_namespace_is_not_a_failure_in_any_wording(tmp_path):
+    """kubectl words the same outcome in more than one way."""
+
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 1, "", "namespace/default_t2 already exists"
+        )
+
+    steps = local_steps(
+        image="hello-world:tag",
+        source_root=tmp_path,
+        dockerfile=tmp_path / "Dockerfile",
+        manifests=tmp_path / "k8s",
+        namespace="default_t2",
+        service="hello-world",
+        cluster="kind-deploy-agent",
+    )
+
+    transcript, failures = run_steps([steps[2]], runner=runner)
+
+    assert failures == []
+    assert transcript[0]["returncode"] == 0
+
+
 def test_a_failed_deployment_still_writes_the_job(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEPLOY_AGENT_ENV_FILE", str(tmp_path / "missing.env"))
