@@ -242,7 +242,7 @@ parameters:
 | | Registry connection | the name of the service connection of the registry |
 | | Registry | the host the target pulls the image from |
 | | Image repository | the name of the image |
-| | Namespace | the namespace of the deployment |
+| | Namespace | the namespace of the deployment, the one of the path when it is empty |
 | | Container port | leave it empty and the port is read from the code |
 | | Public host | the host the live URL carries |
 | | Workspace repository, Workspace folder | where the generated artifacts are published |
@@ -252,18 +252,30 @@ address may be read, which provider holds it and which branch it publishes,
 without generating anything.
 
 **Generate plan** returns the detected stack, the findings and the plan. A
-plan with empty connection names carries the findings that name the missing
-connections, so the form tells you what to fill in. The two buttons under
-the plan need the approver name: **Execute pipeline** creates the pipeline
-of the cloud path and runs it, and **Observe cluster** reads the workload and
-lists the findings with the actions that would fix them.
+field the form leaves empty falls back to the profile of the path, the same
+way the command line falls back, so the plan of the portal and the plan of
+the command line are the same plan. The two buttons under the plan need the
+approver name. The button follows the path of the plan: **Deploy to the
+local cluster** builds the image, pushes it to the registry and applies the
+manifests on the machine that runs the portal, and **Execute pipeline**
+creates the pipeline of the cloud path and runs it. **Observe cluster** reads
+the workload and lists the findings with the actions that would fix them.
 
-The Execute button creates the pipeline of the cloud path, so a plan of the
-local path or of the machine path is refused with the command that deploys
-it. The local path is deployed from the command line:
+The local path runs on the machine that holds the portal, so the browser
+deploys against the kind cluster of that machine. The same deployment from
+the command line:
 
 ```bash
 deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+```
+
+A plan of the machine path is refused with the command that deploys it,
+because the portal does not reach a machine over SSH:
+
+```text
+the plan was built for the machine path, and the portal deploys the local
+path and the cloud path. Deploy a plan of the machine path with
+'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
 ## Any repository address
