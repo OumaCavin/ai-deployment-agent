@@ -345,33 +345,39 @@ path and the cloud path. Deploy a plan of the machine path with
 
 The portal shows four things: the input of a deployment, the plan it produced,
 the findings and the remediations of the workload, and the prompts of the
-agent. Each field below says what it is and why the agent needs it.
+agent. Each field below says what it is, why the agent needs it, and what a
+filled field looks like. The samples come from the catalogue service on the
+local path.
 
 #### Deployment input
 
-| Field | What it is | Why the agent needs it |
-| --- | --- | --- |
-| Repository URL | the address of the application repository | the agent clones it to read the stack, the start command, the health route and the manifest of the application; nothing else is known before that |
-| Provider | read from the address, or stated | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector; stating it skips the lookup |
-| Branch | the branch the repository publishes | the plan describes that branch, so the image and the manifests match the code that is deployed |
-| Repository token | only for a private repository | it reads the repository; it is used for the check and the clone, and it never enters the plan, the job record, the audit log or the arguments of a process |
-| Service name | the name of the workload and of the service | Kubernetes names the deployment, the service and the image repository after it, and the live URL carries it |
-| Deployment path | local, cloud or machine | the path decides which configuration is read and which artifacts are produced; every command refuses a plan of another path |
-| Namespace | the namespace of the deployment | the manifests are applied in it; empty means the namespace of the path, which is apps for the local path |
-| Container port | empty reads the port from the code | the probe, the service and the live URL need the port the application listens on |
-| Image repository | the name of the image | it is the name the registry holds and the cluster pulls; empty means the service name |
-| Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed; empty loads the image into the kind nodes instead |
-| Public host | the host the live URL carries | it becomes the host of the ingress; empty means the deployment publishes no public URL |
-| Workspace repository | the repository that holds the generated artifacts | Azure DevOps reads the pipeline definition from it, so it has to be a repository the organization can read |
-| Workspace folder | the name of the service | several teams share one workspace repository, so every application gets a folder of its own |
-| Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it |
-| Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it |
-| Cluster connection | the name of the Kubernetes service connection | only the cloud path: the manifest task applies through it |
-| Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path in the form, never a credential |
-| Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target |
+| Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- |
+| Repository URL | the address of the application repository | the agent clones it to read the stack, the start command, the health route and the manifest of the application; nothing else is known before that | `https://bitbucket.org/oumacavin/catalog-service` |
+| Provider | read from the address, or stated | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector; stating it skips the lookup | `bitbucket` |
+| Branch | the branch the repository publishes | the plan describes that branch, so the image and the manifests match the code that is deployed | `main` |
+| Repository token | only for a private repository | it reads the repository; it is used for the check and the clone, and it never enters the plan, the job record, the audit log or the arguments of a process | empty, because the credential of the environment file is used |
+| Service name | the name of the workload and of the service | Kubernetes names the deployment, the service and the image repository after it, and the live URL carries it | `catalog-service` |
+| Deployment path | local, cloud or machine | the path decides which configuration is read and which artifacts are produced; every command refuses a plan of another path | `local` |
+| Namespace | the namespace of the deployment | the manifests are applied in it; empty means the namespace of the path | empty, which is `apps` on the local path |
+| Container port | empty reads the port from the code | the probe, the service and the live URL need the port the application listens on | empty, which is `8080` for this service |
+| Image repository | the name of the image | it is the name the registry holds and the cluster pulls; empty means the service name | `catalog-service` |
+| Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed; empty loads the image into the kind nodes instead | `localhost:5000` |
+| Public host | the host the live URL carries | it becomes the host of the ingress; empty means the deployment publishes no public URL | `app.example.com` on the cloud path, empty on the local path |
+| Workspace repository | the repository that holds the generated artifacts | Azure DevOps reads the pipeline definition from it, so it has to be a repository the organization can read | `oumacavin/deployment-workspace` |
+| Workspace folder | the name of the service | several teams share one workspace repository, so every application gets a folder of its own | `catalog-service` |
+| Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it | `bitbucket-cloud` |
+| Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it | `acr-service-connection` |
+| Cluster connection | the name of the Kubernetes service connection | only the cloud path: the manifest task applies through it | `kubernetes-service-connection` |
+| Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path in the form, never a credential | `/home/cavin/.kube/config` |
+| Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target | `kind-kind-deploy-agent` |
 
 **Check repository** answers whether the address may be read, which provider
-holds it and which branch it publishes, without generating anything.
+holds it and which branch it publishes, without generating anything:
+
+```text
+bitbucket: oumacavin/catalog-service on main, readable
+```
 
 #### Plan
 
@@ -379,26 +385,26 @@ The plan is the reviewable record of what the agent intends to do. It names
 the stack it found, the findings that still stand in the way, and the
 evidence for every decision it took.
 
-| Field | What it is | Why the agent needs it |
-| --- | --- | --- |
-| id | the identity of the plan | it names the job, the audit entries and the image tag of the deployment |
-| target | the path the plan belongs to | every command refuses a plan of another path, so a plan never deploys against the wrong cluster |
-| language, framework | the stack that was detected | they decide the generator and the shape of the artifacts |
-| runtime_version | the version the project asks for | the base image carries it, so the image exists for that version |
-| package_manager | npm, pip, nuget, maven or go | the install step of the container file uses it |
-| port | the port the application listens on | the probe, the service and the live URL need it |
-| build_command | the command that produces the application | it is the build stage of the container file |
-| start_command | the command that starts the application | it is the entry point of the image, and it only names a file the repository carries |
-| base_image | the image the build starts from | it is an image that exists for the detected version |
-| evidence | the files that justified the detection | a reviewer can audit the plan without reading the code |
-| confidence | how sure the detector is | a low confidence becomes a finding that asks for a confirmation |
-| install_command | the install step | it is the layer that installs the dependencies |
-| build_stage_command | the build step | it runs before the runtime stage |
-| manifest_files | the manifests the repository carries | a repository that ships Helm or Kustomize tells the agent not to invent its own |
-| runtime_note | the deviation the detector found | it is reported as a finding, so the version in the image is never a surprise |
-| health_path | the route the repository serves for a health check | the readiness probe points at it, so the pod becomes ready when the application answers |
-| missing_dependencies | the modules the source requires but the manifest does not declare | the container would exit at once, so it is reported before the image is built |
-| findings | what is still missing | they are the checklist a reviewer reads before the deployment runs |
+| Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- |
+| id | the identity of the plan | it names the job, the audit entries and the image tag of the deployment | `59d5e4ecb169` |
+| target | the path the plan belongs to | every command refuses a plan of another path, so a plan never deploys against the wrong cluster | `local` |
+| language, framework | the stack that was detected | they decide the generator and the shape of the artifacts | `dotnet`, `dotnet` |
+| runtime_version | the version the project asks for | the base image carries it, so the image exists for that version | `net9.0` |
+| package_manager | npm, pip, nuget, maven or go | the install step of the container file uses it | `nuget` |
+| port | the port the application listens on | the probe, the service and the live URL need it | `8080` |
+| build_command | the command that produces the application | it is the build stage of the container file | `dotnet publish -c Release -o /app` |
+| start_command | the command that starts the application | it is the entry point of the image, and it only names a file the repository carries | `dotnet CatalogService.dll` |
+| base_image | the image the build starts from | it is an image that exists for the detected version | `mcr.microsoft.com/dotnet/sdk:9.0` |
+| evidence | the files that justified the detection | a reviewer can audit the plan without reading the code | `["catalogservice.csproj", "health route /health"]` |
+| confidence | how sure the detector is | a low confidence becomes a finding that asks for a confirmation | `high` |
+| install_command | the install step | it is the layer that installs the dependencies | empty, because nuget restores inside the build command |
+| build_stage_command | the build step | it runs before the runtime stage | `dotnet publish -c Release -o /app` |
+| manifest_files | the manifests the repository carries | a repository that ships Helm or Kustomize tells the agent not to invent its own | `[]`, the repository ships none |
+| runtime_note | the deviation the detector found | it is reported as a finding, so the version in the image is never a surprise | empty, the image carries the version the project asks for |
+| health_path | the route the repository serves for a health check | the readiness probe points at it, so the pod becomes ready when the application answers | `/health` |
+| missing_dependencies | the modules the source requires but the manifest does not declare | the container would exit at once, so it is reported before the image is built | `[]` |
+| findings | what is still missing | they are the checklist a reviewer reads before the deployment runs | `["no host configured, so the deployment will not publish a live URL"]` |
 
 #### Findings and remediation
 
@@ -406,29 +412,40 @@ After a deployment the panel holds the record of the job and, after an
 observation, the findings of the workload. A finding carries the lines that
 prove it and the actions that would fix it.
 
-| Field | What it is | Why the agent needs it |
-| --- | --- | --- |
-| status | deployed or failed | the outcome of the deployment in one word |
-| live_url | the address the workload answers on | the result of the deployment, for the developer and for the verification |
-| findings | the classified failures of the workload | the image could not be pulled, the container ran out of memory, the container crashed, the cluster reported a warning |
-| evidence | the lines that prove a finding | a finding without evidence is a guess |
-| proposed actions | the actions that would fix a finding | they come from a fixed list of six, so the agent can only propose what it is allowed to do |
-| approved_by, approved_at | who accepted the change and when | the approval gate is the record of who let the agent change something |
-| events | every command the deployment ran | the deployment can be read without repeating it |
-| failures | the steps that failed | the reason the job was marked failed |
-| port_forward | the command that exposes the service | the workload is only reachable through a port forward on a local cluster |
+| Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- |
+| status | deployed or failed | the outcome of the deployment in one word | `deployed` |
+| live_url | the address the workload answers on | the result of the deployment, for the developer and for the verification | `http://localhost:8080` |
+| findings | the classified failures of the workload | the image could not be pulled, the container ran out of memory, the container crashed, the cluster reported a warning | `[]` after a healthy deployment |
+| evidence | the lines that prove a finding | a finding without evidence is a guess | `["last terminated reason: OOMKilled", "exit code: 137"]` |
+| proposed actions | the actions that would fix a finding | they come from a fixed list of six, so the agent can only propose what it is allowed to do | `["increase_memory_limit", "scale_replicas"]` |
+| approved_by, approved_at | who accepted the change and when | the approval gate is the record of who let the agent change something | `cavin.otieno`, `2026-12-07T09:53:58+00:00` |
+| events | every command the deployment ran | the deployment can be read without repeating it | `"wait for the rollout: kubectl --context kind-kind-deploy-agent rollout status deployment/catalog-service -n apps --timeout=180s"` |
+| failures | the steps that failed | the reason the job was marked failed | `[]` |
+| port_forward | the command that exposes the service | the workload is only reachable through a port forward on a local cluster | `kubectl --context kind-kind-deploy-agent port-forward service/catalog-service -n apps 8080:80` |
+
+A finding of a workload that ran out of memory reads like this:
+
+```text
+out_of_memory   Container catalog-service-6d4f8c9b7f-2xk4q was terminated for
+                exceeding its memory limit. The workload is restarted with the
+                same limit, so the loop repeats.
+  evidence     : last terminated reason: OOMKilled
+                  exit code: 137
+  actions      : increase_memory_limit, scale_replicas
+```
 
 The six actions of the list are the only changes the agent may apply to a
 cluster, and each of them needs an approval:
 
-| Action | What it does | Risk |
-| --- | --- | --- |
-| rollout_undo | rolls the deployment back to the previous revision | low |
-| restart_rollout | restarts the pods of the deployment | low |
-| scale_replicas | raises the replica count to spread the load | medium |
-| increase_memory_limit | raises the memory limit to 1Gi and the request to 512Mi | medium |
-| relax_readiness_probe | slows the readiness probe down | medium |
-| recreate_pull_secret | recreates the secret the cluster pulls the image with | medium |
+| Action | What it does | Risk | Sample |
+| --- | --- | --- | --- |
+| rollout_undo | rolls the deployment back to the previous revision | low | `kubectl rollout undo deployment/catalog-service -n apps` |
+| restart_rollout | restarts the pods of the deployment | low | `kubectl rollout restart deployment/catalog-service -n apps` |
+| scale_replicas | raises the replica count to spread the load | medium | `kubectl scale deployment/catalog-service --replicas=3 -n apps` |
+| increase_memory_limit | raises the memory limit to 1Gi and the request to 512Mi | medium | `kubectl set resources deployment/catalog-service --limits=memory=1Gi --requests=memory=512Mi -n apps` |
+| relax_readiness_probe | slows the readiness probe down | medium | `kubectl patch deployment/catalog-service -n apps --type=json -p=...` |
+| recreate_pull_secret | recreates the secret the cluster pulls the image with | medium | `kubectl delete secret acr-pull -n apps --ignore-not-found && ...` |
 
 Anything that would change the application source or a cluster-wide
 resource is deliberately absent from that list: such a change is proposed
@@ -441,15 +458,81 @@ how the agent is told to answer before the agent answers. The model is
 optional: without it the agent plans, deploys, observes and remediates just
 the same.
 
-| Prompt | What it is | What it receives |
-| --- | --- | --- |
-| troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent |
-| connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else |
+| Prompt | What it is | What it receives | Sample |
+| --- | --- | --- | --- |
+| troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent | "You are a Kubernetes troubleshooting assistant. Explain the failure in plain language for a developer." |
+| connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else | "You are a connectivity probe for a deployment agent. You receive no repository content and no logs." |
 
 Neither prompt selects a remediation, writes a Dockerfile, a pipeline or a
 manifest, or receives a credential. Repository content is untrusted data:
 where it would be sent it is truncated and passed as data instead of as
 instructions.
+
+#### A worked example
+
+The form filled in for the catalogue service on the local path, the plan it
+returned and the record of the deployment:
+
+```json
+{
+  "id": "59d5e4ecb169",
+  "request": {
+    "service_name": "catalog-service",
+    "target": "local",
+    "namespace": "apps",
+    "image_repository": "catalog-service",
+    "image_registry": "localhost:5000"
+  },
+  "stack": {
+    "language": "dotnet",
+    "framework": "dotnet",
+    "runtime_version": "net9.0",
+    "package_manager": "nuget",
+    "port": 8080,
+    "build_command": "dotnet publish -c Release -o /app",
+    "start_command": "dotnet CatalogService.dll",
+    "base_image": "mcr.microsoft.com/dotnet/sdk:9.0",
+    "evidence": ["catalogservice.csproj", "health route /health"],
+    "confidence": "high",
+    "health_path": "/health",
+    "missing_dependencies": []
+  },
+  "findings": [
+    "no host configured, so the deployment will not publish a live URL"
+  ]
+}
+```
+
+```json
+{
+  "id": "2c07cc6b5c36",
+  "plan_id": "59d5e4ecb169",
+  "status": "deployed",
+  "build_status": "completed",
+  "build_result": "succeeded",
+  "live_url": "http://localhost:8080",
+  "findings": [],
+  "approved_by": "cavin.otieno",
+  "events": [
+    "build the image: docker build -t localhost:5000/catalog-service:20261207095321-38f9fd -f /tmp/deploy-agent-source-t99frnbk/source/Dockerfile.agent /tmp/deploy-agent-source-t99frnbk/source",
+    "push the image to the registry: docker push localhost:5000/catalog-service:20261207095321-38f9fd",
+    "create the namespace: kubectl --context kind-kind-deploy-agent create namespace apps",
+    "apply the manifests: kubectl --context kind-kind-deploy-agent apply -f /tmp/deploy-agent-local-aa4hy0hh/k8s",
+    "read back the memory limit: kubectl --context kind-kind-deploy-agent get deployment catalog-service -n apps -o jsonpath={.spec.template.spec.containers[0].resources.limits.memory}",
+    "wait for the rollout: kubectl --context kind-kind-deploy-agent rollout status deployment/catalog-service -n apps --timeout=180s"
+  ],
+  "extra": {
+    "mode": "local",
+    "namespace": "apps",
+    "cluster": "kind-deploy-agent",
+    "context": "kind-kind-deploy-agent",
+    "port_forward": "kubectl --context kind-kind-deploy-agent port-forward service/catalog-service -n apps 8080:80"
+  }
+}
+```
+
+The image tag carries the time of the run, so every record differs there,
+and the image is named after the plan it belongs to.
 
 ## Any repository address
 

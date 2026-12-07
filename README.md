@@ -790,24 +790,23 @@ Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
 The form carries three groups of input, and the plan panel answers with the
 stack the agent found and the findings that tell you what is still missing.
 
-| Group | Field | What it is | Why the agent needs it |
-| --- | --- | --- | --- |
-| the repository | Repository URL | the address of the application repository | the agent clones it to read the stack, the start command and the health route of the application |
-| | Provider | leave it on "read from the address" | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector |
-| | Branch | leave it empty and the branch the repository publishes is used | the plan describes that branch, so the image and the manifests match the code that is deployed |
-| | Repository token | only for a private repository, never stored in the plan | it reads the repository, and it is used for the check and the clone alone |
-| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path, never a credential |
-| | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target |
-| | Cluster connection | the name of the Kubernetes service connection of the cloud path | only the cloud path: the manifest task applies through it |
-| the connection parameters | Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it |
-| | Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it |
-| | Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed |
-| | Image repository | the name of the image | it is the name the registry holds and the cluster pulls |
-| | Namespace | the namespace of the deployment, the one of the path when it is empty | the manifests are applied in it |
-| | Container port | leave it empty and the port is read from the code | the probe, the service and the live URL need the port the application listens on |
-| | Public host | the host the live URL carries | it becomes the host of the ingress |
-| | Workspace repository, Workspace folder | where the generated artifacts are published | Azure DevOps reads the pipeline definition from that repository, and every application gets a folder of its own |
-
+| Group | Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- | --- |
+| the repository | Repository URL | the address of the application repository | the agent clones it to read the stack, the start command and the health route of the application | `https://bitbucket.org/oumacavin/catalog-service` |
+| | Provider | leave it on "read from the address" | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector | `bitbucket` |
+| | Branch | leave it empty and the branch the repository publishes is used | the plan describes that branch, so the image and the manifests match the code that is deployed | `main` |
+| | Repository token | only for a private repository, never stored in the plan | it reads the repository, and it is used for the check and the clone alone | empty, the credential of the environment file is used |
+| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path, never a credential | `/home/cavin/.kube/config` |
+| | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target | `kind-kind-deploy-agent` |
+| | Cluster connection | the name of the Kubernetes service connection of the cloud path | only the cloud path: the manifest task applies through it | `kubernetes-service-connection` |
+| the connection parameters | Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it | `bitbucket-cloud` |
+| | Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it | `acr-service-connection` |
+| | Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed | `localhost:5000` |
+| | Image repository | the name of the image | it is the name the registry holds and the cluster pulls | `catalog-service` |
+| | Namespace | the namespace of the deployment, the one of the path when it is empty | the manifests are applied in it | empty, which is `apps` on the local path |
+| | Container port | leave it empty and the port is read from the code | the probe, the service and the live URL need the port the application listens on | empty, which is `8080` for this service |
+| | Public host | the host the live URL carries | it becomes the host of the ingress | `app.example.com` on the cloud path |
+| | Workspace repository, Workspace folder | where the generated artifacts are published | Azure DevOps reads the pipeline definition from that repository, and every application gets a folder of its own | `oumacavin/deployment-workspace`, `catalog-service` |
 Press **Check repository** before generating a plan: it answers whether the
 address may be read, which provider holds it and which branch it publishes,
 without generating anything.
@@ -828,9 +827,11 @@ with the actions that would fix them.
 ### The panels
 
 **Plan** holds the reviewable record of what the agent intends to do: the
-identity of the plan, the path it belongs to, the stack it found and the
-findings that still stand in the way. Every decision in it carries its
-evidence, so a reviewer can audit the plan without reading the code.
+identity of the plan (`59d5e4ecb169`), the path it belongs to (`local`), the
+stack it found (`dotnet`, `net9.0`, `dotnet CatalogService.dll`, the base
+image `mcr.microsoft.com/dotnet/sdk:9.0`) and the findings that still stand
+in the way. Every decision in it carries its evidence, so a reviewer can
+audit the plan without reading the code.
 
 **Findings and remediation** holds the record of the job after a deployment,
 and the findings of the workload after an observation: what failed, the lines
@@ -838,6 +839,10 @@ that prove it, and the actions that would fix it. The agent may propose only
 six of them, and each one waits for an approval that names the person who
 accepted it: roll the deployment back, restart its pods, raise the replicas,
 raise the memory limit, relax the readiness probe, recreate the pull secret.
+A job that deployed cleanly carries `deployed`, the live URL
+(`http://localhost:8080`) and the command of the port forward that reaches
+it; a job that failed carries the finding, its evidence and the action that
+would fix it.
 
 **Agent prompts** holds the prompts the advisory model is given. They are
 reviewed code, and they are shown here so a developer sees how the agent is
@@ -847,7 +852,9 @@ never receives a credential. The model is optional, and the agent plans,
 deploys, observes and remediates without it.
 
 The [runbook](docs/RUNBOOK.md#the-four-panels) lists every field of the four
-panels and why the agent needs it.
+panels, why the agent needs it, and a sample value for every one of them,
+together with a worked example of a filled form, the plan it returned and the
+record of the deployment.
 
 ## The virtual machine path
 
