@@ -280,8 +280,9 @@ clones the source, detects the stack and throws the checkout away. The
 agent never writes to a repository of a developer, so a team needs no
 repository in this workspace and no access to it.
 
-The oumacavin/hello-world repository is the sample application the proof of
-concept deploys, and it stays a sample.
+The oumacavin/hello-world and oumacavin/catalog-service repositories are the
+sample applications the proof of concept deploys, one on Node.js and one on
+ASP.NET Core, and they stay samples.
 
 ## Bitbucket credentials
 
@@ -712,6 +713,28 @@ explicit approver:
 deploy-agent remediate --job job.json --plan plan.json \
   --action increase_memory_limit --approver cavin.otieno
 ```
+
+## Verify the deployment
+
+The deployment is not finished when the pods are running. The agent checks
+that the workload answers and that the repository generates the same
+artifacts again, and it reports what it found:
+
+```bash
+deploy-agent verify --plan plan.json --destination ../deployment-workspace \
+  --url http://localhost:8080/
+```
+
+The check that the repository reproduces the plan builds the plan a second
+time from a fresh clone of the repository and compares every artifact with
+the first one. The image tag is left out, because it carries the time of the
+plan and is the identity of a deployment rather than a part of the result.
+
+The check that the committed files are the artifacts of the plan compares
+the files of the checkout of the workspace repository with the plan, so a
+file that was edited by hand after the publication is reported.
+
+The command exits with a non-zero code when a check fails.
 
 ## Troubleshooting
 

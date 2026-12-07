@@ -185,3 +185,43 @@ def test_create_repository_honours_an_explicit_workspace():
     client.create_repository(repository_slug="hello-world", workspace="anotherworkspace")
 
     assert captured["url"].endswith("/repositories/anotherworkspace/hello-world")
+
+def test_a_server_error_is_retried_and_the_repository_is_created(monkeypatch):
+    monkeypatch.setattr(bitbucket_module.time, "sleep", lambda seconds: None)
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return httpx.Response(500, json={"type": "error"})
+        return httpx.Response(
+            201, json={"slug": "catalog-service", "workspace": {"slug": "oumacavin"}}
+        )
+
+    client = _client(handler)
+    created = client.create_repository(repository_slug="catalog-service")
+
+    assert created["slug"] == "catalog-service"
+    assert calls["count"] == 2
+
+
+def test_a_repository_that_exists_is_read_instead_of_created_again(monkeypatch):
+    monkeypatch.setattr(bitbucket_module.time, "sleep", lambda seconds: None)
+    calls = {"post": 0, "get": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            calls["post"] += 1
+            return httpx.Response(409, json={"type": "error"})
+        calls["get"] += 1
+        return httpx.Response(
+            200, json={"slug": "catalog-service", "workspace": {"slug": "oumacavin"}}
+        )
+
+    client = _client(handler)
+    created = client.create_repository(repository_slug="catalog-service")
+
+    assert created["slug"] == "catalog-service"
+    assert calls["post"] == 1
+    assert calls["get"] == 1
+

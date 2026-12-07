@@ -744,6 +744,7 @@ flowchart LR
         machinecmd["vm-deploy"]
         observecmd["observe"]
         remediatecmd["remediate"]
+        verifycmd["verify"]
         validatecmd["validate-repo"]
         repocmd["repo-create"]
         clonecmd["repo-clone"]
@@ -769,6 +770,7 @@ flowchart LR
     cli --> machinecmd
     cli --> observecmd
     cli --> remediatecmd
+    cli --> verifycmd
     cli --> validatecmd
     cli --> repocmd
     cli --> clonecmd

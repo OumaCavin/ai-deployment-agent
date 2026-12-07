@@ -40,6 +40,14 @@ every plan, and their findings travel with the plan:
 A finding is a sentence a reviewer reads before the plan is approved, not an
 error that appears in a build.
 
+The checks run again when a deployment is verified. The command
+`deploy-agent verify` builds the plan a second time from a fresh clone of
+the repository, compares every artifact with the first one, compares the
+committed files with the plan and asks the workload whether it answers, so
+the operator does not have to compare the files by hand. The image tag is
+left out of the comparison, because it carries the time of the plan and is
+the identity of a deployment rather than a part of the result.
+
 ## The three targets
 
 | Target | Command | Artifacts | What it changes |

@@ -162,6 +162,10 @@ kubectl --context kind-kind-deploy-agent port-forward service/hello-world -n app
 
 # 5. the diagnosis of the workload
 deploy-agent observe --job job.json --plan plan.json --output job.json
+
+# 6. the verification: the workload answers and the repository reproduces the plan
+deploy-agent verify --plan plan.json --destination ../deployment-workspace \
+  --url http://localhost:8080/
 ```
 
 ### The cloud path
@@ -715,6 +719,47 @@ The code around it is attached to the finding, and the advisory step names
 the change that would fix the failure. The agent never edits the source of
 the application: it proposes, and a person applies.
 
+## The verification of a deployment
+
+A deployment is not finished when the pods are running. It is finished when
+the workload answers and when the artifacts that were committed are the
+artifacts the agent generates from the repository again. The agent checks
+both and reports what it found:
+
+```bash
+deploy-agent verify --plan plan.json --destination ../deployment-workspace \
+  --url http://localhost:8080/
+```
+
+```text
+Verification of the deployment
+
+  ok   the artifacts of the plan pass the conformance checks
+       no deviation was found
+  ok   the repository reproduces the plan
+       every artifact is generated again
+  ok   the stack is detected the same way
+       dotnet dotnet net9.0
+  ok   the findings of the plan are the same
+       the two runs report the same findings
+  ok   the committed files are the artifacts of the plan
+       ../deployment-workspace/catalog-service holds the artifacts of the plan
+  ok   the workload answers
+       http://localhost:8080/ answered with 200
+       - {"service":"catalog-service","language":"dotnet","message":"Hello from the zero-touch deployment agent"}
+
+The deployment verified.
+```
+
+The check that the repository reproduces the plan builds the plan a second
+time from a fresh clone of the repository and compares every artifact with
+the first one. The image tag is left out of the comparison, because it
+carries the time of the plan and is the identity of a deployment rather than
+a part of the result.
+
+The command exits with a non-zero code when a check fails, so it can be the
+gate of a pipeline of its own.
+
 ## The advisory language model
 
 The prompts of the agent are reviewed code in `src/deploy_agent/prompts.py`,
@@ -829,7 +874,8 @@ deploy-agent repo-create --repository hello-world --workspace oumacavin
 
 The workspace slug is read from BITBUCKET_WORKSPACE and defaults to oumacavin.
 The same code is mirrored to the oumacavin workspace as oumacavin/ai-deployment-agent,
-with oumacavin/hello-world holding the sample application and
+with oumacavin/hello-world and oumacavin/catalog-service holding the sample
+applications, one on Node.js and one on ASP.NET Core, and
 oumacavin/deployment-workspace holding the generated artifacts, one folder per
 application.
 

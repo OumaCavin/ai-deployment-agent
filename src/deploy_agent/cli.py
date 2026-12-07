@@ -263,6 +263,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(remediate)
 
+    verify = sub.add_parser(
+        "verify",
+        help="check that a deployment works and that the repository reproduces it",
+    )
+    verify.add_argument("--plan", required=True, help="plan file the deployment was built from")
+    verify.add_argument("--job", default="", help="job file of the deployment")
+    verify.add_argument(
+        "--destination",
+        default="",
+        help="checkout of the workspace repository to compare the committed files with",
+    )
+    verify.add_argument("--url", default="", help="address the workload answers on")
+    verify.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    verify.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="seconds the probe waits for the workload",
+    )
+    verify.add_argument("--output", default="", help="write the report to this file")
+    _add_env_file_option(verify)
+
     validate = sub.add_parser(
         "validate-repo",
         help="check that a repository can be read before anything is generated",
@@ -1318,6 +1344,40 @@ def _dispatch(
         _save_json(args.output or args.job, result.model_dump())
         print(json.dumps(result.model_dump(), indent=2))
         return 0
+
+    if args.command == "verify":
+        from .models import DeploymentJob, DeploymentPlan
+        from .verify import verify as run_verification
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        agent.register_plan(plan)
+        url = args.url
+        if not url and args.job:
+            job = DeploymentJob.model_validate(_load_json(args.job))
+            url = job.live_url
+        report = run_verification(
+            agent,
+            plan,
+            destination=Path(args.destination) if args.destination else None,
+            url=url,
+            token=_token_from(args.token_env, plan.request.repository.provider),
+            timeout=args.timeout,
+        )
+        print("Verification of the deployment")
+        print()
+        for check in report.checks:
+            print(f"  {'ok  ' if check.ok else 'failed'} {check.name}")
+            if check.detail:
+                print(f"       {check.detail}")
+            for line in check.evidence:
+                print(f"       - {line}")
+        print()
+        if report.ok:
+            print("The deployment verified.")
+        else:
+            print("The deployment did not verify, the checks above say why.")
+        _save_json(args.output, report.as_dict())
+        return 0 if report.ok else 1
 
     if args.command == "validate-repo":
         return _validate_repository(args, settings, agent)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import subprocess
 import tarfile
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -153,6 +154,20 @@ class BitbucketClient:
             "description": description,
         }
         response = self._client.post(url, headers=self._headers(), json=payload)
+        attempt = 0
+        while response.status_code >= 500 and attempt < 2:
+            # The Bitbucket API answers with a server error now and then
+            # while it creates a repository. The request is the same, so
+            # it is sent again rather than reported as a failure of the
+            # operator.
+            attempt += 1
+            time.sleep(1.5 * attempt)
+            response = self._client.post(url, headers=self._headers(), json=payload)
+        if response.status_code == 409:
+            # The first request created the repository and the answer
+            # never arrived, so the repository is read instead of being
+            # created a second time.
+            return self.repository(target_workspace, repository_slug)
         if response.status_code >= 400:
             raise RuntimeError(
                 f"bitbucket repository creation failed with {response.status_code}: "
