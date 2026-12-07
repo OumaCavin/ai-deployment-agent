@@ -20,6 +20,16 @@ TROUBLESHOOTING_SYSTEM = (
 # The instruction that follows the system prompt.
 TROUBLESHOOTING_INSTRUCTION = "Summarise the likely cause in at most three sentences."
 
+# The prompt of the connectivity probe. It carries no repository content and no
+# cluster data: it only proves that the endpoint answers.
+CONNECTIVITY_SYSTEM = (
+    "You are a connectivity probe for a deployment agent. You receive no "
+    "repository content and no logs. Say only that the endpoint answered."
+)
+
+# The instruction that follows the connectivity prompt.
+CONNECTIVITY_INSTRUCTION = 'Reply with {"status": "ok"} and nothing else.'
+
 # Every prompt of the agent, with the place that uses it.
 PROMPTS = {
     "troubleshooting": {
@@ -27,6 +37,12 @@ PROMPTS = {
         "system": TROUBLESHOOTING_SYSTEM,
         "instruction": TROUBLESHOOTING_INSTRUCTION,
         "used_by": "deploy_agent.orchestrator:DeploymentAgent._advisory_summary",
+    },
+    "connectivity": {
+        "purpose": "prove that the advisory endpoint answers before a deployment",
+        "system": CONNECTIVITY_SYSTEM,
+        "instruction": CONNECTIVITY_INSTRUCTION,
+        "used_by": "deploy_agent.cli:_model_check",
     },
 }
 

@@ -20,6 +20,7 @@ from .integrations.azure_devops import AzureDevOpsError
 from .integrations.bitbucket import parse_repository_reference
 from .integrations.github import GitHubClient
 from .integrations.kubernetes import KubernetesError
+from .prompts import CONNECTIVITY_INSTRUCTION, CONNECTIVITY_SYSTEM
 from .integrations.service_connections import (
     bitbucket_endpoint,
     docker_registry_endpoint,
@@ -456,6 +457,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
 
+    model_check = sub.add_parser(
+        "model-check", help="call the advisory model once and report the answer"
+    )
+    _add_env_file_option(model_check)
+
     serve = sub.add_parser("serve", help="start the web portal")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
@@ -484,6 +490,47 @@ def _llm_detail(settings: Settings, agent: DeploymentAgent) -> str:
     else:
         detail += ", not usable: a key and an endpoint are required"
     return detail
+
+
+def _model_check(settings: Settings, agent: DeploymentAgent) -> int:
+    """Call the advisory model once and report what it answered.
+
+    The probe carries no repository content and no cluster data: it proves
+    that the key, the endpoint, the deployment and the api version answer,
+    and it is the only way to check the model before a cluster exists. The
+    key is never printed and nothing is changed by the call.
+    """
+    llm = settings.llm
+    if llm.provider == "disabled":
+        print("  language model   : disabled")
+        print(
+            "  the advisory step is off: set the endpoint and the key in the"
+            " environment file, or set LLM_PROVIDER=azure"
+        )
+        return 1
+    if not agent.llm_available:
+        print(
+            f"  language model   : {llm.provider}, not usable: a key and an"
+            " endpoint are required"
+        )
+        return 1
+    print(
+        f"  language model   : {llm.provider}, deployment"
+        f" {llm.deployment or llm.model or 'not set'}"
+    )
+    print(f"  endpoint         : {llm.base_url}")
+    result = agent.llm.complete_json(
+        system=CONNECTIVITY_SYSTEM,
+        payload={"probe": "the endpoint answers"},
+        instruction=CONNECTIVITY_INSTRUCTION,
+    )
+    if result is None:
+        print("  the endpoint did not answer")
+        if agent.llm.last_error:
+            print(f"  last call failed : {agent.llm.last_error}")
+        return 1
+    print(f"  the endpoint answered: {result.get('status', 'ok')}")
+    return 0
 
 
 def _app_configuration_detail() -> str:
@@ -1524,6 +1571,9 @@ def _dispatch(
         _save_json(args.output, job.model_dump())
         print(json.dumps(job.model_dump(), indent=2))
         return 1 if job.status == "failed" else 0
+
+    if args.command == "model-check":
+        return _model_check(settings, agent)
 
     if args.command == "doctor":
         return _doctor(settings, agent, env_file)

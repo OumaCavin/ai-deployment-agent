@@ -944,6 +944,27 @@ found:
   language model   : azure, deployment gpt-4.1, ready
 ```
 
+An environment file copied from `.env.example` needs no change: the four
+values are read as they are, the provider is detected from the endpoint, and
+the line that switches the model off is a comment in the example.
+
+A live call proves that the key, the endpoint, the deployment and the api
+version answer, before a cluster exists:
+
+```bash
+deploy-agent model-check
+```
+
+```text
+  language model   : azure, deployment gpt-4.1
+  endpoint         : https://your-resource.openai.azure.com
+  the endpoint answered: ok
+```
+
+The probe carries a fixed prompt and nothing else: no repository content, no
+cluster data and no credential in the output. It exits with a non-zero
+status when the endpoint does not answer.
+
 The model receives the findings and a short excerpt of the container logs,
 and nothing else. Repository content is untrusted data: it is never sent to
 the model, and where it would be sent it is truncated and passed as data

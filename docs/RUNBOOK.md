@@ -461,6 +461,24 @@ deploy-agent doctor
   language model   : azure, deployment gpt-4.1, ready
 ```
 
+Then call the endpoint once, to prove that the key, the endpoint, the
+deployment and the api version answer:
+
+```bash
+deploy-agent model-check
+```
+
+```text
+  language model   : azure, deployment gpt-4.1
+  endpoint         : https://your-resource.openai.azure.com
+  the endpoint answered: ok
+```
+
+The probe carries a fixed prompt and nothing else: no repository content, no
+cluster data and no credential in the output. It changes nothing and exits
+with a non-zero status when the endpoint does not answer, so it can gate a
+script.
+
 A deployment that never calls the endpoint costs nothing, and the model is
 called once per observation, to explain the findings. It never selects a
 remediation and never writes an artifact, so a wrong answer cannot change
@@ -779,6 +797,7 @@ The command exits with a non-zero code when a check fails.
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | The agent reports that the Bitbucket client is not configured | no credential was found in the shell or in the environment file | add `BITBUCKET_APP_PASSWORD` to `.env` and run `deploy-agent doctor` |
+| The advisory model stays disabled although the four values are in the environment file | the environment file still carries `LLM_PROVIDER=disabled`, which switches the model off on purpose | remove that line or set it to `azure`, then run `deploy-agent model-check` |
 | `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |
 | `project-list` is refused with 404 | the organization name does not match the address | the name is the part after `dev.azure.com/` in the browser address |
 | `project-list` prints nothing | the organization has no project yet | create one with `deploy-agent project-create --name <project>` |
