@@ -1,23 +1,4 @@
-const state = { planId: null, jobId: null, provider: "auto" };
-
-async function loadPrompts() {
-  try {
-    const result = await get("/api/prompts");
-    const lines = [];
-    Object.entries(result.prompts || {}).forEach(([name, prompt]) => {
-      lines.push(name + " - " + prompt.purpose);
-      lines.push("used by: " + prompt.used_by);
-      lines.push(prompt.system);
-      lines.push("instruction: " + prompt.instruction);
-      lines.push("");
-    });
-    promptsOutput.textContent = lines.join("\n");
-  } catch (error) {
-    promptsOutput.textContent = "the prompts could not be read: " + error.message;
-  }
-}
-
-loadPrompts();
+const state = { planId: null, jobId: null, provider: "auto", target: "" };
 
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
@@ -30,6 +11,7 @@ const tokenInput = document.getElementById("portal-token");
 const checkButton = document.getElementById("check-button");
 const checkOutput = document.getElementById("check-output");
 const promptsOutput = document.getElementById("prompts-output");
+const deployNote = document.getElementById("deploy-note");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -69,6 +51,92 @@ async function get(url) {
 function value(form, name) {
   const element = form.elements[name];
   return element ? element.value : "";
+}
+
+function describeJob(job) {
+  const lines = [];
+  const extra = job.extra || {};
+  if (extra.mode === "local") {
+    lines.push("the workload was deployed on the local cluster");
+    lines.push("");
+    lines.push("  image      : " + extra.image);
+    lines.push("  namespace  : " + extra.namespace);
+    lines.push("  cluster    : " + extra.cluster);
+    lines.push("");
+    (extra.steps || []).forEach((entry, index) => {
+      const outcome = entry.returncode === 0 ? "ok" : "failed";
+      lines.push("  " + (index + 1) + ". " + entry.purpose + ": " + outcome);
+      lines.push("     " + entry.command);
+    });
+    (extra.failures || []).forEach((failure) => {
+      lines.push("");
+      lines.push("  failed: " + failure);
+    });
+    lines.push("");
+    lines.push("Reach it with a port forward:");
+    lines.push("");
+    lines.push("  " + extra.port_forward);
+    lines.push("  then open http://localhost:" + extra.port);
+    lines.push("");
+  }
+  lines.push(JSON.stringify(job, null, 2));
+  return lines.join("\n");
+}
+
+function describePlan(plan) {
+  return JSON.stringify(
+    {
+      id: plan.id,
+      target: plan.request ? plan.request.target : "",
+      stack: plan.stack,
+      findings: plan.findings,
+    },
+    null,
+    2
+  );
+}
+
+function labelFor(target) {
+  if (target === "local") {
+    return {
+      button: "Deploy to the local cluster",
+      note:
+        "The local path builds the image, pushes it to the registry and" +
+        " applies the manifests on this machine.",
+    };
+  }
+  if (target === "vm") {
+    return {
+      button: "Deploy to the machine",
+      note:
+        "The machine path runs over SSH. The portal does not reach a" +
+        " machine, so deploy it with 'deploy-agent vm-deploy --plan" +
+        " <the plan file>'.",
+    };
+  }
+  return {
+    button: "Execute pipeline",
+    note:
+      "The cloud path creates the pipeline of the Azure DevOps" +
+      " organization and runs it.",
+  };
+}
+
+async function loadPrompts() {
+  try {
+    const result = await get("/api/prompts");
+    const lines = [];
+    Object.entries(result.prompts || {}).forEach(([name, prompt]) => {
+      lines.push(name + " - " + prompt.purpose);
+      lines.push("used by: " + prompt.used_by);
+      lines.push(prompt.system);
+      lines.push("instruction: " + prompt.instruction);
+      lines.push("");
+    });
+    promptsOutput.textContent = lines.join("\n");
+  } catch (error) {
+    promptsOutput.textContent = "the prompts could not be read: " + error.message;
+  }
 }
 
 checkButton.addEventListener("click", async () => {
@@ -119,7 +187,7 @@ planForm.addEventListener("submit", async (event) => {
     repository_token: value(planForm, "token"),
     service_name: value(planForm, "service"),
     target: value(planForm, "target") || "cloud",
-    namespace: value(planForm, "namespace") || "default",
+    namespace: value(planForm, "namespace") || "",
     container_port: port ? Number(port) : null,
     image_repository: value(planForm, "imageRepository"),
     image_registry: value(planForm, "registry"),
@@ -141,12 +209,12 @@ planForm.addEventListener("submit", async (event) => {
   try {
     const plan = await post("/api/plans", body);
     state.planId = plan.id;
+    state.target = plan.request ? plan.request.target : "cloud";
+    const label = labelFor(state.target);
     executeButton.disabled = false;
-    planOutput.textContent = JSON.stringify(
-      { id: plan.id, stack: plan.stack, findings: plan.findings },
-      null,
-      2
-    );
+    executeButton.textContent = label.button;
+    deployNote.textContent = label.note;
+    planOutput.textContent = describePlan(plan);
   } catch (error) {
     planOutput.textContent = "Plan failed: " + error.message;
   }
@@ -161,7 +229,7 @@ executeButton.addEventListener("click", async () => {
     const job = await post("/api/jobs", { approver: approverInput.value || "unknown" });
     state.jobId = job.id;
     observeButton.disabled = false;
-    findingsOutput.textContent = JSON.stringify(job, null, 2);
+    findingsOutput.textContent = describeJob(job);
   } catch (error) {
     findingsOutput.textContent = "Execution failed: " + error.message;
     executeButton.disabled = false;
@@ -181,3 +249,8 @@ observeButton.addEventListener("click", async () => {
     findingsOutput.textContent = "Observation failed: " + error.message;
   }
 });
+
+// The prompts are read after every element is bound, so the token field
+// is defined when the request carries the header.
+loadPrompts();
+

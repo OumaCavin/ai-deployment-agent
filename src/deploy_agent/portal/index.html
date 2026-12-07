@@ -38,7 +38,7 @@
         <option value="local">local (kind cluster on this machine)</option>
         <option value="vm">machine (virtual machine over SSH)</option>
       </select></label>
-      <label>Namespace<input name="namespace" value="default" /></label>
+      <label>Namespace<input name="namespace" placeholder="the namespace of the path, for example apps" /></label>
       <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
       <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
       <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
@@ -59,9 +59,10 @@
     <div id="plan-output" class="output">No plan yet.</div>
     <div class="actions">
       <input id="approver" placeholder="approver name" />
-      <button id="execute-button" disabled>Execute pipeline</button>
+      <button id="execute-button" disabled>Deploy</button>
       <button id="observe-button" disabled>Observe cluster</button>
     </div>
+    <div id="deploy-note" class="note"></div>
   </section>
 
   <section class="panel">
