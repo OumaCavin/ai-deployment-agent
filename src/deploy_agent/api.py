@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from .appconfig import load_app_configuration
 from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
+from .errors import ConfigurationError
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 from . import prompts
@@ -213,7 +214,28 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if not app.state.plans:
             raise HTTPException(status_code=400, detail="no plan available")
         plan = list(app.state.plans.values())[-1]
-        job = agent.execute(plan, payload.approver)
+        if plan.request.target != "cloud":
+            # The portal creates the pipeline of the cloud path. A plan of
+            # another path is refused with the command that deploys it,
+            # instead of failing with an error nobody can act on.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"the plan was built for the {plan.request.target} path, and"
+                    " the portal creates the pipeline of the cloud path."
+                    " Deploy a plan of the local path with 'deploy-agent"
+                    " local-deploy --plan <the plan file>' and a plan of the"
+                    " machine path with 'deploy-agent vm-deploy --plan <the plan"
+                    " file>'."
+                ),
+            )
+        try:
+            job = agent.execute(plan, payload.approver)
+        except ConfigurationError as error:
+            detail = error.message
+            if error.hint:
+                detail = f"{detail} {error.hint}"
+            raise HTTPException(status_code=400, detail=detail) from error
         return job.model_dump()
 
     @app.get("/api/jobs/{job_id}", dependencies=guard)

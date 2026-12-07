@@ -671,6 +671,60 @@ same artifacts and the same observation loop:
 A hosted Azure DevOps agent cannot reach a kind cluster on a laptop, so the
 self-hosted agent is what makes this path work from the cloud side.
 
+## The portal
+
+The portal is the same agent behind a form. It is started on the machine of
+the operator and it listens on the loopback interface by default:
+
+```bash
+deploy-agent serve --host 127.0.0.1 --port 8000
+```
+
+Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
+`/api/health`, and it stays open even when the portal asks for a token.
+
+The form carries three groups of input, and the plan panel answers with the
+stack the agent found and the findings that tell you what is still missing.
+
+| Group | Field | What it is |
+| --- | --- | --- |
+| the repository | Repository URL | the address of the application repository |
+| | Provider | leave it on "read from the address" |
+| | Branch | leave it empty and the branch the repository publishes is used |
+| | Repository token | only for a private repository, never stored in the plan |
+| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster |
+| | Kubeconfig context | the context of that kubeconfig |
+| | Cluster connection | the name of the Kubernetes service connection of the cloud path |
+| the connection parameters | Bitbucket connection | the name of the service connection that reads the source |
+| | Registry connection | the name of the service connection of the registry |
+| | Registry | the host the target pulls the image from |
+| | Image repository | the name of the image |
+| | Namespace | the namespace of the deployment |
+| | Container port | leave it empty and the port is read from the code |
+| | Public host | the host the live URL carries |
+| | Workspace repository, Workspace folder | where the generated artifacts are published |
+
+Press **Check repository** before generating a plan: it answers whether the
+address may be read, which provider holds it and which branch it publishes,
+without generating anything.
+
+**Generate plan** returns the detected stack, the findings and the plan. The
+two buttons under the plan need the approver name: **Execute pipeline**
+creates the pipeline of the cloud path and runs it, and **Observe cluster**
+reads the workload and lists the findings with the actions that would fix
+them.
+
+The Execute button creates the pipeline of the cloud path, so a plan of the
+local path or of the machine path is refused with the command that deploys
+it:
+
+```text
+the plan was built for the local path, and the portal creates the pipeline of
+the cloud path. Deploy a plan of the local path with 'deploy-agent
+local-deploy --plan <the plan file>' and a plan of the machine path with
+'deploy-agent vm-deploy --plan <the plan file>'.
+```
+
 ## The virtual machine path
 
 A virtual machine is the third target. The agent builds the image, pushes

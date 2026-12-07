@@ -223,10 +223,48 @@ deploy-agent serve --host 127.0.0.1 --port 8000
 The portal reads `.env` on start up. Sourcing the file is still possible, and
 an exported value always wins over the file.
 
-Open the portal, fill in the repository fields and generate a plan. The plan
-panel shows the detected stack and the validation findings. Execute the
-pipeline after entering an approver name, then observe the workload to see the
-findings and the proposed actions.
+Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
+`/api/health`.
+
+The form carries the repository, the target cluster and the connection
+parameters:
+
+| Group | Field | What it is |
+| --- | --- | --- |
+| the repository | Repository URL | the address of the application repository |
+| | Provider | leave it on "read from the address" |
+| | Branch | leave it empty and the branch the repository publishes is used |
+| | Repository token | only for a private repository, never stored in the plan |
+| the target cluster | Kubeconfig | the path of the kubeconfig of the cluster |
+| | Kubeconfig context | the context of that kubeconfig |
+| | Cluster connection | the name of the Kubernetes service connection of the cloud path |
+| the connection parameters | Bitbucket connection | the name of the service connection that reads the source |
+| | Registry connection | the name of the service connection of the registry |
+| | Registry | the host the target pulls the image from |
+| | Image repository | the name of the image |
+| | Namespace | the namespace of the deployment |
+| | Container port | leave it empty and the port is read from the code |
+| | Public host | the host the live URL carries |
+| | Workspace repository, Workspace folder | where the generated artifacts are published |
+
+Press **Check repository** before generating a plan: it answers whether the
+address may be read, which provider holds it and which branch it publishes,
+without generating anything.
+
+**Generate plan** returns the detected stack, the findings and the plan. A
+plan with empty connection names carries the findings that name the missing
+connections, so the form tells you what to fill in. The two buttons under
+the plan need the approver name: **Execute pipeline** creates the pipeline
+of the cloud path and runs it, and **Observe cluster** reads the workload and
+lists the findings with the actions that would fix them.
+
+The Execute button creates the pipeline of the cloud path, so a plan of the
+local path or of the machine path is refused with the command that deploys
+it. The local path is deployed from the command line:
+
+```bash
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+```
 
 ## Any repository address
 

@@ -333,7 +333,14 @@ class DeploymentAgent:
         if not approver:
             raise PermissionError("execution requires an approver")
         if self._ado is None:
-            raise RuntimeError("Azure DevOps client is not configured")
+            raise ConfigurationError(
+                "the Azure DevOps client is not configured",
+                hint=(
+                    "Set AZURE_DEVOPS_ORG and AZURE_DEVOPS_PAT in the environment"
+                    " file next to the command, and run 'deploy-agent doctor' to"
+                    " see what the agent found."
+                ),
+            )
 
         self.register_plan(plan)
         repository = self._workspace_repository(plan.request)
