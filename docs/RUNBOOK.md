@@ -76,6 +76,68 @@ A local cluster is the fastest way to validate the deployment half of the
 loop. No cloud account is needed: the agent builds the image on the machine
 and applies the same manifests the Azure DevOps pipeline would consume.
 
+### After a reboot
+
+A restart takes the registry container and the cluster with it. Bring them
+back in this order:
+
+```bash
+# 1. Docker first: the script and the cluster need a running engine
+docker ps
+
+# 2. the cluster and the registry, from the folder of the agent
+cd ~/projects/BCS/ai-deployment-agent
+./scripts/setup_local_registry.sh
+
+# 3. the agent itself
+source .venv/bin/activate
+deploy-agent doctor
+```
+
+The script is safe to run again. A cluster that still pulls from the
+registry is kept, a cluster that is missing is created, and the registry
+container is started again. If the cluster is there but its nodes did not
+come back, the script asks whether to recreate it: the workloads on it are
+gone after a restart anyway.
+
+The report of the doctor says what is ready: the cluster and its context,
+the registry, the namespace, the advisory model and the dry-run switch.
+
+Then deploy, from the browser or from the command line. The portal runs on
+the machine that holds the cluster, so the browser deploys against it:
+
+```bash
+deploy-agent serve --host 127.0.0.1 --port 8000
+```
+
+The same deployment from the command line:
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/catalog-service \
+  --target local --service catalog-service --namespace apps \
+  --image-repository catalog-service --registry localhost:5000 \
+  --registry-endpoint local-registry --output plan.json
+
+deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+```
+
+The port forward has to be running while the workload is verified, because
+the last check asks the application whether it answers:
+
+```bash
+kubectl --context kind-kind-deploy-agent port-forward service/catalog-service -n apps 8080:80
+```
+
+```bash
+deploy-agent observe --job job.json --plan plan.json --output job.json
+deploy-agent verify --plan plan.json --destination ../deployment-workspace --url http://localhost:8080/
+```
+
+Two switches decide what the agent is allowed to do. `DEPLOY_AGENT_DRY_RUN=false`
+lets it act, and the approver name says who accepted the change: the portal
+refuses a deployment without one, and the command line refuses a remediation
+without one.
+
 ### Without a registry
 
 The agent loads the image into the cluster nodes, so the cluster never pulls
@@ -278,6 +340,116 @@ the plan was built for the machine path, and the portal deploys the local
 path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
+
+### The four panels
+
+The portal shows four things: the input of a deployment, the plan it produced,
+the findings and the remediations of the workload, and the prompts of the
+agent. Each field below says what it is and why the agent needs it.
+
+#### Deployment input
+
+| Field | What it is | Why the agent needs it |
+| --- | --- | --- |
+| Repository URL | the address of the application repository | the agent clones it to read the stack, the start command, the health route and the manifest of the application; nothing else is known before that |
+| Provider | read from the address, or stated | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector; stating it skips the lookup |
+| Branch | the branch the repository publishes | the plan describes that branch, so the image and the manifests match the code that is deployed |
+| Repository token | only for a private repository | it reads the repository; it is used for the check and the clone, and it never enters the plan, the job record, the audit log or the arguments of a process |
+| Service name | the name of the workload and of the service | Kubernetes names the deployment, the service and the image repository after it, and the live URL carries it |
+| Deployment path | local, cloud or machine | the path decides which configuration is read and which artifacts are produced; every command refuses a plan of another path |
+| Namespace | the namespace of the deployment | the manifests are applied in it; empty means the namespace of the path, which is apps for the local path |
+| Container port | empty reads the port from the code | the probe, the service and the live URL need the port the application listens on |
+| Image repository | the name of the image | it is the name the registry holds and the cluster pulls; empty means the service name |
+| Registry | the host the target pulls the image from | the manifest carries that host, so the cluster pulls exactly the image that was pushed; empty loads the image into the kind nodes instead |
+| Public host | the host the live URL carries | it becomes the host of the ingress; empty means the deployment publishes no public URL |
+| Workspace repository | the repository that holds the generated artifacts | Azure DevOps reads the pipeline definition from it, so it has to be a repository the organization can read |
+| Workspace folder | the name of the service | several teams share one workspace repository, so every application gets a folder of its own |
+| Bitbucket connection | the name of the service connection that reads the source | only the cloud path: the pipeline checks the source out through it |
+| Registry connection | the name of the service connection of the registry | only the cloud path: the Docker task logs in through it |
+| Cluster connection | the name of the Kubernetes service connection | only the cloud path: the manifest task applies through it |
+| Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path in the form, never a credential |
+| Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target |
+
+**Check repository** answers whether the address may be read, which provider
+holds it and which branch it publishes, without generating anything.
+
+#### Plan
+
+The plan is the reviewable record of what the agent intends to do. It names
+the stack it found, the findings that still stand in the way, and the
+evidence for every decision it took.
+
+| Field | What it is | Why the agent needs it |
+| --- | --- | --- |
+| id | the identity of the plan | it names the job, the audit entries and the image tag of the deployment |
+| target | the path the plan belongs to | every command refuses a plan of another path, so a plan never deploys against the wrong cluster |
+| language, framework | the stack that was detected | they decide the generator and the shape of the artifacts |
+| runtime_version | the version the project asks for | the base image carries it, so the image exists for that version |
+| package_manager | npm, pip, nuget, maven or go | the install step of the container file uses it |
+| port | the port the application listens on | the probe, the service and the live URL need it |
+| build_command | the command that produces the application | it is the build stage of the container file |
+| start_command | the command that starts the application | it is the entry point of the image, and it only names a file the repository carries |
+| base_image | the image the build starts from | it is an image that exists for the detected version |
+| evidence | the files that justified the detection | a reviewer can audit the plan without reading the code |
+| confidence | how sure the detector is | a low confidence becomes a finding that asks for a confirmation |
+| install_command | the install step | it is the layer that installs the dependencies |
+| build_stage_command | the build step | it runs before the runtime stage |
+| manifest_files | the manifests the repository carries | a repository that ships Helm or Kustomize tells the agent not to invent its own |
+| runtime_note | the deviation the detector found | it is reported as a finding, so the version in the image is never a surprise |
+| health_path | the route the repository serves for a health check | the readiness probe points at it, so the pod becomes ready when the application answers |
+| missing_dependencies | the modules the source requires but the manifest does not declare | the container would exit at once, so it is reported before the image is built |
+| findings | what is still missing | they are the checklist a reviewer reads before the deployment runs |
+
+#### Findings and remediation
+
+After a deployment the panel holds the record of the job and, after an
+observation, the findings of the workload. A finding carries the lines that
+prove it and the actions that would fix it.
+
+| Field | What it is | Why the agent needs it |
+| --- | --- | --- |
+| status | deployed or failed | the outcome of the deployment in one word |
+| live_url | the address the workload answers on | the result of the deployment, for the developer and for the verification |
+| findings | the classified failures of the workload | the image could not be pulled, the container ran out of memory, the container crashed, the cluster reported a warning |
+| evidence | the lines that prove a finding | a finding without evidence is a guess |
+| proposed actions | the actions that would fix a finding | they come from a fixed list of six, so the agent can only propose what it is allowed to do |
+| approved_by, approved_at | who accepted the change and when | the approval gate is the record of who let the agent change something |
+| events | every command the deployment ran | the deployment can be read without repeating it |
+| failures | the steps that failed | the reason the job was marked failed |
+| port_forward | the command that exposes the service | the workload is only reachable through a port forward on a local cluster |
+
+The six actions of the list are the only changes the agent may apply to a
+cluster, and each of them needs an approval:
+
+| Action | What it does | Risk |
+| --- | --- | --- |
+| rollout_undo | rolls the deployment back to the previous revision | low |
+| restart_rollout | restarts the pods of the deployment | low |
+| scale_replicas | raises the replica count to spread the load | medium |
+| increase_memory_limit | raises the memory limit to 1Gi and the request to 512Mi | medium |
+| relax_readiness_probe | slows the readiness probe down | medium |
+| recreate_pull_secret | recreates the secret the cluster pulls the image with | medium |
+
+Anything that would change the application source or a cluster-wide
+resource is deliberately absent from that list: such a change is proposed
+as a patch for a person to review, never applied by the agent.
+
+#### Agent prompts
+
+The prompts are reviewed code, and the panel shows them, so a developer sees
+how the agent is told to answer before the agent answers. The model is
+optional: without it the agent plans, deploys, observes and remediates just
+the same.
+
+| Prompt | What it is | What it receives |
+| --- | --- | --- |
+| troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent |
+| connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else |
+
+Neither prompt selects a remediation, writes a Dockerfile, a pipeline or a
+manifest, or receives a credential. Repository content is untrusted data:
+where it would be sent it is truncated and passed as data instead of as
+instructions.
 
 ## Any repository address
 
