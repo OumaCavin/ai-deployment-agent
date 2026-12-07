@@ -82,6 +82,20 @@ def _successful_steps(monkeypatch):
     monkeypatch.setattr("deploy_agent.local.run_steps", fake_run_steps)
 
 
+class BusyPortCluster(FakeCluster):
+    """A cluster whose tunnel cannot open the port."""
+
+    def port_forward(
+        self,
+        service,
+        namespace,
+        local_port=8080,
+        remote_port=80,
+        context="",
+    ):
+        return 0, "Unable to listen on port 8080: bind: address already in use"
+
+
 def _plan(client, sample_app, target: str = "local"):
     return client.post(
         "/api/plans",
@@ -112,6 +126,26 @@ def test_the_portal_deploys_a_plan_of_the_local_path(monkeypatch, tmp_path, samp
     assert job["extra"]["namespace"] == "apps"
     assert job["extra"]["steps"]
     assert "port-forward" in job["extra"]["port_forward"]
+
+
+def test_a_tunnel_that_does_not_open_hands_over_no_address(
+    monkeypatch, tmp_path, sample_app
+):
+    """The port may belong to another deployment, so no address is given."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", BusyPortCluster)
+    _successful_steps(monkeypatch)
+    app = create_app()
+    client = TestClient(app)
+
+    assert _plan(client, sample_app).status_code == 200
+
+    response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
+
+    assert response.status_code == 200
+    job = response.json()
+    assert job["live_url"] == ""
+    summaries = [finding["summary"] for finding in job["findings"]]
+    assert any("the tunnel to it did not open" in summary for summary in summaries)
 
 
 def test_the_portal_refuses_a_plan_of_the_machine_path(tmp_path, sample_app):

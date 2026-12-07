@@ -716,7 +716,14 @@ class DeploymentAgent:
             # address it hands over is one that works.
             live_url = f"http://localhost:{port}"
             tunnel, reason = self._open_tunnel(service, namespace, port, context)
-            verified, reason = wait_for_url(live_url, timeout=url_timeout)
+            if tunnel:
+                verified, reason = wait_for_url(live_url, timeout=url_timeout)
+            else:
+                # The tunnel carries the address, so a tunnel that did not
+                # open leaves the port to whoever holds it. Another
+                # deployment may answer there, so the address is not handed
+                # over and the reason is reported instead.
+                live_url = ""
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -727,21 +734,7 @@ class DeploymentAgent:
             approved_by=approver,
             approved_at=utc_now(),
             events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
-            findings=[] if verified else ([
-                Finding(
-                    id="live_url_not_live",
-                    signature="live_url_not_live",
-                    severity="warning",
-                    summary=(
-                        f"The workload was deployed, but {live_url} does not answer:"
-                        f" {reason}. The application may still be starting, or it may"
-                        " have exited."
-                    ),
-                    evidence=[reason] if reason else [],
-                    proposed_actions=[],
-                    status="open",
-                )
-            ] if live_url else []),
+            findings=self._live_url_findings(verified, live_url, reason, port),
             extra={
                 "mode": "local",
                 "target": "local",
@@ -775,6 +768,43 @@ class DeploymentAgent:
         )
         self.record_job(job)
         return job
+
+    def _live_url_findings(
+        self, verified: bool, live_url: str, reason: str, port: int
+    ) -> list[Finding]:
+        """Return the finding that describes an address that was not proved.
+
+        A deployment hands over an address only when the application
+        answers on it. When it does not, the reason is named, so the
+        reader knows what to look at.
+        """
+        if verified:
+            return []
+        if live_url:
+            summary = (
+                f"The workload was deployed, but {live_url} does not answer:"
+                f" {reason}. The application may still be starting, or it may"
+                " have exited."
+            )
+        elif reason:
+            summary = (
+                "The workload was deployed, but the tunnel to it did not open:"
+                f" {reason}. Another deployment may hold the port {port}, so no"
+                " address is handed over."
+            )
+        else:
+            return []
+        return [
+            Finding(
+                id="live_url_not_live",
+                signature="live_url_not_live",
+                severity="warning",
+                summary=summary,
+                evidence=[reason] if reason else [],
+                proposed_actions=[],
+                status="open",
+            )
+        ]
 
     def _open_tunnel(
         self, service: str, namespace: str, port: int, context: str
