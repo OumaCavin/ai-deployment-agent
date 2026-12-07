@@ -1023,6 +1023,49 @@ With a local registry the container registry connection points at
 http://localhost:5000, and the pipeline pushes the image there before the
 deployment stage applies the manifests.
 
+## The live URL
+
+A deployment is only done when the application answers, and the agent waits
+for it. The address it hands over works at the moment it hands it over.
+
+| Path | What the agent does | What you get |
+| --- | --- | --- |
+| local | it opens the tunnel to the service and waits for the application to answer on it | `http://localhost:8080`, live, with the tunnel open |
+| cloud | it waits for the run to complete and then for the address of the ingress to answer | `https://app.example.com`, live, or a warning that names the reason |
+| machine | it waits for the container to answer on its port | `http://203.0.113.10:3000`, live |
+
+The tunnel of the local path belongs to the agent. It keeps running after the
+command ends, so the address stays live, and the command that stops it is
+printed with the address:
+
+```text
+The workload is running and answers at:
+
+  http://localhost:8080
+
+  the tunnel that carries it runs until you stop it: kill 4321
+```
+
+When the application does not answer, the agent says so and names the reason,
+and the job carries a finding that says the same:
+
+```text
+live_url_not_live   The workload was deployed, but http://localhost:8080 does
+                    not answer: ConnectError: connection refused. The
+                    application may still be starting, or it may have exited.
+```
+
+The same address is what the verification asks, so a deployment that is
+verified is one that answered:
+
+```bash
+deploy-agent verify --plan plan.json --destination ../deployment-workspace --url http://localhost:8080/
+```
+
+One address per port is enough: a tunnel that is already open is used as it
+is, and a second deployment of the same application does not need a second
+tunnel.
+
 ## Publish, execute, observe
 
 ```bash

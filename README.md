@@ -856,6 +856,26 @@ panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
 record of the deployment.
 
+## The live URL
+
+A deployment is only done when the application answers. The agent waits for
+it, and the address it hands over works at the moment it hands it over:
+
+- The **local path** opens the tunnel to the service itself, so the address
+  is live when the command ends. The tunnel runs until it is stopped, and
+  the command that stops it is printed.
+- The **cloud path** waits for the run to complete and then for the address
+  of the ingress to answer.
+- The **machine path** waits for the container to answer on its port.
+
+When the application does not answer, the agent says so and names the
+reason. It never hands over an address that does not work, and the
+verification of a deployment checks the same address.
+
+```text
+The application answers at http://localhost:8080
+```
+
 ## The virtual machine path
 
 A virtual machine is the third target. The agent builds the image, pushes
