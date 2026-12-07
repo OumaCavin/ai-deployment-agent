@@ -43,6 +43,14 @@ def render_manifests(
     name = request.service_name
     namespace = request.namespace
     port = stack.port
+    # A repository that serves a health route is probed on that route. A
+    # repository that serves none is probed on the port, because a path it
+    # does not answer would keep the pod from ever becoming ready.
+    probe = (
+        {"httpGet": {"path": stack.health_path, "port": port}}
+        if stack.health_path
+        else {"tcpSocket": {"port": port}}
+    )
     labels = {"app": name}
     image = f"{image_repository}:{image_tag}"
     if request.image_registry:
@@ -70,14 +78,14 @@ def render_manifests(
                             "ports": [{"containerPort": port}],
                             "env": [{"name": "PORT", "value": str(port)}],
                             "readinessProbe": {
-                                "httpGet": {"path": "/", "port": port},
+                                **probe,
                                 "initialDelaySeconds": 5,
                                 "periodSeconds": 10,
                                 "timeoutSeconds": 3,
                                 "failureThreshold": 3,
                             },
                             "livenessProbe": {
-                                "httpGet": {"path": "/", "port": port},
+                                **probe,
                                 "initialDelaySeconds": 15,
                                 "periodSeconds": 20,
                                 "timeoutSeconds": 3,

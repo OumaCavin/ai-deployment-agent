@@ -1186,6 +1186,16 @@ class DeploymentAgent:
 
         if "__" in artifacts.pipeline_yaml:
             findings.append("pipeline definition still contains unresolved placeholders")
+        for module in stack.missing_dependencies:
+            findings.append(
+                f"the source requires {module!r}, which the manifest does not"
+                " declare; the container will not start"
+            )
+        if not stack.health_path:
+            findings.append(
+                "the repository serves no health route, so the readiness probe"
+                " checks that the port answers"
+            )
         if stack.runtime_note:
             findings.append(stack.runtime_note)
         if stack.confidence == "low":

@@ -21,6 +21,86 @@ _PORT_PATTERNS = (
     re.compile(r"(?i)server\.port\s*[=:]\s*(\d{2,5})"),
 )
 
+# The readiness probe has to point at a path that answers, so the path is
+# read from the source instead of guessed.
+_HEALTH_ROUTE = re.compile(
+    r"(?:\.\s*(?:mapget|map|get|route|handlefunc|handle)\s*\(|\bHandleFunc\s*\()"
+    r"\s*[\x27\x22](/[^\x27\x22\s]*)[\x27\x22]",
+    re.IGNORECASE,
+)
+
+# A path qualifies when one of its segments names the route, so a path
+# such as "/delivery" is not mistaken for a liveness route.
+_HEALTH_SEGMENTS = frozenset(
+    {
+        "health",
+        "healthz",
+        "healthy",
+        "live",
+        "liveness",
+        "ping",
+        "ready",
+        "readiness",
+        "status",
+    }
+)
+
+# The modules a node program may require without declaring them.
+_NODE_BUILTINS = frozenset(
+    {
+        "assert",
+        "buffer",
+        "child_process",
+        "cluster",
+        "console",
+        "crypto",
+        "dns",
+        "events",
+        "fs",
+        "http",
+        "https",
+        "module",
+        "net",
+        "os",
+        "path",
+        "process",
+        "punycode",
+        "querystring",
+        "readline",
+        "stream",
+        "string_decoder",
+        "timers",
+        "tls",
+        "url",
+        "util",
+        "v8",
+        "vm",
+        "worker_threads",
+        "zlib",
+    }
+)
+
+_REQUIRE = re.compile(r"""require\s*\(\s*['"]([^'"]+)['"]""")
+
+_SOURCE_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx")
+
+# A route may live in any language the agent detects.
+_ROUTE_SUFFIXES = (
+    ".cs",
+    ".go",
+    ".java",
+    ".js",
+    ".cjs",
+    ".mjs",
+    ".php",
+    ".py",
+    ".rb",
+    ".ts",
+    ".tsx",
+    ".jsx",
+)
+
+
 _DEFAULT_PORTS = {
     "dotnet": 8080,
     "node": 3000,
@@ -170,7 +250,52 @@ def detect_port(contents: Mapping[str, str]) -> int | None:
     return None
 
 
-def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None) -> StackSpec:
+def detect_health_path(contents: Mapping[str, str]) -> str:
+    """Return the path of a route the repository serves for a health check.
+
+    The readiness probe points at a path that answers, so the path is read
+    from the source. A repository that serves no such route keeps the root,
+    and the finding says that the root has to answer.
+    """
+    for name in sorted(contents):
+        if not name.endswith(_ROUTE_SUFFIXES):
+            continue
+        for match in _HEALTH_ROUTE.finditer(contents[name] or ""):
+            path = match.group(1)
+            segments = {
+                part.lower() for part in path.strip("/").split("/") if part
+            }
+            if segments & _HEALTH_SEGMENTS:
+                return path
+    return ""
+
+
+def detect_missing_dependencies(
+    contents: Mapping[str, str], package: Mapping[str, object]
+) -> list[str]:
+    """Return the modules the source requires but the manifest does not declare.
+
+    A container that requires a module the image does not install exits at
+    once, so the plan names the module before the image is built.
+    """
+    declared = set(package.get("dependencies") or {}) | set(
+        package.get("devDependencies") or {}
+    )
+    required: set[str] = set()
+    for name in sorted(contents):
+        if not name.endswith(_SOURCE_SUFFIXES) or "node_modules" in name:
+            continue
+        for match in _REQUIRE.finditer(contents[name] or ""):
+            module = match.group(1)
+            if module.startswith(".") or module.startswith("/"):
+                continue
+            if module.split("/")[0] in _NODE_BUILTINS:
+                continue
+            required.add(module)
+    return sorted(required - declared)
+
+
+def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None) -> StackSpec:
     """Detect the application stack from a repository file listing.
 
     The detector never executes repository content and never treats a file as
@@ -256,6 +381,7 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
             install_command=install_command,
             build_stage_command=build_stage_command,
             manifest_files=manifest_files,
+            missing_dependencies=detect_missing_dependencies(contents, package),
         )
 
     if "pyproject.toml" in names or "requirements.txt" in names or "setup.py" in names:
@@ -384,6 +510,26 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
         evidence=[joined[:200]] if joined else ["empty tree"],
         confidence="low",
     )
+
+
+def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None) -> StackSpec:
+    """Detect the application stack from a repository file listing.
+
+    The detector never executes repository content and never treats a file as
+    an instruction source; file names and well-known manifest keys are the only
+    inputs that influence the outcome.
+    """
+    contents = contents or {}
+    stack = _detect_stack(files, contents)
+    path = detect_health_path(contents)
+    if path and not stack.health_path:
+        stack = stack.model_copy(
+            update={
+                "health_path": path,
+                "evidence": list(stack.evidence) + [f"health route {path}"],
+            }
+        )
+    return stack
 
 
 def _dotnet_framework(names: Sequence[str]) -> str:

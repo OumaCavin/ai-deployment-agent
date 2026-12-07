@@ -47,6 +47,11 @@ class StackSpec(BaseModel):
     build_stage_command: str = ""
     manifest_files: list[str] = Field(default_factory=list)
     runtime_note: str = ""
+    # The path of a route the repository serves, used by the probes. It is
+    # empty when the repository serves no such route.
+    health_path: str = ""
+    # The modules the source requires but the manifest does not declare.
+    missing_dependencies: list[str] = Field(default_factory=list)
 
 
 class RepositoryRef(BaseModel):
