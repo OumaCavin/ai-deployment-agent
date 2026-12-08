@@ -34,6 +34,7 @@ from .diagnosis import (
     finding_id,
 )
 from .errors import ConfigurationError
+from .ngrok import public_url
 from .generators import (
     render_dockerfile,
     render_manifests,
@@ -710,14 +711,35 @@ class DeploymentAgent:
         verified = False
         reason = ""
         tunnel = 0
+        local_url = ""
+        public = ""
+        public_verified = False
+        public_reason = ""
         if healthy and not dry_run:
             # The workload is only reachable through a tunnel, so the
             # agent opens it and waits for the application to answer. The
             # address it hands over is one that works.
-            live_url = f"http://localhost:{port}"
+            local_url = f"http://localhost:{port}"
+            live_url = local_url
             tunnel, reason = self._open_tunnel(service, namespace, port, context)
             if tunnel:
-                verified, reason = wait_for_url(live_url, timeout=url_timeout)
+                verified, reason = wait_for_url(local_url, timeout=url_timeout)
+                # An ngrok tunnel carries the same port to the internet, so
+                # the public address is the one a colleague can open. It
+                # is handed over only when the application answers on it,
+                # and the local address is kept when it does not.
+                public = public_url(
+                    local_port=port, api_port=self._settings.ngrok.api_port
+                )
+                if public:
+                    public_verified, public_reason = wait_for_url(
+                        public, timeout=min(url_timeout, 20.0)
+                    )
+                    if public_verified:
+                        # The public address is the one the agent hands
+                        # over, so the deployment is proved by it.
+                        live_url = public
+                        verified = True
             else:
                 # The tunnel carries the address, so a tunnel that did not
                 # open leaves the port to whoever holds it. Another
@@ -734,7 +756,9 @@ class DeploymentAgent:
             approved_by=approver,
             approved_at=utc_now(),
             events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
-            findings=self._live_url_findings(verified, live_url, reason, port),
+            findings=self._live_url_findings(
+                verified, live_url, reason, port, public, public_reason
+            ),
             extra={
                 "mode": "local",
                 "target": "local",
@@ -749,6 +773,9 @@ class DeploymentAgent:
                 "steps": transcript,
                 "failures": failures,
                 "live_url_verified": verified,
+                "live_url_local": local_url,
+                "live_url_public": public,
+                "live_url_public_verified": public_verified,
                 "port_forward_pid": tunnel,
                 "port_forward": port_forward_command(
                     service=service, namespace=namespace, port=port, context=context
@@ -770,13 +797,21 @@ class DeploymentAgent:
         return job
 
     def _live_url_findings(
-        self, verified: bool, live_url: str, reason: str, port: int
+        self,
+        verified: bool,
+        live_url: str,
+        reason: str,
+        port: int,
+        public: str = "",
+        public_reason: str = "",
     ) -> list[Finding]:
         """Return the finding that describes an address that was not proved.
 
         A deployment hands over an address only when the application
         answers on it. When it does not, the reason is named, so the
-        reader knows what to look at.
+        reader knows what to look at. A public address that did not answer
+        is part of the evidence, because it is the address the reader
+        would try first.
         """
         if verified:
             return []
@@ -794,13 +829,16 @@ class DeploymentAgent:
             )
         else:
             return []
+        evidence = [reason] if reason else []
+        if public and public_reason:
+            evidence.append(f"{public} did not answer: {public_reason}")
         return [
             Finding(
                 id="live_url_not_live",
                 signature="live_url_not_live",
                 severity="warning",
                 summary=summary,
-                evidence=[reason] if reason else [],
+                evidence=evidence,
                 proposed_actions=[],
                 status="open",
             )

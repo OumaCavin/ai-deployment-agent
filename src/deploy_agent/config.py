@@ -273,6 +273,18 @@ class LocalSettings:
 
 
 @dataclass(frozen=True)
+class NgrokSettings:
+    """The public address of a local workload.
+
+    An ngrok tunnel carries the port of the local path to the internet.
+    The agent reads the address ngrok publishes and hands it over when the
+    application answers on it. The authtoken of ngrok is never read here.
+    """
+
+    api_port: int = 4040
+
+
+@dataclass(frozen=True)
 class CloudSettings:
     """Configuration of the Azure DevOps path.
 
@@ -318,6 +330,7 @@ class Settings:
     bitbucket: BitbucketSettings | None = None
     local: LocalSettings = LocalSettings()
     cloud: CloudSettings = CloudSettings()
+    ngrok: NgrokSettings = NgrokSettings()
     vm: VMSettings = VMSettings()
     llm: LLMSettings = LLMSettings()
     dry_run: bool = False
@@ -415,11 +428,18 @@ class Settings:
 
         llm = llm_settings(env)
 
+        # The tunnel of ngrok is opened on the machine of the operator, and
+        # the agent only reads the address it publishes.
+        ngrok = NgrokSettings(
+            api_port=_port_value(env, "DEPLOY_AGENT_NGROK_API_PORT", 4040),
+        )
+
         return cls(
             azure_devops=azure_devops,
             bitbucket=bitbucket,
             local=local,
             cloud=cloud,
+            ngrok=ngrok,
             vm=vm,
             llm=llm,
             dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},

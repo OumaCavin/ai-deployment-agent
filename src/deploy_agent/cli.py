@@ -33,6 +33,7 @@ from .integrations.service_connections import (
     type_descriptor,
 )
 from .models import DeploymentRequest, RepositoryRef
+from .ngrok import public_url as ngrok_public_url
 from .repositories import (
     RepositoryAccessError,
     parse_repository_url,
@@ -491,6 +492,24 @@ def build_parser() -> argparse.ArgumentParser:
         "model-check", help="call the advisory model once and report the answer"
     )
     _add_env_file_option(model_check)
+
+    public = sub.add_parser(
+        "public-url",
+        help="print the public address of the local workload, when a tunnel carries it",
+    )
+    public.add_argument(
+        "--local-port",
+        type=int,
+        default=0,
+        help="the port the tunnel forwards to (default: the port of the local path)",
+    )
+    public.add_argument(
+        "--api-port",
+        type=int,
+        default=0,
+        help="the port of the local API of ngrok (default: 4040)",
+    )
+    _add_env_file_option(public)
 
     serve = sub.add_parser("serve", help="start the web portal")
     serve.add_argument("--host", default="127.0.0.1")
@@ -1581,6 +1600,21 @@ def _dispatch(
         _save_json(args.output, job.model_dump())
         print(json.dumps(job.model_dump(), indent=2))
         return 1 if job.status == "failed" else 0
+
+    if args.command == "public-url":
+        port = args.local_port or settings.local.port
+        api_port = args.api_port or settings.ngrok.api_port
+        url = ngrok_public_url(local_port=port, api_port=api_port)
+        if not url:
+            print(f"error: no ngrok tunnel is open on port {port}", file=sys.stderr)
+            print(
+                "hint: open one with ./scripts/setup_ngrok.sh, then run this"
+                " command again",
+                file=sys.stderr,
+            )
+            return 1
+        print(url)
+        return 0
 
     if args.command == "model-check":
         return _model_check(settings, agent)
