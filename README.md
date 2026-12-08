@@ -886,6 +886,23 @@ verification of a deployment checks the same address.
 The application answers at http://localhost:8080
 ```
 
+## A public address with ngrok
+
+The address of a local deployment is `http://localhost:8080`, and only the
+machine of the operator can open it. An ngrok tunnel carries the same port
+to the internet:
+
+```bash
+./scripts/setup_ngrok.sh
+```
+
+The agent reads the address ngrok publishes and hands it over when the
+application answers on it, so the deployment ends with an address a
+colleague can open. The authtoken of ngrok lives in the configuration of
+ngrok or in the environment, never in the repository. The
+[runbook](docs/RUNBOOK.md#a-public-address-with-ngrok) has the steps, the
+caveats and the command that stops the tunnel.
+
 ## The virtual machine path
 
 A virtual machine is the third target. The agent builds the image, pushes

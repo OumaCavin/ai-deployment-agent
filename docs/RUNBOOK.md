@@ -1187,6 +1187,89 @@ One address per port is enough: a tunnel that is already open is used as it
 is, and a second deployment of the same application does not need a second
 tunnel.
 
+## A public address with ngrok
+
+The local path reaches the application through a tunnel on the machine of
+the operator, and `http://localhost:8080` is only reachable there. An ngrok
+tunnel carries the same port to the internet, so a colleague without access
+to the machine can open the application.
+
+The agent never starts ngrok and never reads its authtoken. The script
+opens the tunnel, and the agent reads the address ngrok publishes and hands
+it over when the application answers on it.
+
+### The steps
+
+1. Install ngrok and give it an authtoken. The token is a credential, so it
+   lives in the configuration of ngrok or in the environment of the
+   operator, and never in this repository:
+
+   ```bash
+   ngrok config add-authtoken <your token>
+   ```
+
+   A free account is enough: https://dashboard.ngrok.com
+
+2. Deploy the application. The agent opens its own tunnel to the workload,
+   on port 8080:
+
+   ```bash
+   deploy-agent local-deploy --plan plan.json --cluster kind-deploy-agent --output job.json
+   ```
+
+3. Carry the port to the internet:
+
+   ```bash
+   ./scripts/setup_ngrok.sh
+   ```
+
+   ```text
+   ==> starting the tunnel to port 8080
+
+   The application is reachable at:
+
+       https://tidy-river-42.ngrok-free.app
+   ```
+
+4. Read the address at any time:
+
+   ```bash
+   deploy-agent public-url
+   ```
+
+5. Share the address. The job record carries both of them: the local one in
+   `live_url_local` and the public one in `live_url_public`.
+
+6. Stop the tunnel when it is not needed:
+
+   ```bash
+   ./scripts/setup_ngrok.sh --stop
+   ```
+
+### What the agent does with it
+
+| | |
+| --- | --- |
+| the agent reads | the address of the tunnel that forwards to the port of the local path, from the local API of ngrok on port 4040 |
+| the agent hands over | the public address when the application answers on it, and the local address when the public one does not answer |
+| the agent never reads | the authtoken of ngrok, which stays in the configuration of ngrok or in the environment |
+
+The tunnel and the agent forward the same port, so the tunnel carries the
+workload. `DEPLOY_AGENT_NGROK_API_PORT` moves the local API of ngrok when
+it does not answer on 4040.
+
+### What to expect
+
+- The address of the free plan changes every time the tunnel starts. A
+  fixed address needs a reserved domain, which the paid plan carries.
+- The address answers only while both tunnels run: the tunnel of ngrok and
+  the port forward of the agent. A deployment that ends stops the address.
+- The first browser visit may show the warning page of ngrok, which asks
+  for a click before it shows the application.
+- The application is on the internet now, so its own rules apply: the CORS
+  list of the application decides which sites may call it from a browser,
+  and the rate limit of the application counts the traffic of everybody.
+
 ## Publish, execute, observe
 
 ```bash
