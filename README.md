@@ -890,7 +890,32 @@ The application answers at http://localhost:8080
 
 The address of a local deployment is `http://localhost:8080`, and only the
 machine of the operator can open it. An ngrok tunnel carries the same port
-to the internet:
+to the internet.
+
+Install ngrok once. The install needs no root when the binary goes into the
+home directory:
+
+```bash
+curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o /tmp/ngrok.zip
+unzip -q /tmp/ngrok.zip -d "$HOME/.local/bin" && chmod +x "$HOME/.local/bin/ngrok"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Put the last line in the shell profile, so the binary stays on the PATH. A
+system wide install is the same download with root:
+
+```bash
+sudo unzip -q /tmp/ngrok.zip -d /usr/local/bin
+```
+
+Give ngrok a token. It is a credential, so it lives in the configuration of
+ngrok or in the environment, never in the repository:
+
+```bash
+ngrok config add-authtoken <your token>
+```
+
+Then open the tunnel:
 
 ```bash
 ./scripts/setup_ngrok.sh
@@ -898,10 +923,10 @@ to the internet:
 
 The agent reads the address ngrok publishes and hands it over when the
 application answers on it, so the deployment ends with an address a
-colleague can open. The authtoken of ngrok lives in the configuration of
-ngrok or in the environment, never in the repository. The
-[runbook](docs/RUNBOOK.md#a-public-address-with-ngrok) has the steps, the
-caveats and the command that stops the tunnel.
+colleague can open. `deploy-agent public-url` prints it at any time, and
+`./scripts/setup_ngrok.sh --stop` closes the tunnel. The
+[runbook](docs/RUNBOOK.md#a-public-address-with-ngrok) has the whole flow,
+the caveats and what to do when the binary is not found.
 
 ## The virtual machine path
 

@@ -19,6 +19,7 @@ of the other one:
 | the namespace of the local deployment | `DEPLOY_AGENT_LOCAL_NAMESPACE` |
 | the registry of the local deployment | `DEPLOY_AGENT_LOCAL_REGISTRY` |
 | the port of the port forward | `DEPLOY_AGENT_LOCAL_PORT` |
+| the local API of ngrok | `DEPLOY_AGENT_NGROK_API_PORT` |
 | the organization of the cloud path | `AZURE_DEVOPS_ORG` |
 | the project of the cloud path | `AZURE_DEVOPS_PROJECT` |
 | the token of the cloud path | `AZURE_DEVOPS_PAT` |
@@ -1377,3 +1378,10 @@ The command exits with a non-zero code when a check fails.
 | The deployment refuses the plan | the plan was built for the other path | the plan command builds a cloud plan when `--target` is left out, so pass `--target local` or `--target cloud` |
 | The pipeline is created and the build reports that the definition is missing | the artifacts were published but not pushed | commit and push the folder of the application in the workspace repository, then create the pipeline again |
 | The push asks for a password | the credential is not in the environment | load the environment file with `set -a; . ./.env; set +a` before the push |
+| The setup script reports that ngrok is not installed | the binary was never unpacked, or it was unpacked with `unzip` into a folder the account may not write to | unpack it into the home directory: `unzip -q /tmp/ngrok.zip -d "$HOME/.local/bin" && chmod +x "$HOME/.local/bin/ngrok"`, or with root: `sudo unzip -q /tmp/ngrok.zip -d /usr/local/bin` |
+| The setup script reports that ngrok is installed but is not on the PATH | the binary is in the home directory and the shell does not look there | add it with `export PATH="$HOME/.local/bin:$PATH"` and put that line in the shell profile |
+| The setup script reports that ngrok has no authtoken | no token was added | run `ngrok config add-authtoken <your token>`, or set `NGROK_AUTHTOKEN` in the environment |
+| `deploy-agent public-url` reports that no tunnel is open | the tunnel was never started, or it was stopped | run `./scripts/setup_ngrok.sh` and read the address again |
+| The public address does not answer | the tunnel of ngrok or the port forward of the agent is gone | both have to run: the deployment holds the port and `./scripts/setup_ngrok.sh` carries it |
+| The browser shows the warning page of ngrok | the free plan asks for one click before it shows the application | click through once, or reserve a domain of the paid plan |
+| A page on another site cannot call the application | the CORS list of the application does not carry the public origin | add the origin to the list of the application, and remember that the free plan changes the origin on every start |
