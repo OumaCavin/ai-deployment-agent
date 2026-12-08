@@ -1200,15 +1200,30 @@ it over when the application answers on it.
 
 ### The steps
 
-1. Install ngrok and give it an authtoken. The token is a credential, so it
-   lives in the configuration of ngrok or in the environment of the
-   operator, and never in this repository:
+1. Install ngrok and give it an authtoken. A free account is enough:
+   https://dashboard.ngrok.com
+
+   The install needs no root when the binary goes into the home directory:
+
+   ```bash
+   curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o /tmp/ngrok.zip
+   unzip -q /tmp/ngrok.zip -d "$HOME/.local/bin" && chmod +x "$HOME/.local/bin/ngrok"
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   Put the last line in the shell profile, so the binary stays on the PATH.
+   A system wide install is the same download with root:
+
+   ```bash
+   sudo unzip -q /tmp/ngrok.zip -d /usr/local/bin
+   ```
+
+   The token is a credential, so it lives in the configuration of ngrok or
+   in the environment of the operator, and never in this repository:
 
    ```bash
    ngrok config add-authtoken <your token>
    ```
-
-   A free account is enough: https://dashboard.ngrok.com
 
 2. Deploy the application. The agent opens its own tunnel to the workload,
    on port 8080:

@@ -99,6 +99,17 @@ require() {
   if command -v "${program}" >/dev/null 2>&1; then
     return 0
   fi
+  # A tool that is installed but is not on the PATH is a mistake of the
+  # shell and not a missing tool, so it is named as such.
+  local candidate
+  for candidate in "$HOME/.local/bin/${program}" "$HOME/bin/${program}"; do
+    if [ -x "${candidate}" ]; then
+      echo "error: ${program} is installed at ${candidate} but is not on the PATH." >&2
+      echo "       add it with: export PATH=\"$(dirname "${candidate}")\":\$PATH" >&2
+      echo "       and put that line in your shell profile to keep it." >&2
+      exit 1
+    fi
+  done
   echo "error: ${program} is not installed." >&2
   echo "       install it with:" >&2
   for line in "$@"; do
@@ -109,7 +120,10 @@ require() {
 
 require ngrok \
   "Create a free account at https://dashboard.ngrok.com" \
-  "Linux:   curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o /tmp/ngrok.zip && unzip -q /tmp/ngrok.zip -d /usr/local/bin" \
+  "Linux:   curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o /tmp/ngrok.zip" \
+  "         unzip -q /tmp/ngrok.zip -d \$HOME/.local/bin && chmod +x \$HOME/.local/bin/ngrok" \
+  "         export PATH=\"\$HOME/.local/bin:\$PATH\"  (put it in your shell profile to keep it)" \
+  "         or with root: sudo unzip -q /tmp/ngrok.zip -d /usr/local/bin" \
   "macOS:   brew install ngrok" \
   "Windows: winget install ngrok.ngrok"
 

@@ -168,6 +168,30 @@ def test_the_local_address_is_kept_when_the_public_one_does_not_answer(
     assert job["extra"]["live_url_public_verified"] is False
 
 
+def test_the_setup_script_names_a_tool_that_is_not_on_the_path(tmp_path):
+    """A tool that is installed but not on the PATH is named as such."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is not installed")
+    home = tmp_path / "home"
+    binary = home / ".local" / "bin" / "ngrok"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o755)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "setup_ngrok.sh"
+
+    result = subprocess.run(
+        [bash, str(script)],
+        capture_output=True,
+        text=True,
+        env={"PATH": str(tmp_path), "HOME": str(home)},
+    )
+
+    assert result.returncode == 1
+    assert "is installed at" in result.stderr
+    assert "not on the PATH" in result.stderr
+
+
 def test_the_setup_script_refuses_without_ngrok(tmp_path):
     """The script says how to install ngrok and starts nothing."""
     bash = shutil.which("bash")
