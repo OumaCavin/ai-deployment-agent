@@ -854,10 +854,30 @@ would fix it.
 
 **Agent prompts** holds the prompts the advisory model is given. They are
 reviewed code, and they are shown here so a developer sees how the agent is
-told to answer before the agent answers. The model explains a failure and
-nothing else: it never selects a remediation, never writes an artifact and
-never receives a credential. The model is optional, and the agent plans,
-deploys, observes and remediates without it.
+told to answer before the agent answers. The model reviews a plan against
+the rules of the agent and explains a failure, and nothing else: it never
+selects a remediation, never writes an artifact and never receives a
+credential. The model is optional, and the agent plans, deploys, observes
+and remediates without it.
+
+The rules the model reads live in the package, next to the code that
+applies them, so a change of the code and a change of the rules travel
+together:
+
+| Document | What it holds |
+| --- | --- |
+| `src/deploy_agent/knowledge/SKILL.md` | the procedure, from a repository to a container image, a pipeline and manifests |
+| `src/deploy_agent/knowledge/stack-detection.md` | the facts to read per stack, the base images, the dependency check |
+| `src/deploy_agent/knowledge/artifact-rules.md` | the contract of the container file, the pipeline, the manifests and the build context |
+| `src/deploy_agent/knowledge/verification.md` | the checks, the reproduce comparison and how to prove a deployment |
+
+Ask the model about any plan at any time:
+
+```bash
+deploy-agent guidance --plan plan.json
+```
+
+The answer is advisory: it changes no artifact, no finding and no cluster.
 
 The [runbook](docs/RUNBOOK.md#the-four-panels) lists every field of the four
 panels, why the agent needs it, and a sample value for every one of them,

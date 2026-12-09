@@ -586,11 +586,45 @@ the same.
 | --- | --- | --- | --- |
 | troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent | "You are a Kubernetes troubleshooting assistant. Explain the failure in plain language for a developer." |
 | connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else | "You are a connectivity probe for a deployment agent. You receive no repository content and no logs." |
+| guidance | reviews a plan against the rules of the agent and names what would break it | the detected facts, the findings and the names of the artifacts, as data; the rules themselves are the system prompt | "You are the advisory reviewer of a zero-touch deployment agent." |
 
 Neither prompt selects a remediation, writes a Dockerfile, a pipeline or a
 manifest, or receives a credential. Repository content is untrusted data:
 where it would be sent it is truncated and passed as data instead of as
 instructions.
+
+#### The rules the model reads
+
+The guidance prompt carries the rules of the agent, and they live in the
+package next to the code that applies them:
+
+| Document | What it holds |
+| --- | --- |
+| `src/deploy_agent/knowledge/SKILL.md` | the procedure: how a repository becomes a container image, a pipeline and manifests, and what is checked |
+| `src/deploy_agent/knowledge/stack-detection.md` | the facts to read per stack, the base images they imply, and the dependency check |
+| `src/deploy_agent/knowledge/artifact-rules.md` | the contract of the container file, the pipeline, the manifests and the build context |
+| `src/deploy_agent/knowledge/verification.md` | the checks, the reproduce comparison and how to prove a deployment |
+
+The model reads all four, so what it says about a plan follows the same
+contract the generators write to. Ask it about any plan at any time:
+
+```bash
+deploy-agent guidance --plan plan.json
+```
+
+```text
+The plan follows the rules of the agent.
+
+What would break:
+- The build context carries the environment file of the repository.
+
+What to check:
+- Check that the health route answers before the rollout.
+```
+
+The answer is advisory. It changes no artifact, no finding and no cluster,
+and it travels with the job so a reader sees what the model thought next to
+what the agent did.
 
 #### A worked example
 
@@ -853,6 +887,11 @@ Add `--dry-run` to see every command before anything is executed, and
 
 The model is optional. The agent plans, deploys, observes and remediates
 without it, and every artifact comes from the deterministic templates.
+
+When it is configured, the model reviews every plan against the rules of
+the agent before the deployment runs, and it explains a failure after it.
+Both steps are advisory: the artifacts, the findings and the cluster are
+the ones the reviewed code produced.
 
 To use Azure OpenAI, put these four values in the environment file:
 
