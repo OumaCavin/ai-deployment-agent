@@ -27,6 +27,16 @@ def _dump(document: dict) -> str:
     )
 
 
+def startup_secret_name(service_name: str) -> str:
+    """Return the name of the secret that holds the startup values.
+
+    The values an application reads before it serves belong in a secret
+    of the namespace, and the workload names the secret instead of
+    carrying the values.
+    """
+    return f"{service_name}-values"
+
+
 def render_manifests(
     request: DeploymentRequest,
     stack: StackSpec,
@@ -56,6 +66,24 @@ def render_manifests(
     if request.image_registry:
         image = f"{request.image_registry.rstrip('/')}/{image_repository}:{image_tag}"
 
+    # The values the application reads before it serves come from a
+    # secret of the namespace. The secret is created by the operator, so
+    # the key is optional: a workload that starts without the value
+    # reports the missing value itself, which is clearer than a
+    # workload that never starts.
+    environment = [{"name": "PORT", "value": str(port)}]
+    if stack.startup_values:
+        secret = startup_secret_name(name)
+        environment.extend(
+            {
+                "name": key,
+                "valueFrom": {
+                    "secretKeyRef": {"name": secret, "key": key, "optional": True}
+                },
+            }
+            for key in stack.startup_values
+        )
+
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -76,7 +104,7 @@ def render_manifests(
                             "image": image,
                             "imagePullPolicy": "IfNotPresent",
                             "ports": [{"containerPort": port}],
-                            "env": [{"name": "PORT", "value": str(port)}],
+                            "env": environment,
                             "readinessProbe": {
                                 **probe,
                                 "initialDelaySeconds": 5,

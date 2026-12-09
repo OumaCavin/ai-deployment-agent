@@ -25,7 +25,7 @@ from .config import (
     VMSettings,
 )
 
-from .detection import detect_stack
+from .detection import candidate_roots, detect_stack
 from .diagnosis import (
     build_actions,
     classify,
@@ -36,11 +36,15 @@ from .diagnosis import (
 from .errors import ConfigurationError
 from .ngrok import public_url
 from .generators import (
+    NGINX_CONFIG,
     render_dockerfile,
+    render_dockerignore,
     render_manifests,
+    render_nginx_config,
     render_pipeline,
     render_vm_compose,
     render_vm_script,
+    startup_secret_name,
 )
 from .integrations import (
     AzureDevOpsClient,
@@ -142,6 +146,31 @@ READABLE_FILES = (
     "settings.gradle",
     "settings.gradle.kts",
 )
+
+# The code of a program. The files of an application are read to find the
+# modules it requires and the values it reads at startup, so the detector
+# sees the whole application and not only its manifest.
+SOURCE_SUFFIXES = (
+    ".cjs",
+    ".cs",
+    ".go",
+    ".java",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".py",
+    ".ts",
+    ".tsx",
+)
+
+# The number of source files that are read from one repository. A
+# repository with more of them carries generated code, and the facts the
+# detector needs are in the first ones.
+MAX_SOURCE_FILES = 500
+
+# The length of a file that is read. A generated file carries no fact the
+# detector needs, and reading it costs time on every plan.
+MAX_SOURCE_LENGTH = 200_000
 
 
 def _repository_summary(request: DeploymentRequest, workspace: str = "") -> dict[str, str]:
@@ -280,14 +309,16 @@ class DeploymentAgent:
         never carries a credential.
         """
         request = self._with_default_branch(request, token)
-        files, contents, workspace, branch = self._load_repository(request, token)
+        repository_files, contents, workspace, branch = self._load_repository(
+            request, token
+        )
         if branch and branch != request.repository.branch:
             request = request.model_copy(
                 update={
                     "repository": request.repository.model_copy(update={"branch": branch})
                 }
             )
-        stack = detect_stack(files, contents)
+        stack = detect_stack(repository_files, contents)
         if request.container_port:
             stack.port = request.container_port
 
@@ -297,6 +328,16 @@ class DeploymentAgent:
         service_connections = request.service_connections
 
         dockerfile = render_dockerfile(stack)
+        # The context of the build is the whole repository, so the file
+        # that keeps the credentials out of the image belongs with the
+        # artifacts.
+        files = {".dockerignore": render_dockerignore(stack)}
+        if stack.language == "unknown":
+            # A repository without a runtime serves its files, and the
+            # server of that image listens on 8080 out of the box. The
+            # plan names another port, so the image needs a
+            # configuration that listens on it.
+            files[NGINX_CONFIG] = render_nginx_config(stack.port)
         if request.target == "vm":
             # A virtual machine runs the container directly, so the
             # artifacts of that path are a compose file and the script
@@ -304,10 +345,12 @@ class DeploymentAgent:
             image = self._image_reference(request, image_repository, image_tag)
             manifests = {}
             pipeline_yaml = ""
-            files = {
-                "vm/compose.yaml": render_vm_compose(request, stack, image),
-                "vm/deploy.sh": render_vm_script(request, self._vm_runtime()),
-            }
+            files.update(
+                {
+                    "vm/compose.yaml": render_vm_compose(request, stack, image),
+                    "vm/deploy.sh": render_vm_script(request, self._vm_runtime()),
+                }
+            )
         else:
             manifests = render_manifests(request, stack, image_repository, image_tag)
             pipeline_yaml = render_pipeline(
@@ -318,11 +361,12 @@ class DeploymentAgent:
                 source_endpoint=service_connections.source or "bitbucket-cloud",
                 registry_endpoint=service_connections.registry or "acr-service-connection",
                 cluster_endpoint=service_connections.cluster or "kubernetes-service-connection",
+                manifests=sorted(manifests),
             )
-            files = {}
 
         artifacts = self._artifacts(dockerfile, pipeline_yaml, manifests, files)
         findings = self._validate(artifacts, request, stack)
+        findings.extend(self._context_findings(repository_files))
 
         plan = DeploymentPlan(
             id=plan_id,
@@ -754,6 +798,17 @@ class DeploymentAgent:
         source_root = self._local_source_root(plan, token)
         dockerfile = source_root / "Dockerfile.agent"
         dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
+        # The context of the build is the source folder, so the file that
+        # keeps the credentials out of the image sits beside the
+        # container file. Docker reads the file that is named after the
+        # container file first.
+        ignore = source_root / "Dockerfile.agent.dockerignore"
+        ignore.write_text(
+            plan.artifacts.files.get(".dockerignore", ""), encoding="utf-8"
+        )
+        nginx = plan.artifacts.files.get(NGINX_CONFIG, "")
+        if nginx:
+            (source_root / NGINX_CONFIG).write_text(nginx, encoding="utf-8")
         work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-local-"))
         self.publish(plan, work_dir)
         manifests = work_dir / "k8s"
@@ -822,8 +877,11 @@ class DeploymentAgent:
                 # over and the reason is reported instead.
                 live_url = ""
         # The model reviews the plan against the rules of the agent, and
-        # its answer is advisory: it changes nothing that is deployed.
-        advice = self.guidance(plan) if healthy and not dry_run else ""
+        # its answer is advisory: it changes nothing that is deployed. A
+        # failed deployment is reviewed as well, because the plan is
+        # what the deployment was built from, and the review says what
+        # it missed.
+        advice = self.guidance(plan) if not dry_run else ""
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -1362,7 +1420,7 @@ class DeploymentAgent:
                 for path in root.rglob("*")
                 if path.is_file() and ".git" not in path.parts
             ]
-            contents = self._read_contents(root, files)
+            contents = self._read_contents(root, files, candidate_roots(files))
             return files, contents, None, ""
 
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
@@ -1372,7 +1430,7 @@ class DeploymentAgent:
             for path in root.rglob("*")
             if path.is_file() and ".git" not in path.parts
         ]
-        contents = self._read_contents(root, files)
+        contents = self._read_contents(root, files, candidate_roots(files))
         branch = ""
         if not request.repository.branch:
             # The clone followed the default branch of the remote, so the
@@ -1380,21 +1438,64 @@ class DeploymentAgent:
             branch = git.branch_of(root)
         return files, contents, workspace, branch
 
-    def _read_contents(self, root: Path, files: Sequence[str]) -> dict[str, str]:
+    def _read_contents(
+        self,
+        root: Path,
+        files: Sequence[str],
+        app_roots: Sequence[str] = (),
+    ) -> dict[str, str]:
+        """Return the content of the files the detector reads.
+
+        The manifest of an application is always read, and so is the code
+        of the applications the repository holds: the modules the source
+        requires and the values it reads at startup are found there.
+        """
         contents: dict[str, str] = {}
+        prefixes = tuple(f"{candidate.lower()}/" for candidate in app_roots if candidate)
+        read = 0
         for relative in files:
             name = relative.split("/")[-1]
-            if (
-                name.lower() not in READABLE_FILES
-                and not name.endswith((".csproj", ".fsproj"))
-            ):
+            lowered = relative.lower()
+            in_app = any(lowered.startswith(prefix) for prefix in prefixes)
+            known = name.lower() in READABLE_FILES or name.endswith(
+                (".csproj", ".fsproj")
+            )
+            source = in_app and name.lower().endswith(SOURCE_SUFFIXES)
+            if not known and not source:
                 continue
+            if source:
+                read += 1
+                if read > MAX_SOURCE_FILES:
+                    break
             path = root / relative
             try:
-                contents[relative] = sanitise_for_model(path.read_text(encoding="utf-8", errors="ignore"))
+                text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
+            if len(text) > MAX_SOURCE_LENGTH:
+                continue
+            contents[relative] = sanitise_for_model(text)
         return contents
+
+    def _context_findings(self, files: Sequence[str]) -> list[str]:
+        """Report the environment files that the repository carries.
+
+        The build context excludes them, so a credential in one of them
+        never reaches a layer of the image. The values they hold are the
+        ones the application reads at startup, and they belong in a
+        secret of the namespace.
+        """
+        carried = [
+            path for path in files if path.split("/")[-1].startswith(".env")
+        ]
+        if not carried:
+            return []
+        return [
+            "the repository carries "
+            + ", ".join(carried[:4])
+            + "; the build context excludes them, so the credentials in them"
+            " never reach the image"
+        ]
 
     def _validate(self, artifacts: Any, request: DeploymentRequest, stack: Any) -> list[str]:
         import yaml
@@ -1435,6 +1536,25 @@ class DeploymentAgent:
             findings.append(
                 f"the source requires {module!r}, which the manifest does not"
                 " declare; the container will not start"
+            )
+        if stack.app_root:
+            findings.append(
+                f"the application is in {stack.app_root}/, so the image builds"
+                " that folder of the repository"
+            )
+        if stack.other_apps:
+            findings.append(
+                "the repository holds another application in "
+                + ", ".join(f"{other}/" for other in stack.other_apps)
+                + f", and this plan deploys {stack.app_root}/"
+            )
+        if stack.startup_values:
+            findings.append(
+                "the application reads "
+                + ", ".join(stack.startup_values)
+                + " before it serves, so they belong in a secret named "
+                + f"{startup_secret_name(request.service_name)} in the namespace"
+                f" {request.namespace}"
             )
         if not stack.health_path:
             findings.append(

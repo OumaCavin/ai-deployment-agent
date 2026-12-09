@@ -8,6 +8,8 @@ publishes the definition before it creates the pipeline.
 
 from __future__ import annotations
 
+from typing import Sequence
+
 from ..integrations.bitbucket import parse_repository_reference
 from ..models import DeploymentRequest, StackSpec
 from ..repositories import parse_repository_url
@@ -56,7 +58,9 @@ stages:
       persistCredentials: false
     - script: |
         set -euo pipefail
-        find source -mindepth 1 -maxdepth 1 ! -name '.git' -exec cp -R {} workspace/ \;
+        find source -mindepth 1 -maxdepth 1 ! -name '.git' \
+          ! -name '.dockerignore' ! -name 'deploy-agent.nginx.conf' \
+          -exec cp -R {} workspace/ \;
       displayName: Stage application source beside generated Dockerfile
       workingDirectory: $(Build.SourcesDirectory)
     - task: Docker@2
@@ -94,9 +98,7 @@ stages:
         connectionType: kubernetesServiceConnection
         kubernetesServiceConnection: $(kubernetesServiceConnection)
         manifests: |
-          workspace/k8s/deployment.yaml
-          workspace/k8s/service.yaml
-          workspace/k8s/ingress.yaml
+__MANIFESTS__
         namespace: $(namespace)
         forceUpdate: true
 """
@@ -114,6 +116,7 @@ _PLACEHOLDERS = {
     "__NAMESPACE__": "namespace",
     "__ENVIRONMENT__": "environment",
     "__IMAGE_TAG__": "image_tag",
+    "__MANIFESTS__": "manifests",
 }
 
 
@@ -125,8 +128,14 @@ def render_pipeline(
     source_endpoint: str,
     registry_endpoint: str,
     cluster_endpoint: str,
+    manifests: Sequence[str] = (),
 ) -> str:
-    """Render the Azure Pipelines YAML for one deployment."""
+    """Render the Azure Pipelines YAML for one deployment.
+
+    The deploy stage applies the manifests the plan holds, so a plan
+    without an ingress does not ask the cluster for a file that was
+    never written.
+    """
     source_repo = request.repository.url
     source_type = "bitbucket"
     if request.repository.provider == "bitbucket":
@@ -150,6 +159,9 @@ def render_pipeline(
         "namespace": request.namespace,
         "environment": request.target_environment,
         "image_tag": image_tag,
+        "manifests": "\n".join(
+            f"          workspace/{name}" for name in manifests
+        ),
     }
 
     rendered = _TEMPLATE

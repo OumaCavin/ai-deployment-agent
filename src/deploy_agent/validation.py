@@ -53,6 +53,8 @@ _KNOWN_COMMANDS = {
     "apt-get",
     "useradd",
     "groupadd",
+    "chown",
+    "printf",
 }
 
 # A leading environment assignment, for example CGO_ENABLED=0.

@@ -137,3 +137,37 @@ def test_the_observation_keeps_the_local_url(monkeypatch, tmp_path, capsys):
 
     observed = json.loads(job_path.read_text(encoding="utf-8"))
     assert observed["live_url"].startswith("http://localhost:")
+
+
+def test_a_failed_deployment_is_reviewed_by_the_model(monkeypatch, tmp_path, capsys):
+    """The plan behind a failed deployment is reviewed as well.
+
+    The review is what a reader wants when a deployment fails: the plan
+    is what the deployment was built from, so the review says what it
+    missed.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEPLOY_AGENT_ENV_FILE", str(tmp_path / "missing.env"))
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeKubernetes)
+    _failing_rollout(monkeypatch)
+    reviewed: list[str] = []
+
+    def fake_guidance(self, plan):
+        reviewed.append(plan.id)
+        return "the plan misses a value the application reads at startup"
+
+    monkeypatch.setattr(
+        "deploy_agent.orchestrator.DeploymentAgent.guidance", fake_guidance
+    )
+    plan_path = _plan(tmp_path, monkeypatch)
+    job_path = tmp_path / "job.json"
+    capsys.readouterr()
+
+    main(
+        ["local-deploy", "--plan", plan_path, "--cluster", "kind-deploy-agent", "--output", str(job_path)]
+    )
+
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert job["status"] == "failed"
+    assert reviewed, "the plan of a failed deployment was not reviewed"
+    assert job["extra"]["guidance"] == "the plan misses a value the application reads at startup"

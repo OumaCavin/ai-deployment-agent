@@ -52,6 +52,15 @@ class StackSpec(BaseModel):
     health_path: str = ""
     # The modules the source requires but the manifest does not declare.
     missing_dependencies: list[str] = Field(default_factory=list)
+    # The directory of the repository that holds the application. It is
+    # empty when the application sits at the root of the repository.
+    app_root: str = ""
+    # The other applications the repository holds. The plan deploys one
+    # of them, and the others are named so a reviewer sees the choice.
+    other_apps: list[str] = Field(default_factory=list)
+    # The values the application reads from its environment before it
+    # serves. They belong in a secret of the namespace.
+    startup_values: list[str] = Field(default_factory=list)
 
 
 class RepositoryRef(BaseModel):
@@ -114,7 +123,12 @@ class DeploymentRequest(BaseModel):
 # The paths the agent writes into the workspace repository. A file of one
 # of these paths that a plan does not hold is a leftover of an earlier
 # publication.
-GENERATED_FILES = ("Dockerfile", "azure-pipelines.yaml")
+GENERATED_FILES = (
+    "Dockerfile",
+    "azure-pipelines.yaml",
+    ".dockerignore",
+    "deploy-agent.nginx.conf",
+)
 GENERATED_DIRECTORIES = ("k8s/", "vm/")
 
 

@@ -149,6 +149,210 @@ _PYTHON_ENTRY_FILES = (
 )
 
 
+# The manifests that mark the directory of an application. A repository
+# that holds its application in a folder of its own is a monorepo, and a
+# detector that only reads the root of the repository finds nothing in it.
+_APP_MANIFESTS = (
+    "package.json",
+    "pipfile",
+    "poetry.lock",
+    "pyproject.toml",
+    "requirements.txt",
+    "setup.py",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "go.mod",
+)
+
+# The frameworks that answer a request. A manifest that declares one of
+# them holds an application and not a library.
+_SERVER_FRAMEWORKS = (
+    "express",
+    "fastify",
+    "koa",
+    "hapi",
+    "echo",
+    "fiber",
+    "gin",
+    "gin-gonic",
+    "@nestjs/core",
+    "next",
+    "nuxt",
+    "fastapi",
+    "flask",
+    "django",
+)
+
+# The call that binds a port. The application that binds one is a
+# service, and a service is what a deployment runs.
+_LISTEN = re.compile(
+    r"\.listen\s*\(|\.ListenAndServe\s*\(|uvicorn\.run\s*\(|createServer\s*\("
+    r"|application\.run\s*\(|app\.run\s*\("
+)
+
+# The files that hold the entry point of a service, whatever its language.
+_ENTRY_NAMES = (
+    "app.py",
+    "main.py",
+    "server.py",
+    "main.go",
+    "program.cs",
+    "app.js",
+    "index.js",
+    "main.js",
+    "server.js",
+)
+
+# The code of a program, in the languages the detector reads.
+_CODE_SUFFIXES = (
+    ".cjs",
+    ".cs",
+    ".go",
+    ".java",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".py",
+    ".ts",
+    ".tsx",
+)
+
+# The values a program reads from its environment.
+_ENV_READ = re.compile(
+    r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)"
+    r"|process\.env\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]"
+    r"|os\.environ\.get\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
+    r"|os\.environ\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]"
+    r"|os\.getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
+)
+
+# The values the agent supplies itself, so they never belong in a secret.
+_AGENT_VALUES = frozenset({"PORT", "NODE_ENV"})
+
+# How deep into a repository an application may live. A folder of a
+# folder is still an application, a path of a path is a project of a
+# project and the detector does not guess that far.
+_MAX_APP_DEPTH = 2
+
+
+def candidate_roots(files: Sequence[str]) -> list[str]:
+    """Return the directories of a repository that hold an application.
+
+    A repository that keeps its application in a folder of its own is a
+    monorepo, and the folders are named here so the detector looks into
+    them instead of reporting that the repository holds no runtime.
+    """
+    roots: set[str] = set()
+    for path in files:
+        lowered = path.lower()
+        name = lowered.rsplit("/", 1)[-1]
+        if name in _APP_MANIFESTS or name.endswith((".csproj", ".fsproj")):
+            directory = lowered.rsplit("/", 1)[0] if "/" in lowered else ""
+            if directory.count("/") <= _MAX_APP_DEPTH:
+                roots.add(directory)
+    return sorted(roots)
+
+
+def scope_repository(
+    files: Sequence[str], contents: Mapping[str, str], root: str
+) -> tuple[list[str], dict[str, str]]:
+    """Return the files and the contents of one application of a repository."""
+    if not root:
+        return list(files), dict(contents)
+    prefix = f"{root}/"
+    lowered = prefix.lower()
+
+    def inside(path: str) -> bool:
+        return path.lower().startswith(lowered)
+
+    scoped_files = [path[len(prefix):] for path in files if inside(path)]
+    scoped_contents = {
+        key[len(prefix):]: value for key, value in contents.items() if inside(key)
+    }
+    return scoped_files, scoped_contents
+
+
+def _serves_a_port(contents: Mapping[str, str]) -> bool:
+    """Whether the code of an application binds a port."""
+    for name, text in sorted(contents.items()):
+        if not name.endswith(_CODE_SUFFIXES):
+            continue
+        if _LISTEN.search(text or ""):
+            return True
+    return False
+
+
+def _root_score(root: str, files: Sequence[str], contents: Mapping[str, str]) -> int:
+    """Return how much an application of a folder looks like a service."""
+    scoped_files, scoped_contents = scope_repository(files, contents, root)
+    score = 0
+    package = _read_json(scoped_contents, "package.json")
+    dependencies = {
+        **package.get("dependencies", {}),
+        **package.get("devDependencies", {}),
+    }
+    if any(name in dependencies for name in _SERVER_FRAMEWORKS):
+        score += 2
+    scripts = package.get("scripts") or {}
+    if scripts.get("start"):
+        score += 1
+    if scripts.get("build"):
+        score += 1
+    if _serves_a_port(scoped_contents):
+        score += 3
+    names = {path.lower().rsplit("/", 1)[-1] for path in scoped_files}
+    if names & set(_ENTRY_NAMES):
+        score += 1
+    return score
+
+
+def detect_app_root(
+    files: Sequence[str], contents: Mapping[str, str]
+) -> tuple[str, list[str]]:
+    """Return the directory that holds the application and the other ones.
+
+    A repository that holds several applications deploys one of them, and
+    the choice is made by the evidence: the application that serves a
+    request is the one a deployment runs. The folders that were not
+    chosen are returned with it, so the plan can name them.
+    """
+    candidates = candidate_roots(files)
+    if not candidates:
+        return "", []
+    if "" in candidates:
+        # A manifest at the root of the repository is the application of
+        # the repository, and a folder beside it holds a part of it.
+        return "", [root for root in candidates if root]
+    ranked = sorted(
+        candidates,
+        key=lambda root: (
+            -_root_score(root, files, contents),
+            root.count("/"),
+            root,
+        ),
+    )
+    chosen = ranked[0]
+    return chosen, [root for root in sorted(candidates) if root != chosen]
+
+
+def detect_startup_values(contents: Mapping[str, str]) -> list[str]:
+    """Return the values an application reads from its environment.
+
+    A value the application reads before it serves belongs in a secret of
+    the namespace, and the agent cannot invent a value, so the plan names
+    it instead of writing one into an artifact.
+    """
+    values: set[str] = set()
+    for name, text in sorted(contents.items()):
+        if not name.endswith(_CODE_SUFFIXES):
+            continue
+        for match in _ENV_READ.finditer(text or ""):
+            value = next((group for group in match.groups() if group), "")
+            if value and value not in _AGENT_VALUES:
+                values.add(value)
+    return sorted(values)
+
 def _node_install_command(package_manager: str, has_lockfile: bool) -> str:
     """Return the install command that matches the package manager.
 
@@ -295,19 +499,30 @@ def detect_missing_dependencies(
     return sorted(required - declared)
 
 
-def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None) -> StackSpec:
+def _detect_stack(
+    files: Sequence[str],
+    contents: Mapping[str, str] | None = None,
+    root: str = "",
+) -> StackSpec:
     """Detect the application stack from a repository file listing.
 
     The detector never executes repository content and never treats a file as
     an instruction source; file names and well-known manifest keys are the only
     inputs that influence the outcome.
+
+    The files are the ones of one application and the root is the folder
+    of the repository that holds it. The evidence names the files as the
+    repository carries them, so a reviewer can open them.
     """
     contents = contents or {}
     names = [path.lower() for path in files]
-    joined = "\n".join(names)
+
+    def label(name: str) -> str:
+        """Return the path of a file as the repository carries it."""
+        return f"{root}/{name}" if root else name
 
     if any(name.endswith(".csproj") or name.endswith(".fsproj") for name in names):
-        evidence = [name for name in names if name.endswith((".csproj", ".fsproj"))][:3] or ["*.csproj"]
+        evidence = [label(name) for name in names if name.endswith((".csproj", ".fsproj"))][:3] or ["*.csproj"]
         # The assembly that the publish step produces carries the name of
         # the project file, so the image starts the assembly of the
         # project and not an assembly that no project builds. The name
@@ -352,12 +567,14 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
         package_manager = (
             "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
         )
-        evidence = ["package.json"]
+        evidence = [label("package.json")]
         lockfile = _NODE_LOCKFILES[package_manager]
         has_lockfile = lockfile in names
         if has_lockfile:
-            evidence.append(lockfile)
-        manifest_files = ["package.json"] + ([lockfile] if has_lockfile else [])
+            evidence.append(label(lockfile))
+        manifest_files = [label("package.json")] + (
+            [label(lockfile)] if has_lockfile else []
+        )
         install_command = _node_install_command(package_manager, has_lockfile)
         has_build_script = "build" in package.get("scripts", {})
         build_stage_command = _NODE_BUILD_COMMANDS[package_manager] if has_build_script else ""
@@ -412,10 +629,10 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
             start_command=_python_start_command(framework, names),
             base_image=f"python:{python_version}-slim",
             runtime_note=python_note,
-            evidence=[marker],
+            evidence=[label(marker)],
             confidence="high",
             install_command=install_command,
-            manifest_files=[marker],
+            manifest_files=[label(marker)],
         )
 
     if "pom.xml" in names:
@@ -431,11 +648,11 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
             start_command=f"java -jar target/{artifact}.jar" if artifact else "",
             base_image=f"eclipse-temurin:{java_version}-jdk",
             runtime_note=java_note,
-            evidence=["pom.xml"],
+            evidence=[label("pom.xml")],
             confidence="high",
             install_command="mvn -B dependency:go-offline",
             build_stage_command="mvn -B package -DskipTests",
-            manifest_files=["pom.xml"],
+            manifest_files=[label("pom.xml")],
         )
 
     if "build.gradle" in names or "build.gradle.kts" in names:
@@ -451,10 +668,10 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
             start_command=f"java -jar build/libs/{project}.jar" if project else "",
             base_image=f"eclipse-temurin:{java_version}-jdk",
             runtime_note=java_note,
-            evidence=["build.gradle"],
+            evidence=[label("build.gradle")],
             confidence="high",
             build_stage_command="./gradlew build -x test",
-            manifest_files=["build.gradle"],
+            manifest_files=[label("build.gradle")],
         )
 
     if "go.mod" in names:
@@ -469,11 +686,12 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
             start_command="/app/server",
             base_image=f"golang:{go_version}",
             runtime_note=go_note,
-            evidence=["go.mod"],
+            evidence=[label("go.mod")],
             confidence="high",
             install_command="go mod download",
             build_stage_command="CGO_ENABLED=0 GOOS=linux go build -o /app/server ./...",
-            manifest_files=["go.mod"] + (["go.sum"] if "go.sum" in names else []),
+            manifest_files=[label("go.mod")]
+            + ([label("go.sum")] if "go.sum" in names else []),
         )
 
     # A repository without a manifest still has a language. A python
@@ -496,7 +714,7 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
             build_command="",
             start_command=f"python {entry}",
             base_image="python:3.11-slim",
-            evidence=scripts[:3],
+            evidence=[label(script) for script in scripts[:3]],
             confidence="medium",
             install_command="",
         )
@@ -507,7 +725,7 @@ def _detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = Non
         # A repository without a runtime serves its files, and the
         # server listens on the port the image exposes.
         port=detect_port(contents) or 8080,
-        evidence=[joined[:200]] if joined else ["empty tree"],
+        evidence=[label(path) for path in files[:6]] or ["empty tree"],
         confidence="low",
     )
 
@@ -518,10 +736,16 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
     The detector never executes repository content and never treats a file as
     an instruction source; file names and well-known manifest keys are the only
     inputs that influence the outcome.
+
+    A repository may hold its application in a folder of its own. The
+    folder is found first and the detection runs on that folder alone,
+    so the plan describes the application and not the folders beside it.
     """
     contents = contents or {}
-    stack = _detect_stack(files, contents)
-    path = detect_health_path(contents)
+    root, others = detect_app_root(files, contents)
+    scoped_files, scoped_contents = scope_repository(files, contents, root)
+    stack = _detect_stack(scoped_files, scoped_contents, root)
+    path = detect_health_path(scoped_contents)
     if path and not stack.health_path:
         stack = stack.model_copy(
             update={
@@ -529,6 +753,15 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
                 "evidence": list(stack.evidence) + [f"health route {path}"],
             }
         )
+    stack = stack.model_copy(
+        update={
+            "app_root": root,
+            "other_apps": others,
+            "startup_values": detect_startup_values(scoped_contents),
+            "evidence": list(stack.evidence)
+            + ([f"the application is in {root}/"] if root else []),
+        }
+    )
     return stack
 
 
