@@ -112,6 +112,25 @@ def test_run_steps_ignores_a_failure_when_the_step_allows_it():
     assert transcript[0]["returncode"] == 1
 
 
+def test_the_setup_script_prints_the_next_steps():
+    """The operator reads what to do next in the script, not in the docs."""
+    script = (
+        Path(__file__).resolve().parents[1] / "scripts" / "setup_local_registry.sh"
+    ).read_text(encoding="utf-8")
+
+    for command in (
+        "deploy-agent plan",
+        "deploy-agent local-deploy",
+        "deploy-agent observe",
+        "deploy-agent verify",
+        "deploy-agent guidance",
+        "deploy-agent public-url",
+        "deploy-agent serve",
+        "deploy-agent doctor",
+    ):
+        assert command in script
+
+
 def test_run_steps_reports_a_missing_binary():
     def runner(command, **kwargs):
         raise FileNotFoundError("docker")

@@ -148,6 +148,8 @@ if pid="$(tunnel_pid)"; then
     echo
     echo "    ${address}"
     echo
+    echo "Read the address at any time with: deploy-agent public-url"
+    echo
     echo "Stop it with: ./scripts/setup_ngrok.sh --stop"
     exit 0
   fi
@@ -184,6 +186,8 @@ echo
 echo "The application is reachable at:"
 echo
 echo "    ${address}"
+echo
+echo "Read the address at any time with: deploy-agent public-url"
 echo
 echo "The tunnel forwards the port of the agent, so it answers only while the"
 echo "deployment does. Stop it with: ./scripts/setup_ngrok.sh --stop"

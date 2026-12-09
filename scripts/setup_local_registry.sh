@@ -119,12 +119,86 @@ docker network connect kind "${REGISTRY_NAME}" 2>/dev/null || true
 echo
 echo "The registry answers on localhost:${REGISTRY_PORT}."
 echo
-echo "Plan and deploy against it:"
+echo "What to do next, in order."
 echo
-echo "    deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world \\"
-echo "      --target local \\"
-echo "      --service hello-world --namespace apps --image-repository helloworld \\"
-echo "      --registry localhost:${REGISTRY_PORT} --registry-endpoint local-registry \\"
-echo "      --output plan.json"
-echo
-echo "    deploy-agent local-deploy --plan plan.json --cluster ${CLUSTER_NAME}"
+cat <<STEPS
+
+1. Put the path in the environment file, so nothing has to be repeated on
+   the command line and the portal knows the cluster. The file is .env next
+   to the agent and is never committed:
+
+       DEPLOY_AGENT_LOCAL_CLUSTER=${CLUSTER_NAME}
+       DEPLOY_AGENT_LOCAL_NAMESPACE=apps
+       DEPLOY_AGENT_LOCAL_REGISTRY=localhost:${REGISTRY_PORT}
+
+2. Plan the deployment. The name of the workload comes from the name of the
+   repository and the namespace from the path, so only the address of the
+   repository is needed. State --service, --namespace or --image-repository
+   when the application needs another name.
+
+       deploy-agent plan --repo https://bitbucket.org/oumacavin/hello-world --target local --registry localhost:${REGISTRY_PORT} --output plan.json
+
+   Read the findings of the plan before you deploy. They name what the
+   repository is missing, such as a module the manifest does not declare,
+   and that is a fault of the application that no image can repair.
+
+3. Deploy it. The agent builds the image, pushes it to the registry,
+   applies the manifests, opens the tunnel and waits for the application to
+   answer:
+
+       deploy-agent local-deploy --plan plan.json --cluster ${CLUSTER_NAME} --output job.json
+
+   It ends with the address that works and the command that stops the
+   tunnel:
+
+       The application answers at http://localhost:8080
+       the tunnel that carries it runs until you stop it: kill 4321
+
+4. Read the workload. This is where a failed deployment explains itself:
+   the state of the pods, the events, the logs of the container and the
+   actions that would fix it.
+
+       deploy-agent observe --job job.json --plan plan.json --output job.json
+
+5. Verify the deployment: the workload answers on the address and the
+   artifacts pass the practices of the platform.
+
+       deploy-agent verify --plan plan.json --url http://localhost:8080/
+
+6. Give it a public address, so somebody without access to this machine can
+   open it. This needs ngrok, once, and it needs no root:
+
+       curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o /tmp/ngrok.zip
+       unzip -q /tmp/ngrok.zip -d "\$HOME/.local/bin" && chmod +x "\$HOME/.local/bin/ngrok"
+       export PATH="\$HOME/.local/bin:\$PATH"
+
+   A free account is enough at https://dashboard.ngrok.com, and the token
+   belongs to the configuration of ngrok, never to this repository:
+
+       ngrok config add-authtoken <your token>
+
+   Then open the tunnel and read the address it publishes:
+
+       ./scripts/setup_ngrok.sh
+       deploy-agent public-url
+
+   Stop the tunnel when it is not needed any more:
+
+       ./scripts/setup_ngrok.sh --stop
+
+7. Ask the advisory model what the plan misses. It reads the rules of the
+   agent and reviews the plan against them. This needs the four Azure
+   OpenAI values in the environment file, and the answer changes nothing
+   that is deployed:
+
+       deploy-agent guidance --plan plan.json
+
+8. Or drive the same thing from the browser, where the plan, the findings
+   and the prompts of the agent are panels:
+
+       deploy-agent serve --host 127.0.0.1 --port 8000
+
+When something is wrong, this says what the agent found:
+
+       deploy-agent doctor
+STEPS
