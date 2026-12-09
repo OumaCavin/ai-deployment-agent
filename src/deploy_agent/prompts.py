@@ -8,6 +8,8 @@ never a surprise.
 
 from __future__ import annotations
 
+from .guidance import DOCUMENTS, system_prompt as guidance_system_prompt
+
 # The prompt that explains a failure to a developer and names the change
 # that would fix it.
 TROUBLESHOOTING_SYSTEM = (
@@ -30,6 +32,19 @@ CONNECTIVITY_SYSTEM = (
 # The instruction that follows the connectivity prompt.
 CONNECTIVITY_INSTRUCTION = 'Reply with {"status": "ok"} and nothing else.'
 
+# The prompt of the guidance step. It carries the rules of the agent,
+# which live in the package next to the code that applies them, so the model
+# reviews a plan against the same contract the generators write to.
+GUIDANCE_SYSTEM = guidance_system_prompt()
+
+# The instruction that follows the guidance prompt.
+GUIDANCE_INSTRUCTION = (
+    "Review the plan against the rules and answer with three things: what the"
+    " plan misses, what would break the deployment, and what to check before"
+    " the deployment runs. Name the file and the rule behind every point, and"
+    " do not change the classification of a finding."
+)
+
 # Every prompt of the agent, with the place that uses it.
 PROMPTS = {
     "troubleshooting": {
@@ -43,6 +58,13 @@ PROMPTS = {
         "system": CONNECTIVITY_SYSTEM,
         "instruction": CONNECTIVITY_INSTRUCTION,
         "used_by": "deploy_agent.cli:_model_check",
+    },
+    "guidance": {
+        "purpose": "review a plan against the rules of the agent",
+        "system": GUIDANCE_SYSTEM,
+        "instruction": GUIDANCE_INSTRUCTION,
+        "used_by": "deploy_agent.orchestrator:DeploymentAgent.guidance",
+        "documents": ", ".join(DOCUMENTS),
     },
 }
 

@@ -25,6 +25,11 @@ deploy-agent = "deploy_agent.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# The rule documents the advisory model reads, and the files of the portal,
+# travel with the package: the agent reads them from the installed source.
+deploy_agent = ["knowledge/*.md", "portal/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

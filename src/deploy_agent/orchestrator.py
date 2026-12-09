@@ -58,7 +58,12 @@ from .repositories import (
     RepositoryReference,
     parse_repository_url,
 )
-from .prompts import TROUBLESHOOTING_INSTRUCTION, TROUBLESHOOTING_SYSTEM
+from .prompts import (
+    GUIDANCE_INSTRUCTION,
+    GUIDANCE_SYSTEM,
+    TROUBLESHOOTING_INSTRUCTION,
+    TROUBLESHOOTING_SYSTEM,
+)
 from .models import (
     DeploymentJob,
     DeploymentPlan,
@@ -69,6 +74,31 @@ from .models import (
     utc_now,
 )
 from .security import AuditLog, assert_allowed_remediation, sanitise_for_model
+
+
+def _format_guidance(result: dict[str, Any]) -> str:
+    """Return the advice of the model as the text a reader reads.
+
+    The model answers with an object, and the advice is shown next to the
+    job, so it is written as short lines under the two questions the
+    prompt asked.
+    """
+    lines: list[str] = []
+    summary = str(result.get("summary", "")).strip()
+    if summary:
+        lines.append(summary)
+    for key, title in (("risks", "What would break"), ("checks", "What to check")):
+        items = result.get(key)
+        if not isinstance(items, list):
+            continue
+        values = [str(item).strip() for item in items if str(item).strip()]
+        if not values:
+            continue
+        if lines:
+            lines.append("")
+        lines.append(f"{title}:")
+        lines.extend(f"- {value}" for value in values)
+    return "\n".join(lines)[:2000]
 
 
 def _without_namespace(arguments: Sequence[str]) -> list[str]:
@@ -314,6 +344,46 @@ class DeploymentAgent:
         self._cleanup(workspace)
         return plan
 
+    def guidance(self, plan: DeploymentPlan) -> str:
+        """Ask the model what the plan misses, according to the rules.
+
+        The model reads the rules of the agent, which live in the package
+        next to the code that applies them, so its review follows the same
+        contract the generators write to. The answer is advisory: it never
+        changes the artifacts, the findings or the cluster. It travels with
+        the job, so a reader sees what the model thought next to what the
+        agent did.
+        """
+        if not self._llm.available:
+            return ""
+        payload = {
+            "plan_id": plan.id,
+            "stack": plan.stack.model_dump(),
+            "findings": list(plan.findings),
+            "artifacts": sorted(plan.artifacts.as_file_map()),
+            "repository": {
+                "provider": plan.request.repository.provider,
+                "url": plan.request.repository.url,
+                "branch": plan.request.repository.branch,
+            },
+            "request": {
+                "target": plan.request.target,
+                "service_name": plan.request.service_name,
+                "namespace": plan.request.namespace,
+                "image_repository": plan.request.image_repository,
+                "image_registry": plan.request.image_registry,
+                "live_url_host": plan.request.live_url_host,
+            },
+        }
+        result = self._llm.complete_json(
+            system=GUIDANCE_SYSTEM,
+            payload=payload,
+            instruction=GUIDANCE_INSTRUCTION,
+        )
+        if not result:
+            return ""
+        return _format_guidance(result)
+
     def publish(
         self, plan: DeploymentPlan, destination: Path, folder: str = ""
     ) -> Path:
@@ -406,6 +476,10 @@ class DeploymentAgent:
         )
         run_id = int(run.get("id", 0))
 
+        # The model reviews the plan against the rules of the agent, and
+        # its answer is advisory: the pipeline and the manifests are the
+        # ones the generators wrote.
+        advice = self.guidance(plan)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -417,6 +491,7 @@ class DeploymentAgent:
             extra={
                 "mode": "cloud",
                 "target": "cloud",
+                "guidance": advice,
                 "context": self._settings.cloud.context,
                 "kubeconfig": self._settings.cloud.kubeconfig or "",
                 "namespace": plan.request.namespace,
@@ -746,6 +821,9 @@ class DeploymentAgent:
                 # deployment may answer there, so the address is not handed
                 # over and the reason is reported instead.
                 live_url = ""
+        # The model reviews the plan against the rules of the agent, and
+        # its answer is advisory: it changes nothing that is deployed.
+        advice = self.guidance(plan) if healthy and not dry_run else ""
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -773,6 +851,7 @@ class DeploymentAgent:
                 "steps": transcript,
                 "failures": failures,
                 "live_url_verified": verified,
+                "guidance": advice,
                 "live_url_local": local_url,
                 "live_url_public": public,
                 "live_url_public_verified": public_verified,

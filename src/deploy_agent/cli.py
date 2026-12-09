@@ -493,6 +493,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(model_check)
 
+    guidance = sub.add_parser(
+        "guidance",
+        help="ask the advisory model what a plan misses, according to the rules",
+    )
+    guidance.add_argument("--plan", required=True, help="plan file the review is about")
+    guidance.add_argument("--output", default="", help="write the advice to this file")
+    _add_env_file_option(guidance)
+
     public = sub.add_parser(
         "public-url",
         help="print the public address of the local workload, when a tunnel carries it",
@@ -1600,6 +1608,27 @@ def _dispatch(
         _save_json(args.output, job.model_dump())
         print(json.dumps(job.model_dump(), indent=2))
         return 1 if job.status == "failed" else 0
+
+    if args.command == "guidance":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        advice = agent.guidance(plan)
+        if not advice:
+            print(
+                "the advisory model did not answer, or it is not configured",
+                file=sys.stderr,
+            )
+            print(
+                "hint: set the endpoint and the key in the environment file, then"
+                " run 'deploy-agent model-check'",
+                file=sys.stderr,
+            )
+            return 1
+        print(advice)
+        if args.output:
+            _save_json(args.output, {"plan_id": plan.id, "guidance": advice})
+        return 0
 
     if args.command == "public-url":
         port = args.local_port or settings.local.port

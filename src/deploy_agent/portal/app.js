@@ -71,6 +71,14 @@ function describeJob(job) {
     );
     lines.push("");
   }
+  if (extra.guidance) {
+    // The model reviews the plan against the rules of the agent. Its
+    // answer is advisory and changes nothing that was deployed.
+    lines.push("the advisory model reviewed the plan:");
+    lines.push("");
+    lines.push(extra.guidance);
+    lines.push("");
+  }
   if (extra.mode === "local") {
     const failures = extra.failures || [];
     const failed = job.status === "failed" || failures.length > 0;
@@ -162,7 +170,15 @@ async function loadPrompts() {
     Object.entries(result.prompts || {}).forEach(([name, prompt]) => {
       lines.push(name + " - " + prompt.purpose);
       lines.push("used by: " + prompt.used_by);
-      lines.push(prompt.system);
+      if (prompt.documents) {
+        // The guidance prompt carries the rule documents of the package,
+        // which are long, so the panel names them and shows the head of
+        // the prompt instead of the whole thing.
+        lines.push("rules: " + prompt.documents);
+        lines.push(prompt.system.slice(0, 400) + " ...");
+      } else {
+        lines.push(prompt.system);
+      }
       lines.push("instruction: " + prompt.instruction);
       lines.push("");
     });
