@@ -13,7 +13,8 @@
 | every name is a DNS-1123 name | lowercase letters, digits and dashes | the API server refuses the rest, at apply time |
 | the start command names a file the repository carries | the file is in the repository | the container exits at once, with a message that looks like a bug in the application |
 | every required module is declared | the manifest declares what the source requires | the same, one layer later |
-| the build context carries no credential | the `.dockerignore` excludes the environment files, and a scan of the context finds no key | a credential in a layer is readable on every node that pulls the image |
+| the build context carries no credential | the `.dockerignore` excludes the environment files at every depth, and a scan of the context finds no key | a credential in a layer is readable on every node that pulls the image |
+| the image serves the port the plan states | the `EXPOSE` of the container file, the port of the manifest and the port of the server agree | a probe on another port waits for an answer that never comes, and the rollout times out |
 | the probes and the application do not share a budget | the health route is not behind a rate limiter, or the probes stay inside its budget | the probes come from the node, so they share the counter of every pod on it, and a restarted pod is a pod that was never checked |
 
 ## Reading the pipeline shape

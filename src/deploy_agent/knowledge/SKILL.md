@@ -40,16 +40,16 @@ Everything else is read from the repository: runtime, framework, port, build and
 ## Procedure
 
 1. **Read the repository before writing anything.**
-   Detect the stack, the runtime version, the package manager, the port the application listens on, the build command, the start command and the health route. Every artifact is derived from these facts, so a guess about the stack produces an image that does not build, a probe that never answers, or a container that exits at once.
+   Detect the stack, the runtime version, the package manager, the port the application listens on, the build command, the start command and the health route. Every artifact is derived from these facts, so a guess about the stack produces an image that does not build, a probe that never answers, or a container that exits at once. A repository that holds its application in a folder of its own is detected from that folder, and the folder that was not chosen is named in the plan.
 
 2. **Name what is missing instead of inventing it.**
    When the start command points at a file the repository does not carry, or the source requires a module the manifest does not declare, record it as a finding in the plan before anything is built. These two failures are invisible in a build log and cost the whole deployment.
 
 3. **Keep the build context small and free of credentials.**
-   The context is the whole repository, so it carries every file the repository has: the `.env` files, the CI files of another provider, the lock files, and the assets the application never serves. Exclude them with a `.dockerignore`, and check what the image would carry before it is built. A credential that is copied into a layer is readable on every node that pulls the image, and it is readable by everyone who can pull it.
+   The context is the whole repository, so it carries every file the repository has: the `.env` files, the CI files of another provider, the lock files, and the assets the application never serves. Exclude them with a `.dockerignore`, which is an artifact of the plan, so the exclusion travels with the build, and check what the image would carry before it is built. A credential that is copied into a layer is readable on every node that pulls the image, and it is readable by everyone who can pull it.
 
 4. **Declare the values the application reads at startup.**
-   Read the constructors and the `process.env` reads that run before the application binds its port. Every value the application cannot start without is a finding and belongs in a Secret of the namespace, named by the Deployment and never written into it. A client library that throws on a missing key (`new Resend(undefined)`) stops the container before it serves anything, and the pod never becomes ready.
+   Read the constructors and the `process.env` reads that run before the application binds its port. Every value the application cannot start without is a finding and belongs in a Secret of the namespace, named by the Deployment and never written into it. The agent cannot invent a value: it names the secret and the keys, and the operator fills them in. A client library that throws on a missing key (`new Resend(undefined)`) stops the container before it serves anything, and the pod never becomes ready.
 
 5. **Write the container file from the template of the stack.**
    Multi stage, dependencies installed only for what the runtime needs, a non-root user, the port exposed, and a start command that names a file the repository has. The rules and the per-stack templates are in `artifact-rules.md`.
@@ -83,6 +83,7 @@ Produce a reviewable set of files and the record that explains them:
 | --- | --- |
 | `Dockerfile` | the container file of the detected stack |
 | `.dockerignore` | the files that stay out of the build context: the environment files, the CI of another provider, the assets the application never serves |
+| `deploy-agent.nginx.conf` | the configuration of the server that serves a repository without a runtime, listening on the port the plan states |
 | `azure-pipelines.yaml` | the pipeline that builds, pushes and deploys |
 | `k8s/deployment.yaml` | the workload, its probes and its resources |
 | `k8s/service.yaml` | the service in front of the workload |

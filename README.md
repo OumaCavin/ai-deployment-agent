@@ -306,6 +306,36 @@ connection. A GitHub source needs a GitHub service connection in the
 organization, so pass its name with `--source-endpoint`. The agent reports
 this in the findings of the plan instead of failing later in the pipeline.
 
+### A repository that holds several applications
+
+A repository may carry an API and a frontend side by side. The agent finds the
+folder that holds the application it deploys, and the evidence of the plan
+names it:
+
+```text
+the application is in backend/
+```
+
+The application that serves a request is the one that is deployed, and the
+other one is named in the findings of the plan, so a reviewer sees the choice.
+The container file copies that folder alone, and the `.dockerignore` of the
+plan keeps the environment files of the repository and the other application
+out of the build context. A committed `.env` is a credential that must
+never reach a layer, so it stays out of the image and the operator rotates the
+values it holds.
+
+The values the application reads before it serves are named in the findings as
+well:
+
+```text
+the application reads DB_HOST, DB_PASS, JWT_SECRET before it serves, so they
+belong in a secret named telemedicine-backend-values in the namespace apps
+```
+
+The workload names that secret and its keys, and the operator fills the values
+in. The agent never invents a credential and never copies one out of the
+environment file of the repository into an artifact.
+
 ```mermaid
 flowchart TD
     address["Repository address submitted by a team"]

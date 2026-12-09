@@ -1414,6 +1414,9 @@ The command exits with a non-zero code when a check fails.
 | The remediation is refused | `DEPLOY_AGENT_DRY_RUN` is set | set it to false in the environment file and check `deploy-agent doctor` |
 | The remediation prints the available actions instead of running | the identifier does not match an action | copy the identifier from the observation, or name the kind of the action, for example `increase_memory_limit` |
 | The observation or the remediation refuses with "the plan of the job is not loaded" | the plan of the job is not in memory of the new process | pass `--plan` with the plan file the job was built from |
+| The plan says the application is in a folder of the repository | the repository holds more than one application, and the agent deploys the one that serves a request | nothing to do; the other application is named in the findings of the plan |
+| The pod never becomes ready and the log names a missing value | the application reads a value it did not receive | create the secret the findings of the plan name and fill in the keys they list; the values are in the environment file of the repository |
+| The image carries the environment file of the repository | the `.dockerignore` of the plan was not published beside the container file | publish the artifacts again; the `.dockerignore` is one of them |
 | The deployment refuses the plan | the plan was built for the other path | the plan command builds a cloud plan when `--target` is left out, so pass `--target local` or `--target cloud` |
 | The pipeline is created and the build reports that the definition is missing | the artifacts were published but not pushed | commit and push the folder of the application in the workspace repository, then create the pipeline again |
 | The push asks for a password | the credential is not in the environment | load the environment file with `set -a; . ./.env; set +a` before the push |

@@ -3,6 +3,9 @@
 ## The container file
 
 - The header says it is generated and has to be reviewed.
+- The build context is the root of the repository, so the container file
+  copies the folder of the application and nothing else. A repository that
+  holds more than one application builds the one the plan names.
 - A builder stage installs the dependencies; a runtime stage carries only
   what the application needs at runtime.
 - The install step is pinned with the lock file when the repository has one
@@ -97,9 +100,21 @@ spec:
   the registry in the reference, the cluster pulls a name it cannot
   resolve.
 - The Service is `ClusterIP` and exposes port 80 to the container port.
+- The values the application reads before it serves come from a secret of the
+  namespace. The workload names the secret and the key, the key is optional so
+  a missing value is reported by the application itself, and no value is ever
+  written into the manifest.
 - The Ingress exists only when a host is published, and it carries
   `nginx.ingress.kubernetes.io/ssl-redirect: "false"` so a plain HTTP
   address stays reachable.
+
+## The server that serves the files
+
+A repository without a runtime serves the files it carries. The image of that
+server listens on 8080 out of the box, so the configuration of the server is
+an artifact of its own, and it listens on the port the plan states. A plan
+that names 5000 and an image that listens on 8080 is a deployment whose probe
+waits for an answer that never comes.
 
 ## The build context
 
@@ -115,6 +130,11 @@ everything the repository has unless a `.dockerignore` says otherwise:
 azure-pipelines*.yml
 node_modules/
 ```
+
+The `.dockerignore` is one of the artifacts of the plan, so the
+exclusion travels with the build. It excludes the environment files at every
+depth, the installed dependencies, and the other applications of the
+repository.
 
 Two rules decide what stays in:
 
