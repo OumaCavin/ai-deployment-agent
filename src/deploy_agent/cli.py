@@ -186,7 +186,18 @@ def _read_values(path: str, keys: Sequence[str]) -> dict[str, str]:
     values: dict[str, str] = {}
     print("The application reads these values. The input is hidden.")
     for key in keys:
-        values[key] = getpass.getpass(f"  {key}: ")
+        try:
+            values[key] = getpass.getpass(f"  {key}: ")
+        except (EOFError, KeyboardInterrupt):
+            # The input ended before the values were there, so the
+            # operator is told what to do instead of a trace.
+            raise ConfigurationError(
+                "the values were not entered",
+                hint=(
+                    "Name a file with the KEY=value lines with --values-file,"
+                    " for example --values-file values.env"
+                ),
+            ) from None
     return values
 
 

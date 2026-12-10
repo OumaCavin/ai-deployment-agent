@@ -240,3 +240,26 @@ def test_a_file_without_a_value_creates_nothing(monkeypatch, tmp_path, capsys):
 
     assert exit_code == 2
     assert "no value was supplied" in capsys.readouterr().err
+
+def test_an_input_that_ends_early_says_what_to_do(monkeypatch, tmp_path, capsys):
+    """The operator is told to name a file, and not shown a trace."""
+    import io
+
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    plan_path = _plan_file(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+
+    exit_code = main(
+        [
+            "secret-set",
+            "--plan",
+            str(plan_path),
+            "--approver",
+            "cavin.otieno",
+        ]
+    )
+
+    assert exit_code == 2
+    error = capsys.readouterr().err
+    assert "the values were not entered" in error
+    assert "--values-file" in error
