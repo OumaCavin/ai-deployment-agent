@@ -183,6 +183,10 @@ class Finding(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     proposed_actions: list[str] = Field(default_factory=list)
     status: Literal["open", "proposed", "approved", "applied", "dismissed"] = "open"
+    # Where the change that fixes the finding lives. A finding that lives
+    # in the repository proposes no change on the cluster, because none of
+    # them would fix it.
+    fix_scope: Literal["cluster", "repository"] = "cluster"
 
 
 class RemediationAction(BaseModel):

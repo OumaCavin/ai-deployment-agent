@@ -142,6 +142,26 @@ function describePlan(plan) {
   );
 }
 
+function noteAboutRepositoryFixes(findings) {
+  // A cause that lives in the repository is fixed by a commit, and a
+  // restart of the pods would only repeat the failure. The panel says
+  // so instead of showing an empty list of actions.
+  const inRepository = (findings || []).filter(
+    (finding) => finding.fix_scope === "repository"
+  );
+  if (!inRepository.length) {
+    return "";
+  }
+  return (
+    "no change on the cluster can fix this finding. The change is in the" +
+    " repository:\n" +
+    inRepository
+      .map((finding) => "  " + finding.signature + ": " + finding.summary)
+      .join("\n") +
+    "\n\n"
+  );
+}
+
 function labelFor(target) {
   if (target === "local") {
     return {
@@ -304,7 +324,9 @@ observeButton.addEventListener("click", async () => {
     const job = await post("/api/jobs/" + state.jobId + "/observe", {});
     findingsOutput.textContent = JSON.stringify(job.findings, null, 2);
     const remediation = await get("/api/jobs/" + state.jobId + "/remediation");
-    remediationOutput.textContent = JSON.stringify(remediation.actions, null, 2);
+    remediationOutput.textContent =
+      noteAboutRepositoryFixes(job.findings || []) +
+      JSON.stringify(remediation.actions, null, 2);
   } catch (error) {
     findingsOutput.textContent = "Observation failed: " + error.message;
   }

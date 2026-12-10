@@ -17,6 +17,40 @@ _OOM_EXIT_CODES = {137}
 _IMAGE_PULL_HINTS = ("imagepullbackoff", "errimagepull", "failed to pull image", "pull access denied")
 _CRASH_HINTS = ("crashloopbackoff", "back-off restarting failed container")
 
+# The module the application requires and the image does not carry. The
+# change is in the repository, so no change on the cluster can fix it.
+_MISSING_MODULE_HINTS = (
+    "cannot find module",
+    "modulenotfound",
+    "no module named",
+    "cannot load module",
+)
+
+# The name of the module in the message of the runtime.
+_MODULE_NAME = re.compile(
+    r"cannot find module ['\"]([^'\"]+)['\"]"
+    r"|ModuleNotFoundError: ([\w@/.:-]+)"
+    r"|no module named ([A-Za-z_][\w.]*)",
+    re.IGNORECASE,
+)
+
+
+def _first_matching_line(text: str, hints: Sequence[str]) -> str:
+    """Return the first line that holds one of the hints."""
+    for line in (text or "").splitlines():
+        lowered = line.lower()
+        if any(hint in lowered for hint in hints):
+            return line.strip()
+    return ""
+
+
+def _module_name(text: str) -> str:
+    """Return the name of the module the runtime could not find."""
+    match = _MODULE_NAME.search(text or "")
+    if not match:
+        return ""
+    return next((group for group in match.groups() if group), "")
+
 
 def _finding_id(signature: str, detail: str) -> str:
     digest = hashlib.sha1(f"{signature}:{detail}".encode("utf-8")).hexdigest()[:10]
@@ -55,6 +89,35 @@ def classify(
                 ),
                 evidence=evidence[:6],
                 proposed_actions=["recreate_pull_secret", "rollout_undo"],
+            )
+        )
+
+    missing = _first_matching_line(log_text, _MISSING_MODULE_HINTS)
+    if missing:
+        # The image is missing a module the source requires. The pods are
+        # restarted with the same image, so a change on the cluster would
+        # only repeat the failure.
+        module = _module_name(log_text)
+        subject = f"the module {module}" if module else "a module"
+        evidence = [missing]
+        for state in states[:1]:
+            evidence.append(f"restarts: {int(state.get('restarts') or 0)}")
+            evidence.append(f"exit code: {state.get('last_exit_code')}")
+        findings.append(
+            Finding(
+                id=_finding_id("missing_module", missing),
+                signature="missing_module",
+                severity="error",
+                summary=(
+                    f"The application requires {subject}, and the image does not"
+                    " carry it. The change is in the repository: declare the"
+                    " module in the manifest and build the image again. No"
+                    " change on the cluster can fix it, so the agent proposes"
+                    " none."
+                ),
+                evidence=evidence,
+                proposed_actions=[],
+                fix_scope="repository",
             )
         )
 

@@ -107,10 +107,37 @@ def _remediation_command(action, job_path: str, plan_path: str) -> list[str]:
     ]
 
 
+def _print_repository_fixes(result) -> None:
+    """Say where the change belongs when no action on the cluster can help.
+
+    A cause that lives in the repository is fixed by a commit. The reader
+    is told that instead of being left with an empty list of actions that
+    would repeat the failure.
+    """
+    findings = getattr(result, "findings", []) or []
+    repository = [
+        finding
+        for finding in findings
+        if getattr(finding, "fix_scope", "") == "repository"
+    ]
+    if not repository:
+        return
+    print("", file=sys.stderr)
+    print(
+        "  no change on the cluster can fix this finding. The change is in"
+        " the repository:",
+        file=sys.stderr,
+    )
+    for finding in repository:
+        print(f"    {finding.signature}: {finding.summary}", file=sys.stderr)
+    print("", file=sys.stderr)
+
+
 def _print_remediation_commands(result, args) -> None:
     """Print the command that applies every proposed remediation."""
     actions = getattr(result, "remediation", []) or []
     if not actions:
+        _print_repository_fixes(result)
         return
     plan_path = args.plan or "<the plan file>"
     print("", file=sys.stderr)

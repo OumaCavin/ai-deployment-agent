@@ -1097,6 +1097,7 @@ class DeploymentAgent:
                     evidence=sections,
                     proposed_actions=[],
                     status="open",
+                    fix_scope="repository",
                 )
             )
         advisory = self._advisory_summary(findings, logs, sections)
