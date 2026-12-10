@@ -73,6 +73,35 @@ class LLMClient:
             )
         return True
 
+    def unavailable_reason(self) -> str:
+        """Return why the provider cannot answer.
+
+        A reader of a job record has to know whether the model was
+        silent, switched off or misconfigured, so the reason travels
+        with the record instead of an empty answer.
+        """
+        if self._settings.provider not in {"anthropic", "openai", "azure"}:
+            return (
+                f"the provider is {self._settings.provider or 'unset'}; set"
+                " LLM_PROVIDER to azure, openai or anthropic in the environment"
+                " file"
+            )
+        if not self._settings.api_key:
+            return (
+                "no key was found; set LLM_API_KEY or AZURE_OPENAI_API_KEY in the"
+                " environment file"
+            )
+        if self._settings.provider == "azure" and not (
+            self._settings.base_url and (self._settings.deployment or self._settings.model)
+        ):
+            return (
+                "the endpoint or the deployment of the Azure OpenAI resource is"
+                " missing from the environment file"
+            )
+        if self.last_error:
+            return f"the last call failed: {self.last_error}"
+        return "the provider did not answer with an object"
+
     def complete_json(self, system: str, payload: dict[str, Any], instruction: str) -> dict | None:
         """Return a JSON object produced by the model, or None when unavailable."""
         if not self.available:

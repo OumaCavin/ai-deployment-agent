@@ -61,6 +61,9 @@ class StackSpec(BaseModel):
     # The values the application reads from its environment before it
     # serves. They belong in a secret of the namespace.
     startup_values: list[str] = Field(default_factory=list)
+    # The path a rate limiter is mounted on, when it covers the health
+    # route. The probes come from the node, so they share its budget.
+    health_limiter: str = ""
 
 
 class RepositoryRef(BaseModel):

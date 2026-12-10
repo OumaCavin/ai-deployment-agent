@@ -230,6 +230,14 @@ _ENV_READ = re.compile(
 # The values the agent supplies itself, so they never belong in a secret.
 _AGENT_VALUES = frozenset({"PORT", "NODE_ENV"})
 
+# The mount point of a rate limiter. A limiter in front of the health
+# route counts the probes, and the probes come from the node, so every
+# pod on the node shares one counter.
+_LIMITER_MOUNT = re.compile(
+    r"\.use\(\s*['\"]([^'\"]*)['\"]\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+)
+_GLOBAL_LIMITER = re.compile(r"\.use\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)")
+
 # How deep into a repository an application may live. A folder of a
 # folder is still an application, a path of a path is a project of a
 # project and the detector does not guess that far.
@@ -334,6 +342,27 @@ def detect_app_root(
     )
     chosen = ranked[0]
     return chosen, [root for root in sorted(candidates) if root != chosen]
+
+
+def detect_limiter_mount(contents: Mapping[str, str]) -> str | None:
+    """Return the path a rate limiter is mounted on.
+
+    The empty path of the answer is the root, which means a limiter in
+    front of every route. None means that the source mounts no limiter.
+    The mount is read from the source, because a limiter in front of the
+    health route counts the probes of the cluster against its own budget.
+    """
+    for name, text in sorted(contents.items()):
+        if not name.endswith(_CODE_SUFFIXES):
+            continue
+        body = text or ""
+        for match in _LIMITER_MOUNT.finditer(body):
+            if "limit" in match.group(2).lower():
+                return match.group(1) or "/"
+        for match in _GLOBAL_LIMITER.finditer(body):
+            if "limit" in match.group(1).lower():
+                return "/"
+    return None
 
 
 def detect_startup_values(contents: Mapping[str, str]) -> list[str]:
@@ -753,11 +782,16 @@ def detect_stack(files: Sequence[str], contents: Mapping[str, str] | None = None
                 "evidence": list(stack.evidence) + [f"health route {path}"],
             }
         )
+    limiter = detect_limiter_mount(scoped_contents)
+    health_limiter = ""
+    if path and limiter is not None and path.startswith(limiter):
+        health_limiter = limiter
     stack = stack.model_copy(
         update={
             "app_root": root,
             "other_apps": others,
             "startup_values": detect_startup_values(scoped_contents),
+            "health_limiter": health_limiter,
             "evidence": list(stack.evidence)
             + ([f"the application is in {root}/"] if root else []),
         }

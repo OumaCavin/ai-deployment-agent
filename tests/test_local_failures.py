@@ -154,7 +154,7 @@ def test_a_failed_deployment_is_reviewed_by_the_model(monkeypatch, tmp_path, cap
 
     def fake_guidance(self, plan):
         reviewed.append(plan.id)
-        return "the plan misses a value the application reads at startup"
+        return ("the plan misses a value the application reads at startup", "")
 
     monkeypatch.setattr(
         "deploy_agent.orchestrator.DeploymentAgent.guidance", fake_guidance

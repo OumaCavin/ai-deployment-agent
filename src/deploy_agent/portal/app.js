@@ -78,6 +78,11 @@ function describeJob(job) {
     lines.push("");
     lines.push(extra.guidance);
     lines.push("");
+  } else if (extra.guidance_note) {
+    // The plan was not reviewed, and the record says why. A reader has
+    // to know whether the model was silent or switched off.
+    lines.push("the plan was not reviewed: " + extra.guidance_note);
+    lines.push("");
   }
   if (extra.mode === "local") {
     const failures = extra.failures || [];

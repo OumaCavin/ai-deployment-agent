@@ -388,7 +388,7 @@ class DeploymentAgent:
         self._cleanup(workspace)
         return plan
 
-    def guidance(self, plan: DeploymentPlan) -> str:
+    def guidance(self, plan: DeploymentPlan) -> tuple[str, str]:
         """Ask the model what the plan misses, according to the rules.
 
         The model reads the rules of the agent, which live in the package
@@ -397,9 +397,13 @@ class DeploymentAgent:
         changes the artifacts, the findings or the cluster. It travels with
         the job, so a reader sees what the model thought next to what the
         agent did.
+
+        The answer is the advice and the reason there is none. A reader of
+        a job record has to know whether the model was silent, switched
+        off or misconfigured.
         """
         if not self._llm.available:
-            return ""
+            return "", self._llm.unavailable_reason()
         payload = {
             "plan_id": plan.id,
             "stack": plan.stack.model_dump(),
@@ -425,8 +429,8 @@ class DeploymentAgent:
             instruction=GUIDANCE_INSTRUCTION,
         )
         if not result:
-            return ""
-        return _format_guidance(result)
+            return "", self._llm.unavailable_reason()
+        return _format_guidance(result), ""
 
     def publish(
         self, plan: DeploymentPlan, destination: Path, folder: str = ""
@@ -523,7 +527,7 @@ class DeploymentAgent:
         # The model reviews the plan against the rules of the agent, and
         # its answer is advisory: the pipeline and the manifests are the
         # ones the generators wrote.
-        advice = self.guidance(plan)
+        advice, note = self.guidance(plan)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -536,6 +540,7 @@ class DeploymentAgent:
                 "mode": "cloud",
                 "target": "cloud",
                 "guidance": advice,
+                "guidance_note": note,
                 "context": self._settings.cloud.context,
                 "kubeconfig": self._settings.cloud.kubeconfig or "",
                 "namespace": plan.request.namespace,
@@ -881,7 +886,7 @@ class DeploymentAgent:
         # failed deployment is reviewed as well, because the plan is
         # what the deployment was built from, and the review says what
         # it missed.
-        advice = self.guidance(plan) if not dry_run else ""
+        advice, note = self.guidance(plan) if not dry_run else ("", "")
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -910,6 +915,7 @@ class DeploymentAgent:
                 "failures": failures,
                 "live_url_verified": verified,
                 "guidance": advice,
+                "guidance_note": note,
                 "live_url_local": local_url,
                 "live_url_public": public,
                 "live_url_public_verified": public_verified,
@@ -1555,6 +1561,18 @@ class DeploymentAgent:
                 + " before it serves, so they belong in a secret named "
                 + f"{startup_secret_name(request.service_name)} in the namespace"
                 f" {request.namespace}"
+            )
+        if stack.health_limiter:
+            mount = (
+                "in front of every route"
+                if stack.health_limiter == "/"
+                else f"mounted on {stack.health_limiter}"
+            )
+            findings.append(
+                f"the health route {stack.health_path} is behind the rate limiter"
+                f" {mount}; the probes come from the node, so they share its"
+                " budget, and the pod is then restarted for the reason it was"
+                " checked"
             )
         if not stack.health_path:
             findings.append(

@@ -1613,10 +1613,10 @@ def _dispatch(
         from .models import DeploymentPlan
 
         plan = DeploymentPlan.model_validate(_load_json(args.plan))
-        advice = agent.guidance(plan)
+        advice, note = agent.guidance(plan)
         if not advice:
             print(
-                "the advisory model did not answer, or it is not configured",
+                "the plan was not reviewed: " + (note or "the model did not answer"),
                 file=sys.stderr,
             )
             print(

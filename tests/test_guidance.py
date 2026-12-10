@@ -86,7 +86,7 @@ def test_the_review_carries_the_plan_as_data(tmp_path, sample_app):
     settings, agent = _agent(tmp_path, handler)
     plan = agent.plan(_request(sample_app))
 
-    advice = agent.guidance(plan)
+    advice, note = agent.guidance(plan)
 
     body = seen["body"]
     system = body["messages"][0]["content"]
@@ -142,14 +142,16 @@ def test_the_command_explains_a_model_that_does_not_answer(
     monkeypatch.setattr("deploy_agent.cli.DeploymentAgent", lambda settings: agent)
     monkeypatch.setenv("DEPLOY_AGENT_ENV_FILE", str(tmp_path / "missing.env"))
     monkeypatch.setattr(
-        "deploy_agent.orchestrator.DeploymentAgent.guidance", lambda self, plan: ""
+        "deploy_agent.orchestrator.DeploymentAgent.guidance",
+        lambda self, plan: ("", "the provider is disabled"),
     )
 
     code = main(["guidance", "--plan", str(plan_path)])
 
     captured = capsys.readouterr()
     assert code == 1
-    assert "did not answer" in captured.err
+    assert "the plan was not reviewed" in captured.err
+    assert "the provider is disabled" in captured.err
     assert "model-check" in captured.err
     assert "Traceback" not in captured.err
 
