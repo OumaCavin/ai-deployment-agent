@@ -468,11 +468,14 @@ async function loadSecret(keys) {
     return;
   }
   if (keys && keys.length) {
-    // The step named the values, so the panel shows them first.
-    const inputs = secretFields.querySelectorAll("input");
-    Array.prototype.forEach.call(inputs, (input) => {
-      input.focus();
-    });
+    // The step named the values, so the panel shows them and the first
+    // of them takes the attention of the reader.
+    const inputs = Array.prototype.slice.call(secretFields.querySelectorAll("input"));
+    const named = inputs.find((input) => keys.indexOf(input.getAttribute("data-key")) >= 0);
+    const first = named || inputs[0];
+    if (first) {
+      first.focus();
+    }
   }
 }
 

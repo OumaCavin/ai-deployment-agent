@@ -7,6 +7,7 @@ operator supplies them. The values reach the cluster and nowhere else.
 from __future__ import annotations
 
 import stat
+import subprocess
 
 from deploy_agent.secrets import (
     CREATE_SECRET,
@@ -89,3 +90,43 @@ def test_the_command_carries_the_name_of_the_file_and_not_the_values(tmp_path):
 def test_the_secret_step_has_a_name_of_its_own():
     """The step that creates the secret is not a remediation of a broken workload."""
     assert CREATE_SECRET == "create_secret"
+
+
+def test_a_machine_without_kubectl_reports_it_and_does_not_trace():
+    """The command line of the cluster may not be on the machine."""
+    import pytest
+
+    from deploy_agent.config import KubernetesSettings
+    from deploy_agent.integrations.kubernetes import KubernetesClient, KubernetesError
+
+    def runner(command, **kwargs):
+        raise FileNotFoundError("kubectl")
+
+    client = KubernetesClient(KubernetesSettings(context="kind"), runner=runner)
+
+    with pytest.raises(KubernetesError) as error:
+        client.run_admin(["get", "pods"])
+
+    assert "kubectl" in str(error.value)
+
+
+def test_the_names_of_the_keys_are_read_from_the_cluster():
+    """Only the names travel back, and the values stay inside the cluster."""
+    from deploy_agent.config import KubernetesSettings
+    from deploy_agent.integrations.kubernetes import KubernetesClient
+
+    calls: list[list[str]] = []
+
+    def runner(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(
+            command, 0, "SUPABASE_URL\nSTRIPE_SECRET_KEY\n", ""
+        )
+
+    client = KubernetesClient(KubernetesSettings(context="kind"), runner=runner)
+
+    keys = client.secret_keys("apps", "tour-values")
+
+    assert keys == ["SUPABASE_URL", "STRIPE_SECRET_KEY"]
+    assert "tour-values" in calls[0]
+    assert "apps" in calls[0]

@@ -36,7 +36,14 @@ class KubernetesClient:
         if namespace:
             command += ["--namespace", namespace]
         command += list(args)
-        return self._runner(command, capture_output=True, text=True, check=False)
+        try:
+            return self._runner(command, capture_output=True, text=True, check=False)
+        except OSError as error:
+            # The command line of the cluster is not on the machine. The
+            # caller gets a failed call it can report, and not a trace.
+            return subprocess.CompletedProcess(
+                command, 127, "", f"{type(error).__name__}: {error}"
+            )
 
     def apply(self, manifest_paths: Sequence[str], namespace: str) -> str:
         """Apply manifests to the cluster."""
