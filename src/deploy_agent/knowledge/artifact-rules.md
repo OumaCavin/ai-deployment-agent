@@ -134,7 +134,10 @@ node_modules/
 The `.dockerignore` is one of the artifacts of the plan, so the
 exclusion travels with the build. It excludes the environment files at every
 depth, the installed dependencies, and the other applications of the
-repository.
+repository. The descriptor of a deployment to another provider (fly.toml,
+railway.toml, render.yaml, vercel.json, netlify.toml, heroku.yml, Procfile)
+stays out as well: it holds the credentials of that provider, and the image
+needs none of it.
 
 Two rules decide what stays in:
 
