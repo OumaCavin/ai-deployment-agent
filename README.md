@@ -871,6 +871,24 @@ image `mcr.microsoft.com/dotnet/sdk:9.0`) and the findings that still stand
 in the way. Every decision in it carries its evidence, so a reviewer can
 audit the plan without reading the code.
 
+**Recommended next step** holds the steps that would fix the open findings,
+ranked by the advisory model, the most confident one first. The agent builds
+the list and the model only reorders it, so a step the agent does not know is
+never carried. A click runs the step under the approval of the approver name:
+a step that acts on the cluster is applied through the same allowlist and the
+same approval as any other remediation, a step that creates the secret of the
+startup values opens the panel that asks for them, and a step that changes
+the repository shows the command to run, because the agent never edits the
+source of an application.
+
+**Values the application reads** holds the values the application reads before
+it serves, one field for each of them. The agent cannot invent a credential,
+so it names the values and the operator supplies them. They reach the cluster
+as a secret of the namespace and nowhere else: they are not written into the
+plan, the job record, the audit log or the arguments of a process. The panel
+also reads a file of `KEY=value` lines in the browser, so an operator who
+already has an environment file does not type the values again.
+
 **Findings and remediation** holds the record of the job after a deployment,
 and the findings of the workload after an observation: what failed, the lines
 that prove it, and the actions that would fix it. The agent may propose only
@@ -909,12 +927,88 @@ deploy-agent guidance --plan plan.json
 
 The answer is advisory: it changes no artifact, no finding and no cluster.
 
-The [runbook](docs/RUNBOOK.md#the-four-panels) lists every field of the four
+The [runbook](docs/RUNBOOK.md#the-six-panels) lists every field of the six
 panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
 record of the deployment. It also explains the **Deployment path** field and
 carries a filled form for each of the three paths, so a form that only names
 a repository and a target is enough to deploy.
+
+## The values the application reads
+
+An application that reads `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`,
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` or `RESEND_API_KEY` before
+it serves needs those values in the cluster. The plan names them, and the
+agent never invents one and never copies one out of the repository.
+
+The secret that holds them is named after the workload, `tour-values` for
+the workload `tour`, and the workload reads it with `optional: true`, so a
+workload that starts without a value reports the missing value itself instead
+of never starting.
+
+Ask what the application reads:
+
+```bash
+deploy-agent secret-show --plan plan.json
+```
+
+```text
+The application reads these values before it serves:
+
+  RESEND_API_KEY
+  STRIPE_SECRET_KEY
+  STRIPE_WEBHOOK_SECRET
+  SUPABASE_SERVICE_KEY
+  SUPABASE_URL
+
+They belong in the secret tour-values in the namespace apps-tour.
+
+Create it with:
+  deploy-agent secret-set --plan plan.json
+```
+
+The values are asked for with a hidden input, or read from a file that holds
+`KEY=value` lines:
+
+```bash
+deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
+```
+
+The input is hidden, so a value never appears on the screen of the operator
+and never in the arguments of a process. The values reach the namespace of
+the deployment and nowhere else: the plan, the job record and the audit log
+carry the names of the keys and not their values.
+
+A value that is still missing is named in the report, and a second run
+updates the secret. The secret is rendered first and applied afterwards, so a
+secret that is already there is updated and never refused.
+
+## The recommended next step
+
+When a plan or a deployment carries an open finding, the agent builds the
+steps that would fix it and the advisory model ranks them. The most confident
+step is first, and the confidence is part of the answer:
+
+```text
+[high] create the secret tour-values with the values the application reads
+  changes  : the values the application reads
+  reason   : the application reads these values before it serves, and the workload names the secret
+  values   : RESEND_API_KEY, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SUPABASE_SERVICE_KEY, SUPABASE_URL
+
+[high] declare @supabase/supabase-js in the manifest of the application and build the image again
+  changes  : the repository of the application
+  reason   : the source requires it and the manifest does not declare it, so the container exits at once
+  command  : npm install @supabase/supabase-js --save
+```
+
+The model may only reorder the list the agent built. A step it names that the
+agent does not know is dropped, and the confidence it gives is kept, so the
+answer carries a ranking and never a command of the model.
+
+In the portal the same list stands in the panel of the recommended next step,
+and a click runs the step under the approval of the approver name. The
+portal refreshes the list after every action that can carry a finding: a
+plan, a deployment and an observation.
 
 ## The live URL
 

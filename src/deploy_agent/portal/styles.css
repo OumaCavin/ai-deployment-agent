@@ -108,3 +108,80 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   white-space: pre-wrap;
   word-break: break-word;
 }
+.cards {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.card {
+  background: #0d1016;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.card-title { font-size: 13px; font-weight: 600; }
+
+.card-reason {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.card-kind {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.badge {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.badge.high { background: rgba(242, 177, 52, 0.16); color: var(--accent); }
+.badge.medium { background: rgba(154, 163, 178, 0.16); color: var(--muted); }
+.badge.low { background: rgba(224, 108, 95, 0.14); color: var(--error); }
+
+.card-command {
+  background: #11151d;
+  border-radius: 6px;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  margin: 8px 0 0;
+  overflow: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.card-action {
+  margin-top: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.fields label {
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+}

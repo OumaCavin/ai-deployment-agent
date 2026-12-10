@@ -25,6 +25,7 @@
         <option value="auto" selected>read from the address</option>
         <option value="bitbucket">Bitbucket Cloud</option>
         <option value="github">GitHub</option>
+        <option value="local">a folder on this machine</option>
       </select></label>
       <label>Branch<input name="branch" placeholder="the branch the repository publishes" /></label>
       <label>Repository token<input name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
@@ -63,6 +64,30 @@
       <button id="observe-button" disabled>Observe cluster</button>
     </div>
     <div id="deploy-note" class="note"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Recommended next step</h2>
+    <div class="note">The agent builds the steps it may take and the model ranks them, the most confident one first. A click runs the step under the approval of the approver above.</div>
+    <div class="actions">
+      <button type="button" id="suggestion-button" disabled>Ask for the recommendation</button>
+    </div>
+    <div id="suggestion-list" class="cards"></div>
+    <div id="suggestion-note" class="note">No recommendation yet.</div>
+  </section>
+
+  <section class="panel">
+    <h2>Values the application reads</h2>
+    <div class="note">The application reads these values before it serves. They reach the cluster as a secret and nowhere else: they are not written into the plan, the job record or the log.</div>
+    <div id="secret-fields" class="fields"></div>
+    <form id="secret-form">
+      <label>Read the values from a file<input id="secret-file" type="file" accept=".env,.txt,text/plain" /></label>
+      <label>Approver<input id="secret-approver" placeholder="approver name" /></label>
+      <div class="actions">
+        <button type="submit" id="secret-button" disabled>Create the secret</button>
+      </div>
+    </form>
+    <div id="secret-note" class="note">No plan yet.</div>
   </section>
 
   <section class="panel">

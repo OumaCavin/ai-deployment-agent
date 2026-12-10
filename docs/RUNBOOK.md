@@ -342,13 +342,13 @@ path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
-### The four panels
+### The six panels
 
-The portal shows four things: the input of a deployment, the plan it produced,
-the findings and the remediations of the workload, and the prompts of the
-agent. Each field below says what it is, why the agent needs it, and what a
-filled field looks like. The samples come from the catalogue service on the
-local path.
+The portal shows six things: the input of a deployment, the plan it produced,
+the recommended next step, the values the application reads, the findings and
+the remediations of the workload, and the prompts of the agent. Each field
+below says what it is, why the agent needs it, and what a filled field looks
+like. The samples come from the catalogue service on the local path.
 
 #### Deployment input
 
@@ -529,6 +529,51 @@ the operator, and one port carries one address. A second deployment while
 the tunnel of the first is still open cannot open a tunnel of its own, so
 the agent names that reason and hands over no address, instead of the
 address of the deployment that holds the port.
+
+#### Recommended next step
+
+The panel holds the steps that would fix the open findings, ranked by the
+advisory model, the most confident one first. The agent builds the list and
+the model only reorders it, so a step the agent does not know is never
+carried, and the answer never holds a command of the model.
+
+The panel refreshes itself after every action that can carry a finding: a
+plan, a deployment and an observation. A step of the cluster is applied
+through the same allowlist and the same approval as any other remediation,
+and it needs the approver name. A step of the secret opens the panel of the
+values, because the values belong to the operator. A step of the repository
+shows the command to run, because the agent never edits the source of an
+application.
+
+| What the panel shows | What it means |
+| --- | --- |
+| the title of the step | what the agent would do |
+| the badge | the confidence of the model: high, medium or low |
+| the reason | why the step would fix the finding |
+| the values | the keys the secret of the startup values needs |
+| the command | the command of a change in the repository |
+
+#### Values the application reads
+
+The panel holds one field for each value the application reads before it
+serves. The agent cannot invent a credential, so it names the values and the
+operator supplies them. The fields are hidden inputs, and the values reach
+the cluster as a secret of the namespace and nowhere else: the plan, the job
+record, the audit log and the arguments of a process never carry them.
+
+| Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- |
+| one field per value | the value the application reads | the workload reads it from the secret of the namespace | `SUPABASE_URL` |
+| Read the values from a file | a file of `KEY=value` lines | the file is read in the browser, so an operator who already has an environment file does not type the values again | `values.env` |
+| Approver | the name of the person who accepted the change | the secret is a change of the cluster, and it waits for an approval | `cavin.otieno` |
+
+A value that is still absent is named in the panel, and the secret is
+updated by a second run. The command line does the same:
+
+```bash
+deploy-agent secret-show --plan plan.json
+deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
+```
 
 #### Findings and remediation
 

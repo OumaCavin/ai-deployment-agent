@@ -1,4 +1,13 @@
-const state = { planId: null, jobId: null, provider: "auto", target: "" };
+const state = {
+  planId: null,
+  jobId: null,
+  // The provider the form chose. The check of the repository fills it
+  // with the provider that holds the address.
+  provider: "",
+  target: "",
+  suggestions: [],
+  secret: null,
+};
 
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
@@ -12,6 +21,15 @@ const checkButton = document.getElementById("check-button");
 const checkOutput = document.getElementById("check-output");
 const promptsOutput = document.getElementById("prompts-output");
 const deployNote = document.getElementById("deploy-note");
+const suggestionButton = document.getElementById("suggestion-button");
+const suggestionList = document.getElementById("suggestion-list");
+const suggestionNote = document.getElementById("suggestion-note");
+const secretForm = document.getElementById("secret-form");
+const secretFields = document.getElementById("secret-fields");
+const secretFile = document.getElementById("secret-file");
+const secretApprover = document.getElementById("secret-approver");
+const secretButton = document.getElementById("secret-button");
+const secretNote = document.getElementById("secret-note");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -188,6 +206,296 @@ function labelFor(target) {
   };
 }
 
+// -- the recommended next step -------------------------------------------
+
+function kindLabel(kind) {
+  // The panel says where the change lives, because a reader decides
+  // what to do with it from that alone.
+  if (kind === "secret") {
+    return "the values the application reads";
+  }
+  if (kind === "repository") {
+    return "the repository of the application";
+  }
+  return "the cluster";
+}
+
+function suggestionButtonLabel(item) {
+  if (item.kind === "secret") {
+    return "Supply the values";
+  }
+  if (item.kind === "repository") {
+    return "Show the command";
+  }
+  return "Apply the step";
+}
+
+function describeSuggestion(item) {
+  const lines = [];
+  lines.push("[" + item.confidence + "] " + item.title);
+  lines.push("  changes  : " + kindLabel(item.kind));
+  if (item.reason) {
+    lines.push("  reason   : " + item.reason);
+  }
+  if (item.keys && item.keys.length) {
+    lines.push("  values   : " + item.keys.join(", "));
+  }
+  if (item.command) {
+    lines.push("  command  : " + item.command);
+  }
+  return lines.join("\n");
+}
+
+function describeSuggestions(items) {
+  if (!items || !items.length) {
+    return "the agent sees no step that would fix the open findings";
+  }
+  return items.map(describeSuggestion).join("\n\n");
+}
+
+function parseValues(text) {
+  // The file is read in the browser and never leaves it. The values
+  // reach the cluster only when the operator presses the button.
+  const values = {};
+  String(text || "")
+    .split("\n")
+    .forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) {
+        return;
+      }
+      const sign = trimmed.indexOf("=");
+      if (sign < 1) {
+        return;
+      }
+      const key = trimmed.slice(0, sign).trim();
+      let value = trimmed.slice(sign + 1).trim();
+      if (value.startsWith('"') || value.startsWith("'")) {
+        value = value.slice(1);
+      }
+      if (value.endsWith('"') || value.endsWith("'")) {
+        value = value.slice(0, -1);
+      }
+      if (key) {
+        values[key] = value;
+      }
+    });
+  return values;
+}
+
+function renderSuggestions(items) {
+  suggestionList.textContent = "";
+  state.suggestions = items || [];
+  if (!state.suggestions.length) {
+    const empty = document.createElement("p");
+    empty.className = "card-kind";
+    empty.textContent =
+      "the agent sees no step that would fix the open findings";
+    suggestionList.appendChild(empty);
+    return;
+  }
+  state.suggestions.forEach((item) => {
+    const card = document.createElement("div");
+    card.className = "card";
+
+    const head = document.createElement("div");
+    head.className = "card-head";
+    const title = document.createElement("span");
+    title.className = "card-title";
+    title.textContent = item.title;
+    const badge = document.createElement("span");
+    badge.className = "badge " + item.confidence;
+    badge.textContent = item.confidence;
+    head.appendChild(title);
+    head.appendChild(badge);
+    card.appendChild(head);
+
+    const reason = document.createElement("p");
+    reason.className = "card-reason";
+    reason.textContent = item.reason || "";
+    card.appendChild(reason);
+
+    const kind = document.createElement("p");
+    kind.className = "card-kind";
+    kind.textContent = "changes " + kindLabel(item.kind);
+    card.appendChild(kind);
+
+    if (item.keys && item.keys.length) {
+      const keys = document.createElement("p");
+      keys.className = "card-kind";
+      keys.textContent = "values: " + item.keys.join(", ");
+      card.appendChild(keys);
+    }
+
+    if (item.command) {
+      const command = document.createElement("pre");
+      command.className = "card-command";
+      command.textContent = item.command;
+      card.appendChild(command);
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "card-action";
+    button.textContent = suggestionButtonLabel(item);
+    button.addEventListener("click", () => {
+      runSuggestion(item);
+    });
+    card.appendChild(button);
+
+    suggestionList.appendChild(card);
+  });
+}
+
+async function refreshSuggestions() {
+  if (!state.planId) {
+    return;
+  }
+  const url = state.jobId
+    ? "/api/jobs/" + state.jobId + "/suggestion"
+    : "/api/plans/" + state.planId + "/suggestion";
+  suggestionButton.disabled = true;
+  try {
+    const result = await post(url, {});
+    renderSuggestions(result.suggestions || []);
+    suggestionNote.textContent = state.suggestions.length
+      ? "the most confident step is first. A click runs it under the approval."
+      : "the agent sees no step that would fix the open findings.";
+  } catch (error) {
+    suggestionNote.textContent =
+      "the recommendation failed: " + error.message;
+  } finally {
+    suggestionButton.disabled = false;
+  }
+}
+
+async function runSuggestion(item) {
+  if (!item) {
+    return;
+  }
+  if (item.kind === "secret") {
+    // The values belong to the operator, so the panel asks for them.
+    await loadSecret(item.keys);
+    suggestionNote.textContent =
+      "supply the values in the panel of the values, then the secret is created.";
+    return;
+  }
+  if (item.kind === "repository") {
+    // The agent never edits the source of an application.
+    suggestionNote.textContent =
+      "the change belongs to the repository: run the command of the step," +
+      " then deploy again.";
+    return;
+  }
+  if (!state.jobId) {
+    suggestionNote.textContent =
+      "the step acts on the cluster: deploy the plan first, then the step is" +
+      " offered again.";
+    return;
+  }
+  const approver = approverInput.value.trim();
+  if (!approver) {
+    suggestionNote.textContent =
+      "the approver name is required: it names the person who approved the" +
+      " change";
+    return;
+  }
+  suggestionNote.textContent = "the step runs...";
+  try {
+    await post("/api/jobs/" + state.jobId + "/remediate", {
+      action_id: item.id,
+      approver: approver,
+    });
+    suggestionNote.textContent =
+      "the step was applied to the deployment. The cluster carries the change.";
+    await refreshSuggestions();
+  } catch (error) {
+    suggestionNote.textContent = "the step failed: " + error.message;
+  }
+}
+
+// -- the values the application reads ------------------------------------
+
+function renderSecretFields(result) {
+  secretFields.textContent = "";
+  const required = result.required || [];
+  if (!required.length) {
+    secretButton.disabled = true;
+    secretNote.textContent =
+      "the application reads no value, so it needs no secret.";
+    return;
+  }
+  secretButton.disabled = false;
+  required.forEach((key) => {
+    const label = document.createElement("label");
+    label.textContent = key;
+    const input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "off";
+    input.setAttribute("data-key", key);
+    input.placeholder = "the value of " + key;
+    label.appendChild(input);
+    secretFields.appendChild(label);
+  });
+  const absent = result.absent || [];
+  secretNote.textContent = absent.length
+    ? "the secret " +
+      result.secret +
+      " is missing " +
+      absent.length +
+      " of " +
+      required.length +
+      " values: " +
+      absent.join(", ")
+    : "the secret " +
+      result.secret +
+      " holds every value the application reads, in the namespace " +
+      result.namespace +
+      ".";
+}
+
+async function loadSecret(keys) {
+  if (!state.planId) {
+    return;
+  }
+  try {
+    const result = await get("/api/plans/" + state.planId + "/secret");
+    state.secret = result;
+    renderSecretFields(result);
+  } catch (error) {
+    secretNote.textContent =
+      "the values could not be read: " + error.message;
+    return;
+  }
+  if (keys && keys.length) {
+    // The step named the values, so the panel shows them first.
+    const inputs = secretFields.querySelectorAll("input");
+    Array.prototype.forEach.call(inputs, (input) => {
+      input.focus();
+    });
+  }
+}
+
+function collectValues() {
+  const values = {};
+  const inputs = secretFields.querySelectorAll("input");
+  Array.prototype.forEach.call(inputs, (input) => {
+    const key = input.getAttribute("data-key");
+    const text = (input.value || "").trim();
+    if (key && text) {
+      values[key] = text;
+    }
+  });
+  return values;
+}
+
+function clearValues() {
+  const inputs = secretFields.querySelectorAll("input");
+  Array.prototype.forEach.call(inputs, (input) => {
+    input.value = "";
+  });
+}
+
 async function loadPrompts() {
   try {
     const result = await get("/api/prompts");
@@ -218,6 +526,14 @@ checkButton.addEventListener("click", async () => {
   if (!url) {
     checkOutput.textContent = "enter the address of the repository first";
     checkOutput.className = "note bad";
+    return;
+  }
+  const chosen = value(planForm, "provider");
+  if (chosen === "local" || url.startsWith("/") || url.startsWith(".")) {
+    // A folder on this machine is read directly, so there is no
+    // provider to check and no credential to send.
+    checkOutput.textContent = "the folder on this machine is read directly";
+    checkOutput.className = "note ok";
     return;
   }
   checkOutput.textContent = "checking...";
@@ -289,6 +605,9 @@ planForm.addEventListener("submit", async (event) => {
     executeButton.textContent = label.button;
     deployNote.textContent = label.note;
     planOutput.textContent = describePlan(plan);
+    suggestionButton.disabled = false;
+    await loadSecret();
+    await refreshSuggestions();
   } catch (error) {
     planOutput.textContent = "Plan failed: " + error.message;
   }
@@ -310,6 +629,7 @@ executeButton.addEventListener("click", async () => {
     state.jobId = job.id;
     observeButton.disabled = false;
     findingsOutput.textContent = describeJob(job);
+    await refreshSuggestions();
   } catch (error) {
     findingsOutput.textContent = "Execution failed: " + error.message;
     executeButton.disabled = false;
@@ -327,9 +647,81 @@ observeButton.addEventListener("click", async () => {
     remediationOutput.textContent =
       noteAboutRepositoryFixes(job.findings || []) +
       JSON.stringify(remediation.actions, null, 2);
+    await refreshSuggestions();
   } catch (error) {
     findingsOutput.textContent = "Observation failed: " + error.message;
   }
+});
+
+suggestionButton.addEventListener("click", async () => {
+  await refreshSuggestions();
+});
+
+secretForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.planId) {
+    secretNote.textContent = "generate a plan first";
+    return;
+  }
+  const approver = secretApprover.value.trim();
+  if (!approver) {
+    secretNote.textContent =
+      "the approver name is required: it names the person who approved the change";
+    return;
+  }
+  const values = collectValues();
+  if (!Object.keys(values).length) {
+    secretNote.textContent = "no value was supplied, so there is nothing to create";
+    return;
+  }
+  secretButton.disabled = true;
+  try {
+    const result = await post("/api/plans/" + state.planId + "/secret", {
+      values: values,
+      approver: approver,
+    });
+    clearValues();
+    const absent = result.absent || [];
+    secretNote.textContent = absent.length
+      ? "the secret " +
+        result.secret +
+        " now holds " +
+        result.keys.length +
+        " values in the namespace " +
+        result.namespace +
+        ". Still absent: " +
+        absent.join(", ") +
+        "."
+      : "the secret " +
+        result.secret +
+        " holds every value the application reads, in the namespace " +
+        result.namespace +
+        ".";
+    await loadSecret();
+  } catch (error) {
+    secretNote.textContent = "the secret was not created: " + error.message;
+  } finally {
+    secretButton.disabled = false;
+  }
+});
+
+secretFile.addEventListener("change", async () => {
+  const file = secretFile.files && secretFile.files[0];
+  if (!file) {
+    return;
+  }
+  const text = await file.text();
+  const values = parseValues(text);
+  const inputs = secretFields.querySelectorAll("input");
+  Array.prototype.forEach.call(inputs, (input) => {
+    const key = input.getAttribute("data-key");
+    if (key && values[key] !== undefined) {
+      input.value = values[key];
+    }
+  });
+  secretNote.textContent =
+    "the file was read in the browser. The values are sent when the secret" +
+    " is created.";
 });
 
 // The prompts are read after every element is bound, so the token field
@@ -339,6 +731,18 @@ loadPrompts();
 // The portal is a plain script in the browser, so what it writes for a
 // reader is exported for the test that reads the same text.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { describeJob: describeJob, describePlan: describePlan };
+  module.exports = {
+    describeJob: describeJob,
+    describePlan: describePlan,
+    describeSuggestion: describeSuggestion,
+    describeSuggestions: describeSuggestions,
+    suggestionButtonLabel: suggestionButtonLabel,
+    kindLabel: kindLabel,
+    parseValues: parseValues,
+    renderSuggestions: renderSuggestions,
+    refreshSuggestions: refreshSuggestions,
+    runSuggestion: runSuggestion,
+    collectValues: collectValues,
+    state: state,
+  };
 }
-

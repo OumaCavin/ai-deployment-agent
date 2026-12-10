@@ -103,7 +103,9 @@ spec:
 - The values the application reads before it serves come from a secret of the
   namespace. The workload names the secret and the key, the key is optional so
   a missing value is reported by the application itself, and no value is ever
-  written into the manifest.
+  written into the manifest. The secret itself is not an artifact: the
+  operator creates it, so an apply of the manifests never wipes the values
+  that are already there.
 - The Ingress exists only when a host is published, and it carries
   `nginx.ingress.kubernetes.io/ssl-redirect: "false"` so a plain HTTP
   address stays reachable.

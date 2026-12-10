@@ -49,7 +49,7 @@ Everything else is read from the repository: runtime, framework, port, build and
    The context is the whole repository, so it carries every file the repository has: the `.env` files, the CI files of another provider, the lock files, and the assets the application never serves. Exclude them with a `.dockerignore`, which is an artifact of the plan, so the exclusion travels with the build, and check what the image would carry before it is built. A credential that is copied into a layer is readable on every node that pulls the image, and it is readable by everyone who can pull it.
 
 4. **Declare the values the application reads at startup.**
-   Read the constructors and the `process.env` reads that run before the application binds its port. Every value the application cannot start without is a finding and belongs in a Secret of the namespace, named by the Deployment and never written into it. The agent cannot invent a value: it names the secret and the keys, and the operator fills them in. A client library that throws on a missing key (`new Resend(undefined)`) stops the container before it serves anything, and the pod never becomes ready.
+   Read the constructors and the `process.env` reads that run before the application binds its port. Every value the application cannot start without is a finding and belongs in a Secret of the namespace, named by the Deployment and never written into it. The agent cannot invent a value: it names the secret and the keys, and the operator fills them in. The secret is created by the operator and not by an artifact, so an apply never wipes the values that are already there; the values are written to a file only the owner can read, the secret is rendered from that file and applied, and both files are removed. A value never travels in the arguments of a process, in the plan, in the job record or in the log. A client library that throws on a missing key (`new Resend(undefined)`) stops the container before it serves anything, and the pod never becomes ready.
 
 5. **Write the container file from the template of the stack.**
    Multi stage, dependencies installed only for what the runtime needs, a non-root user, the port exposed, and a start command that names a file the repository has. The rules and the per-stack templates are in `artifact-rules.md`.
@@ -72,7 +72,10 @@ Everything else is read from the repository: runtime, framework, port, build and
 11. **Prove the deployment before you hand over an address.**
    Wait for the rollout, then wait for the application to answer on the address, and report the address only when it answers. A deployment without an answer is a deployment in progress, and saying so plainly costs a minute and saves a support call.
 
-12. **Make it reproducible.**
+12. **Rank the steps you built, and let the model order them.**
+   When a finding stands in the way, offer the steps that would fix it: the secret of the startup values, a change in the repository, a change on the cluster that the allowlist holds. The advisory model orders that list and gives a confidence, and it may only choose from the steps you built: a step it names that you do not know is dropped, so the answer carries a ranking and never a command of the model. A change in the repository is a command for the operator, because the source of an application is not yours to change, and a change on the cluster waits for an approval that names the person who accepted it.
+
+13. **Make it reproducible.**
    The same repository and the same inputs must regenerate the same artifacts. The image tag is the identity of a deployment, so it is the one value excluded from that comparison. Rebuilding the plan from a fresh clone and comparing every artifact catches an artifact that was edited by hand after it was published.
 
 ## Output contract
