@@ -26,7 +26,7 @@ from .config import (
     VMSettings,
 )
 
-from .detection import candidate_roots, detect_stack
+from .detection import candidate_roots, detect_stack, source_suffixes
 from .diagnosis import (
     build_actions,
     classify,
@@ -1856,6 +1856,10 @@ class DeploymentAgent:
         # application in a folder of its own only reads the source of
         # that folder, and the detection scopes it afterwards.
         at_root = any(not candidate for candidate in app_roots)
+        # Only the source of the stack the plan deploys is read, so a
+        # helper of another language beside the application does not lend
+        # its values to the application.
+        suffixes = source_suffixes(files, app_roots)
         read = 0
         for relative in files:
             name = relative.split("/")[-1]
@@ -1864,7 +1868,7 @@ class DeploymentAgent:
             known = name.lower() in READABLE_FILES or name.endswith(
                 (".csproj", ".fsproj")
             )
-            source = in_app and name.lower().endswith(SOURCE_SUFFIXES)
+            source = in_app and name.lower().endswith(suffixes)
             if not known and not source:
                 continue
             if source:

@@ -236,6 +236,72 @@ _ENV_READ = re.compile(
 # The values the agent supplies itself, so they never belong in a secret.
 _AGENT_VALUES = frozenset({"PORT", "NODE_ENV"})
 
+# The suffixes of the source of a stack. The detector prefers the stack
+# of the first manifest it finds, so the source it reads is the source
+# of that stack.
+_STACK_SOURCE_SUFFIXES = {
+    "dotnet": (".cs",),
+    "node": (".cjs", ".js", ".jsx", ".mjs", ".ts", ".tsx"),
+    "python": (".py",),
+    "java": (".java", ".kt"),
+    "go": (".go",),
+}
+
+# Every suffix, for a repository whose applications do not agree on a
+# stack.
+_ALL_SOURCE_SUFFIXES = tuple(
+    suffix
+    for suffixes in _STACK_SOURCE_SUFFIXES.values()
+    for suffix in suffixes
+)
+
+
+def _language_of(names: Sequence[str]) -> str:
+    """Return the stack the manifests of a folder point at."""
+    if any(name.endswith((".csproj", ".fsproj")) for name in names):
+        return "dotnet"
+    if "package.json" in names:
+        return "node"
+    if any(name in {"requirements.txt", "pyproject.toml", "setup.py"} for name in names):
+        return "python"
+    if any(name in {"pom.xml", "build.gradle", "build.gradle.kts"} for name in names):
+        return "java"
+    if "go.mod" in names:
+        return "go"
+    return ""
+
+
+def source_suffixes(
+    files: Sequence[str], app_roots: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """Return the suffixes of the source of the stack the repository holds.
+
+    A repository may hold a helper of another language beside its
+    application, and the values that helper reads are not values the
+    application reads. Only the source of the stack the plan deploys is
+    read, unless the applications of the repository do not agree on a
+    stack, and then every source is read.
+    """
+    roots = sorted({root.lower() for root in app_roots}) or [""]
+    languages: set[str] = set()
+    for root in roots:
+        prefix = f"{root}/" if root else ""
+        names = []
+        for path in files:
+            lowered = path.lower()
+            if prefix:
+                if not lowered.startswith(prefix):
+                    continue
+            elif "/" in lowered:
+                continue
+            names.append(lowered.rsplit("/", 1)[-1])
+        language = _language_of(names)
+        if language:
+            languages.add(language)
+    if len(languages) == 1:
+        return _STACK_SOURCE_SUFFIXES[languages.pop()]
+    return _ALL_SOURCE_SUFFIXES
+
 # The mount point of a rate limiter. A limiter in front of the health
 # route counts the probes, and the probes come from the node, so every
 # pod on the node shares one counter.

@@ -250,3 +250,16 @@ def test_the_portal_creates_the_secret_of_any_repository(tmp_path, monkeypatch):
     assert body["declared"] == ["SENTRY_DSN"]
     assert "SENTRY_DSN" in body["keys"]
     assert "postgres://localhost/tour" not in json.dumps(body)
+
+def test_a_helper_of_another_language_does_not_lend_its_values(tmp_path):
+    """The values of the application are the values of its own stack."""
+    files = dict(NODE_APP)
+    files["tools/helper.py"] = (
+        "import os\n"
+        "\n"
+        'HELPER_TOKEN = os.getenv("HELPER_TOKEN")\n'
+    )
+    _agent, plan = _plan_for(tmp_path, "tour-with-helper", files)
+
+    assert plan.stack.startup_values == ["SUPABASE_URL"]
+    assert "HELPER_TOKEN" not in plan.artifacts.manifests["k8s/deployment.yaml"]
