@@ -578,6 +578,12 @@ starts. The secret belongs to the cluster of the path of the plan, and a plan
 of the machine path has no cluster: its values are read from the environment
 of the machine.
 
+**Add a value** adds a row for a value the plan does not name, for a value
+the detector cannot see. The declaration is an input of the plan, so the plan
+holds it, the workload reads it and the same repository with the same inputs
+generates the same artifacts. The panel says what changed, and the deployment
+runs again to pick the value up.
+
 The command line does the same:
 
 ```bash

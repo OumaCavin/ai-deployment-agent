@@ -936,10 +936,16 @@ a repository and a target is enough to deploy.
 
 ## The values the application reads
 
-An application that reads `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`,
-`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` or `RESEND_API_KEY` before
-it serves needs those values in the cluster. The plan names them, and the
-agent never invents one and never copies one out of the repository.
+An application that reads a value from its environment before it serves needs
+that value in the cluster. The plan names it, and the agent never invents one
+and never copies one out of the repository.
+
+The names come from the repository itself, and the mechanism is the same for
+every stack the agent deploys: `process.env.X` in Node and TypeScript,
+`os.environ` and `os.getenv` in Python, `System.getenv` in Java and Kotlin,
+`os.Getenv` in Go and `Environment.GetEnvironmentVariable` in .NET. A Go
+service that reads `DATABASE_URL` is planned the same way as a Node service
+that reads `SUPABASE_URL`.
 
 The secret that holds them is named after the workload, `tour-values` for
 the workload `tour`, and the workload reads it with `optional: true`, so a
@@ -982,6 +988,22 @@ carry the names of the keys and not their values.
 A value that is still missing is named in the report, and a second run
 updates the secret. The secret is rendered first and applied afterwards, so a
 secret that is already there is updated and never refused.
+
+A value the detector cannot see, because the application reads it in a way no
+pattern matches, is still a value the application reads. The operator names it,
+and the workload reads it too: the declaration is an input of the plan, so the
+plan file carries it, the manifests carry it and the same repository with the
+same inputs generates the same artifacts.
+
+```text
+$ deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
+The plan now reads these values, and the workload reads them:
+  SENTRY_DSN
+Deploy again, so the workload picks them up. The plan file holds the declaration.
+```
+
+The portal has the same door: **Add a value** adds a row for a value the plan
+does not name, and the panel says what the declaration changed.
 
 A container reads the values of a secret when it starts, so the pods that are
 running keep the old ones. The workload is restarted as part of the same

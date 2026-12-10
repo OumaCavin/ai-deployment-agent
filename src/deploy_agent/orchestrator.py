@@ -170,6 +170,7 @@ SOURCE_SUFFIXES = (
     ".java",
     ".js",
     ".jsx",
+    ".kt",
     ".mjs",
     ".py",
     ".ts",
@@ -360,50 +361,25 @@ class DeploymentAgent:
         stack = detect_stack(repository_files, contents)
         if request.container_port:
             stack.port = request.container_port
+        # A value the operator declared is a value the application reads,
+        # so the workload reads it as well. The declaration is an input of
+        # the plan, so the same repository and the same inputs generate
+        # the same artifacts.
+        declared = [key for key in dict.fromkeys(request.declared_values) if key]
+        if declared:
+            stack.startup_values = sorted(set(stack.startup_values) | set(declared))
+            stack.evidence.append(
+                "the operator declared the values: " + ", ".join(declared)
+            )
 
         plan_id = uuid.uuid4().hex[:12]
         image_repository = request.image_repository or request.service_name
         image_tag = self._image_tag(plan_id)
         service_connections = request.service_connections
 
-        dockerfile = render_dockerfile(stack)
-        # The context of the build is the whole repository, so the file
-        # that keeps the credentials out of the image belongs with the
-        # artifacts.
-        files = {".dockerignore": render_dockerignore(stack)}
-        if stack.language == "unknown":
-            # A repository without a runtime serves its files, and the
-            # server of that image listens on 8080 out of the box. The
-            # plan names another port, so the image needs a
-            # configuration that listens on it.
-            files[NGINX_CONFIG] = render_nginx_config(stack.port)
-        if request.target == "vm":
-            # A virtual machine runs the container directly, so the
-            # artifacts of that path are a compose file and the script
-            # that starts it, not the manifests of a cluster.
-            image = self._image_reference(request, image_repository, image_tag)
-            manifests = {}
-            pipeline_yaml = ""
-            files.update(
-                {
-                    "vm/compose.yaml": render_vm_compose(request, stack, image),
-                    "vm/deploy.sh": render_vm_script(request, self._vm_runtime()),
-                }
-            )
-        else:
-            manifests = render_manifests(request, stack, image_repository, image_tag)
-            pipeline_yaml = render_pipeline(
-                request,
-                stack,
-                image_repository=image_repository,
-                image_tag=image_tag,
-                source_endpoint=service_connections.source or "bitbucket-cloud",
-                registry_endpoint=service_connections.registry or "acr-service-connection",
-                cluster_endpoint=service_connections.cluster or "kubernetes-service-connection",
-                manifests=sorted(manifests),
-            )
-
-        artifacts = self._artifacts(dockerfile, pipeline_yaml, manifests, files)
+        artifacts = self._artifacts_for(
+            request, stack, image_repository, image_tag, service_connections
+        )
         findings = self._validate(artifacts, request, stack)
         findings.extend(self._context_findings(repository_files))
 
@@ -413,6 +389,7 @@ class DeploymentAgent:
             stack=stack,
             artifacts=artifacts,
             findings=findings,
+            image_tag=image_tag,
         )
         self._audit.record(
             "plan.created",
@@ -470,6 +447,114 @@ class DeploymentAgent:
         if not result:
             return "", self._llm.unavailable_reason()
         return _format_guidance(result), ""
+
+    def _artifacts_for(
+        self,
+        request: DeploymentRequest,
+        stack: Any,
+        image_repository: str,
+        image_tag: str,
+        service_connections: Any = None,
+    ) -> Any:
+        """Render the artifacts of a plan.
+
+        The same call renders the artifacts of a new plan and the
+        artifacts of a plan whose values the operator declared, so both
+        carry the same image and the same rules.
+        """
+        dockerfile = render_dockerfile(stack)
+        # The context of the build is the whole repository, so the file
+        # that keeps the credentials out of the image belongs with the
+        # artifacts.
+        files = {".dockerignore": render_dockerignore(stack)}
+        if stack.language == "unknown":
+            # A repository without a runtime serves its files, and the
+            # server of that image listens on 8080 out of the box. The
+            # plan names another port, so the image needs a
+            # configuration that listens on it.
+            files[NGINX_CONFIG] = render_nginx_config(stack.port)
+        if request.target == "vm":
+            # A virtual machine runs the container directly, so the
+            # artifacts of that path are a compose file and the script
+            # that starts it, not the manifests of a cluster.
+            image = self._image_reference(request, image_repository, image_tag)
+            manifests = {}
+            pipeline_yaml = ""
+            files.update(
+                {
+                    "vm/compose.yaml": render_vm_compose(request, stack, image),
+                    "vm/deploy.sh": render_vm_script(request, self._vm_runtime()),
+                }
+            )
+            return self._artifacts(dockerfile, pipeline_yaml, manifests, files)
+        connections = service_connections or request.service_connections
+        manifests = render_manifests(request, stack, image_repository, image_tag)
+        pipeline_yaml = render_pipeline(
+            request,
+            stack,
+            image_repository=image_repository,
+            image_tag=image_tag,
+            source_endpoint=connections.source or "bitbucket-cloud",
+            registry_endpoint=connections.registry or "acr-service-connection",
+            cluster_endpoint=connections.cluster or "kubernetes-service-connection",
+            manifests=sorted(manifests),
+        )
+        return self._artifacts(dockerfile, pipeline_yaml, manifests, files)
+
+    def declare_values(self, plan: DeploymentPlan, keys: Sequence[str]) -> list[str]:
+        """Record the values the operator declares and render the plan again.
+
+        A value the detector cannot see, because the application reads it
+        in a way no pattern matches, is still a value the application
+        reads. The operator names it, the plan records it as an input and
+        the workload reads it, so the secret is of use to the deployment
+        and not only to the operator.
+        """
+        declared = [
+            key
+            for key in dict.fromkeys(keys)
+            if key and key not in plan.request.declared_values
+        ]
+        if not declared:
+            return []
+        request = plan.request.model_copy(
+            update={
+                "declared_values": sorted(
+                    set(plan.request.declared_values) | set(declared)
+                )
+            }
+        )
+        stack = plan.stack.model_copy(
+            update={
+                "startup_values": sorted(
+                    set(plan.stack.startup_values) | set(declared)
+                )
+            }
+        )
+        evidence = [
+            line
+            for line in stack.evidence
+            if not line.startswith("the operator declared the values:")
+        ]
+        evidence.append("the operator declared the values: " + ", ".join(declared))
+        stack = stack.model_copy(update={"evidence": evidence})
+        image_repository = request.image_repository or request.service_name
+        artifacts = self._artifacts_for(
+            request,
+            stack,
+            image_repository,
+            plan.image_tag or self._image_tag(plan.id),
+        )
+        plan.request = request
+        plan.stack = stack
+        plan.artifacts = artifacts
+        self._audit.record(
+            "plan.values_declared",
+            plan_id=plan.id,
+            values=declared,
+            service=request.service_name,
+        )
+        return declared
 
     # -- suggestions -------------------------------------------------------
 
@@ -648,6 +733,16 @@ class DeploymentAgent:
         if self._kube is None:
             raise RuntimeError("Kubernetes client is not configured")
         keys = list(plan.stack.startup_values)
+        # A value the operator supplied that the plan does not name is a
+        # value the application reads, so the plan records it and the
+        # workload reads it too.
+        extra = [
+            key
+            for key in values
+            if key and key not in keys and (values.get(key) or "").strip()
+        ]
+        declared = self.declare_values(plan, extra) if extra else []
+        keys = list(plan.stack.startup_values)
         if not keys:
             raise ValueError(
                 "the application reads no value, so it needs no secret"
@@ -703,6 +798,7 @@ class DeploymentAgent:
             namespace=namespace,
             keys=sorted(supplied),
             absent=absent,
+            declared=declared,
             restarted=restarted,
             approver=approver,
         )
@@ -711,6 +807,7 @@ class DeploymentAgent:
             "namespace": namespace,
             "keys": sorted(supplied),
             "absent": absent,
+            "declared": declared,
             "restarted": restarted,
             "output": output,
         }
@@ -1754,11 +1851,16 @@ class DeploymentAgent:
         """
         contents: dict[str, str] = {}
         prefixes = tuple(f"{candidate.lower()}/" for candidate in app_roots if candidate)
+        # An application that sits in the root of the repository is the
+        # repository, so its source is read. A repository that keeps its
+        # application in a folder of its own only reads the source of
+        # that folder, and the detection scopes it afterwards.
+        at_root = any(not candidate for candidate in app_roots)
         read = 0
         for relative in files:
             name = relative.split("/")[-1]
             lowered = relative.lower()
-            in_app = any(lowered.startswith(prefix) for prefix in prefixes)
+            in_app = at_root or any(lowered.startswith(prefix) for prefix in prefixes)
             known = name.lower() in READABLE_FILES or name.endswith(
                 (".csproj", ".fsproj")
             )

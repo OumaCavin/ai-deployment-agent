@@ -263,3 +263,39 @@ def test_an_input_that_ends_early_says_what_to_do(monkeypatch, tmp_path, capsys)
     error = capsys.readouterr().err
     assert "the values were not entered" in error
     assert "--values-file" in error
+
+def test_a_value_the_operator_declares_reaches_the_workload(
+    monkeypatch, tmp_path, capsys
+):
+    """A value the detector cannot see is a value the application reads."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    plan_path = _plan_file(monkeypatch, tmp_path)
+    values_path = tmp_path / "values.env"
+    values_path.write_text(
+        "SUPABASE_URL=https://example.supabase.co\n"
+        "SENTRY_DSN=https://key@sentry.example.com/1\n",
+        encoding="utf-8",
+    )
+
+    exit_code = main(
+        [
+            "secret-set",
+            "--plan",
+            str(plan_path),
+            "--values-file",
+            str(values_path),
+            "--approver",
+            "cavin.otieno",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "SENTRY_DSN" in output
+    assert "Deploy again" in output
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["request"]["declared_values"] == ["SENTRY_DSN"]
+    assert "SENTRY_DSN" in plan["stack"]["startup_values"]
+    assert "SENTRY_DSN" in plan["artifacts"]["manifests"]["k8s/deployment.yaml"]
+    # The value itself is nowhere in the plan.
+    assert "https://key@sentry.example.com/1" not in plan_path.read_text(encoding="utf-8")

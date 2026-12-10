@@ -381,6 +381,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "namespace": result["namespace"],
             "keys": result["keys"],
             "absent": result["absent"],
+            "declared": result["declared"],
             "restarted": result["restarted"],
             "output": result["output"][:400],
         }

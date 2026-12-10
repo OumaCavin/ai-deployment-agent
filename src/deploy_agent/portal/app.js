@@ -29,6 +29,7 @@ const secretFields = document.getElementById("secret-fields");
 const secretFile = document.getElementById("secret-file");
 const secretApprover = document.getElementById("secret-approver");
 const secretButton = document.getElementById("secret-button");
+const addValueButton = document.getElementById("secret-add-button");
 const secretNote = document.getElementById("secret-note");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
@@ -45,6 +46,20 @@ function headers(extra) {
   return result;
 }
 
+function readableDetail(text) {
+  // The agent answers a refusal with the reason of it. The body of the
+  // answer is JSON, so the reason is read out of it.
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && parsed.detail) {
+      return String(parsed.detail);
+    }
+  } catch (error) {
+    // The body is not JSON, so the text itself is the reason.
+  }
+  return text;
+}
+
 async function post(url, body) {
   const response = await fetch(url, {
     method: "POST",
@@ -53,7 +68,7 @@ async function post(url, body) {
   });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(detail);
+    throw new Error(readableDetail(detail));
   }
   return response.json();
 }
@@ -61,7 +76,7 @@ async function post(url, body) {
 async function get(url) {
   const response = await fetch(url, { headers: headers() });
   if (!response.ok) {
-    throw new Error(await response.text());
+    throw new Error(readableDetail(await response.text()));
   }
   return response.json();
 }
@@ -422,6 +437,30 @@ async function runSuggestion(item) {
 
 // -- the values the application reads ------------------------------------
 
+function secretRow(key, readonly) {
+  // A row holds the name of the value and the value itself. The names
+  // the application reads are fixed, and a name the operator adds is a
+  // value the detector could not see.
+  const label = document.createElement("label");
+  label.className = "field-row";
+  const name = document.createElement("input");
+  name.type = "text";
+  name.className = "field-key";
+  name.value = key || "";
+  name.placeholder = "the name of the value";
+  if (readonly) {
+    name.readOnly = true;
+  }
+  const value = document.createElement("input");
+  value.type = "password";
+  value.className = "field-value";
+  value.autocomplete = "off";
+  value.placeholder = "the value of " + (key || "the value");
+  label.appendChild(name);
+  label.appendChild(value);
+  return label;
+}
+
 function renderSecretFields(result) {
   secretFields.textContent = "";
   const required = result.required || [];
@@ -433,15 +472,7 @@ function renderSecretFields(result) {
   }
   secretButton.disabled = false;
   required.forEach((key) => {
-    const label = document.createElement("label");
-    label.textContent = key;
-    const input = document.createElement("input");
-    input.type = "password";
-    input.autocomplete = "off";
-    input.setAttribute("data-key", key);
-    input.placeholder = "the value of " + key;
-    label.appendChild(input);
-    secretFields.appendChild(label);
+    secretFields.appendChild(secretRow(key, true));
   });
   const absent = result.absent || [];
   if (result.reachable === false) {
@@ -486,21 +517,32 @@ async function loadSecret(keys) {
   if (keys && keys.length) {
     // The step named the values, so the panel shows them and the first
     // of them takes the attention of the reader.
-    const inputs = Array.prototype.slice.call(secretFields.querySelectorAll("input"));
-    const named = inputs.find((input) => keys.indexOf(input.getAttribute("data-key")) >= 0);
-    const first = named || inputs[0];
+    const rows = secretRows();
+    const named = rows.find((row) => {
+      const name = row.querySelector(".field-key");
+      return name && keys.indexOf((name.value || "").trim()) >= 0;
+    });
+    const first = named || rows[0];
     if (first) {
-      first.focus();
+      const value = first.querySelector(".field-value");
+      if (value) {
+        value.focus();
+      }
     }
   }
 }
 
+function secretRows() {
+  return Array.prototype.slice.call(secretFields.querySelectorAll(".field-row"));
+}
+
 function collectValues() {
   const values = {};
-  const inputs = secretFields.querySelectorAll("input");
-  Array.prototype.forEach.call(inputs, (input) => {
-    const key = input.getAttribute("data-key");
-    const text = (input.value || "").trim();
+  secretRows().forEach((row) => {
+    const name = row.querySelector(".field-key");
+    const value = row.querySelector(".field-value");
+    const key = name ? (name.value || "").trim() : "";
+    const text = value ? (value.value || "").trim() : "";
     if (key && text) {
       values[key] = text;
     }
@@ -509,9 +551,11 @@ function collectValues() {
 }
 
 function clearValues() {
-  const inputs = secretFields.querySelectorAll("input");
-  Array.prototype.forEach.call(inputs, (input) => {
-    input.value = "";
+  secretRows().forEach((row) => {
+    const value = row.querySelector(".field-value");
+    if (value) {
+      value.value = "";
+    }
   });
 }
 
@@ -676,6 +720,17 @@ suggestionButton.addEventListener("click", async () => {
   await refreshSuggestions();
 });
 
+addValueButton.addEventListener("click", () => {
+  // A value the detector cannot see is still a value the application
+  // reads, so the operator names it.
+  const row = secretRow("", false);
+  secretFields.appendChild(row);
+  const name = row.querySelector(".field-key");
+  if (name) {
+    name.focus();
+  }
+});
+
 secretForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!state.planId) {
@@ -705,6 +760,12 @@ secretForm.addEventListener("submit", async (event) => {
       ? " The workload was restarted, so its pods read the values now."
       : " The workload was not running yet, so it reads the values when it" +
         " starts.";
+    const declared = result.declared || [];
+    const declaration = declared.length
+      ? " The plan now reads " +
+        declared.join(", ") +
+        ", and the workload reads them: deploy again so it picks them up."
+      : "";
     await loadSecret();
     secretNote.textContent = (absent.length
       ? "the secret " +
@@ -720,7 +781,7 @@ secretForm.addEventListener("submit", async (event) => {
         result.secret +
         " holds every value the application reads, in the namespace " +
         result.namespace +
-        ".") + restart;
+        ".") + restart + declaration;
   } catch (error) {
     secretNote.textContent = "the secret was not created: " + error.message;
   } finally {

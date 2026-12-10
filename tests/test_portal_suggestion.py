@@ -71,8 +71,14 @@ function makeElement(tag) {
       element.children.push(child);
       return child;
     },
-    querySelectorAll: function () {
-      return [];
+    querySelectorAll: function (selector) {
+      const name = selector.replace(".", "");
+      return element.children.filter(function (child) {
+        if (name === "input") {
+          return child.tagName === "input";
+        }
+        return child.className === name || child.className.indexOf(name) >= 0;
+      });
     },
     querySelector: function (selector) {
       const name = selector.replace(".", "");
@@ -250,7 +256,7 @@ def test_the_step_of_the_values_opens_the_panel_of_the_values(tmp_path):
           note: globalThis.elements["suggestion-note"].textContent,
           labels: fields.children.length,
           keys: fields.children.map(function (label) {
-            return label.children[0].getAttribute("data-key");
+            return label.children[0].value;
           }),
           secretNote: globalThis.elements["secret-note"].textContent,
         }));
@@ -296,14 +302,15 @@ def test_the_values_reach_the_agent_and_the_approver_with_them(tmp_path):
         """
         portal.state.planId = "plan1";
         globalThis.elements["secret-approver"].value = "cavin.otieno";
-        const input = {
-          value: "https://example.supabase.co",
-          getAttribute: function (name) {
-            return name === "data-key" ? "SUPABASE_URL" : null;
+        const name = { value: "SUPABASE_URL" };
+        const value = { value: "https://example.supabase.co" };
+        const row = {
+          querySelector: function (selector) {
+            return selector === ".field-key" ? name : value;
           },
         };
         globalThis.elements["secret-fields"].querySelectorAll = function () {
-          return [input];
+          return [row];
         };
         globalThis.responses["/api/plans/plan1/secret"] = {
           body: {
@@ -321,7 +328,7 @@ def test_the_values_reach_the_agent_and_the_approver_with_them(tmp_path):
         console.log(JSON.stringify({
           calls: globalThis.calls,
           note: globalThis.elements["secret-note"].textContent,
-          cleared: input.value,
+          cleared: value.value,
         }));
         """,
     )
@@ -544,3 +551,42 @@ def test_a_step_of_the_repository_without_a_command_offers_no_button(tmp_path):
 
     result = json.loads(output)
     assert result["buttons"] == ["", "Show the command"]
+
+def test_the_operator_adds_a_value_the_detector_did_not_find(tmp_path):
+    """A value the detector cannot see is named by the operator."""
+    output = _run(
+        tmp_path,
+        """
+        portal.state.planId = "plan1";
+        globalThis.responses["/api/plans/plan1/secret"] = {
+          body: {
+            secret: "tour-values",
+            namespace: "apps-tour",
+            required: ["SUPABASE_URL"],
+            present: [],
+            absent: ["SUPABASE_URL"],
+            reachable: true,
+          },
+        };
+        await portal.loadSecret();
+        globalThis.elements["secret-add-button"].listeners.click[0]();
+        const rows = globalThis.elements["secret-fields"].children;
+        rows[0].children[1].value = "https://example.supabase.co";
+        rows[1].children[0].value = "SENTRY_DSN";
+        rows[1].children[1].value = "https://key@sentry.example.com/1";
+        globalThis.elements["secret-approver"].value = "cavin.otieno";
+        await globalThis.elements["secret-form"].listeners.submit[0]({
+          preventDefault: function () {},
+        });
+        console.log(JSON.stringify({ calls: globalThis.calls }));
+        """,
+    )
+
+    calls = json.loads(output)["calls"]
+    posted = [call for call in calls if call["method"] == "POST"]
+    assert posted[0]["url"] == "/api/plans/plan1/secret"
+    assert posted[0]["body"]["values"] == {
+        "SUPABASE_URL": "https://example.supabase.co",
+        "SENTRY_DSN": "https://key@sentry.example.com/1",
+    }
+    assert posted[0]["body"]["approver"] == "cavin.otieno"

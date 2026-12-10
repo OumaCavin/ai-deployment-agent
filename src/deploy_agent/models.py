@@ -107,6 +107,10 @@ class DeploymentRequest(BaseModel):
     workspace_path: str = ""
     kubeconfig: str = ""
     context: str = ""
+    # The values the operator declared and the detector could not read.
+    # They are an input of the plan, so the same repository and the same
+    # inputs generate the same artifacts.
+    declared_values: list[str] = Field(default_factory=list)
 
     @property
     def workspace_folder(self) -> str:
@@ -171,6 +175,10 @@ class DeploymentPlan(BaseModel):
     findings: list[str] = Field(default_factory=list)
     requires_approval: bool = True
     created_at: str = Field(default_factory=utc_now)
+    # The tag of the image the plan deploys. The plan names it, so the
+    # artifacts can be rendered again without changing the image that was
+    # pushed.
+    image_tag: str = ""
 
 
 class Finding(BaseModel):

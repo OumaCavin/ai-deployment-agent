@@ -1782,17 +1782,34 @@ def _dispatch(
             print(f"error: {error}", file=sys.stderr)
             return 2
         bound.register_plan(plan)
+        known = list(plan.request.declared_values)
+        result = None
+        status = 0
         try:
             result = bound.apply_secret(plan, values, args.approver)
-        except PermissionError as error:
+        except (PermissionError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
-            return 2
-        except ValueError as error:
-            print(f"error: {error}", file=sys.stderr)
-            return 2
-        except RuntimeError as error:
-            print(f"error: {error}", file=sys.stderr)
-            return 2
+            status = 2
+        finally:
+            # A value the operator declared is an input of the plan, so
+            # the plan file carries it, even when the secret could not be
+            # created.
+            declared = [
+                key for key in plan.request.declared_values if key not in known
+            ]
+            if declared:
+                _save_json(args.plan, plan.model_dump())
+                print(
+                    "The plan now reads these values, and the workload reads them:"
+                )
+                for key in declared:
+                    print(f"  {key}")
+                print(
+                    "Deploy again, so the workload picks them up. The plan file"
+                    " holds the declaration."
+                )
+        if result is None:
+            return status
         print(
             f"The secret {name} holds the {len(result['keys'])} values the"
             " application reads, in the namespace"

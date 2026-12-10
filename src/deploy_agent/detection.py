@@ -212,19 +212,25 @@ _CODE_SUFFIXES = (
     ".java",
     ".js",
     ".jsx",
+    ".kt",
     ".mjs",
     ".py",
     ".ts",
     ".tsx",
 )
 
-# The values a program reads from its environment.
+# The values a program reads from its environment. Every stack the agent
+# deploys reads its environment in its own way, and a value the detector
+# cannot see is a value the operator has to name.
 _ENV_READ = re.compile(
     r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)"
     r"|process\.env\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]"
     r"|os\.environ\.get\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
     r"|os\.environ\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]"
     r"|os\.getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
+    r"|System\.getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
+    r"|os\.Getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
+    r"|Environment\.GetEnvironmentVariable\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
 )
 
 # The values the agent supplies itself, so they never belong in a secret.
