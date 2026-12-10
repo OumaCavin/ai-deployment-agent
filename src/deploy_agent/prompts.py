@@ -45,6 +45,25 @@ GUIDANCE_INSTRUCTION = (
     " do not change the classification of a finding."
 )
 
+# The prompt of the suggestion step. It carries the open findings and
+# the actions the agent may take, and it ranks them. The model never
+# writes an action of its own.
+SUGGESTION_SYSTEM = (
+    "You are the advisor of a zero-touch deployment agent. You are given the"
+    " open findings of a deployment and the steps the agent may take. Name the"
+    " steps that would fix the problem, the most confident one first. You may"
+    " only choose from the steps you are given, you never write a command of"
+    " your own, and you never change the classification of a finding."
+)
+
+# The instruction that follows the suggestion prompt.
+SUGGESTION_INSTRUCTION = (
+    "Answer with {\"suggestions\": [{\"action\": \"<the id of one of the given"
+    " steps>\", \"confidence\": \"high|medium|low\", \"reason\": \"<one"
+    " sentence>\"}]}. Give at most three suggestions, the most confident one"
+    " first, and give none when no step of the list would fix the problem."
+)
+
 # Every prompt of the agent, with the place that uses it.
 PROMPTS = {
     "troubleshooting": {
@@ -58,6 +77,12 @@ PROMPTS = {
         "system": CONNECTIVITY_SYSTEM,
         "instruction": CONNECTIVITY_INSTRUCTION,
         "used_by": "deploy_agent.cli:_model_check",
+    },
+    "suggestion": {
+        "purpose": "rank the steps that would fix the open findings",
+        "system": SUGGESTION_SYSTEM,
+        "instruction": SUGGESTION_INSTRUCTION,
+        "used_by": "deploy_agent.orchestrator:DeploymentAgent.suggestion",
     },
     "guidance": {
         "purpose": "review a plan against the rules of the agent",

@@ -14,12 +14,14 @@ import hmac
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .appconfig import load_app_configuration
 from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
+from .generators import startup_secret_name
+from .integrations.kubernetes import KubernetesError
 from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 from . import prompts
@@ -39,6 +41,17 @@ class RemediationPayload(BaseModel):
     """Selection of one remediation action and its approver."""
 
     action_id: str
+    approver: str
+
+
+class SecretPayload(BaseModel):
+    """The values the application reads, and the approver of the change.
+
+    The values travel to the cluster and nowhere else. They are never
+    written into the plan, the job record, the audit log or an artifact.
+    """
+
+    values: dict[str, str] = Field(default_factory=dict)
     approver: str
 
 
@@ -215,9 +228,14 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         workspace = settings.bitbucket.workspace if settings.bitbucket else ""
         provider = payload.repository.provider
         if provider not in {"bitbucket", "github", "local"}:
-            provider = parse_repository_url(
-                payload.repository.url, default_owner=workspace
-            ).provider
+            try:
+                provider = parse_repository_url(
+                    payload.repository.url, default_owner=workspace
+                ).provider
+            except ValueError as error:
+                # The address names no repository the agent may read, so
+                # the answer says why instead of failing on the way.
+                raise HTTPException(status_code=400, detail=str(error)) from error
         target = payload.target or "cloud"
         profile = settings.local if target == "local" else settings.cloud
         # The form may leave the name of the workload empty, and then the
@@ -275,6 +293,86 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         destination = Path(payload.destination).expanduser().resolve()
         agent.publish(plan, destination)
         return {"plan_id": plan_id, "destination": str(destination)}
+
+    @app.post("/api/plans/{plan_id}/suggestion", dependencies=guard)
+    def suggest_steps(plan_id: str) -> dict:
+        """Return the steps that would fix the open findings of a plan.
+
+        The agent builds the steps and the model ranks them, so a step
+        the agent does not know is never offered.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        suggestions = agent.suggestion(plan)
+        return {"suggestions": [item.model_dump() for item in suggestions]}
+
+    @app.get("/api/plans/{plan_id}/secret", dependencies=guard)
+    def show_plan_secret(plan_id: str) -> dict:
+        """Return the values the application reads and the secret that holds them.
+
+        Only the names of the keys are read from the cluster. The values
+        stay inside the cluster, so they are never sent to the browser.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        name = startup_secret_name(plan.request.service_name)
+        required = list(plan.stack.startup_values)
+        present: list[str] = []
+        reachable = True
+        if required:
+            bound = agent.bound_to(
+                context=plan.request.context, kubeconfig=plan.request.kubeconfig
+            )
+            try:
+                present = bound.kubernetes.secret_keys(plan.request.namespace, name)
+            except (OSError, KubernetesError):
+                # The cluster cannot be reached right now. The values the
+                # application reads are still known, so they are reported
+                # and the operator fills them in.
+                reachable = False
+        absent = [key for key in required if key not in present]
+        return {
+            "plan_id": plan.id,
+            "secret": name,
+            "namespace": plan.request.namespace,
+            "required": required,
+            "present": present,
+            "absent": absent,
+            "reachable": reachable,
+        }
+
+    @app.post("/api/plans/{plan_id}/secret", dependencies=guard)
+    def set_plan_secret(plan_id: str, payload: SecretPayload) -> dict:
+        """Create the secret that holds the values the application reads.
+
+        The values are used once and are never stored: they reach the
+        namespace of the deployment and nowhere else.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        bound = agent.bound_to(
+            context=plan.request.context, kubeconfig=plan.request.kubeconfig
+        )
+        bound.register_plan(plan)
+        try:
+            result = bound.apply_secret(plan, payload.values, payload.approver)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {
+            "plan_id": plan.id,
+            "secret": result["secret"],
+            "namespace": result["namespace"],
+            "keys": result["keys"],
+            "absent": result["absent"],
+            "output": result["output"][:400],
+        }
 
     @app.post("/api/jobs", dependencies=guard)
     def create_job(payload: ApprovalPayload) -> dict:
@@ -346,6 +444,23 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             # observation waits for it before it reads the workload.
             bound.wait_for_build(job)
         return bound.observe(job).model_dump()
+
+    @app.post("/api/jobs/{job_id}/suggestion", dependencies=guard)
+    def suggest_job_steps(job_id: str) -> dict:
+        """Return the steps that would fix the findings of a job.
+
+        The steps of a job carry the identifier of the remediation
+        action, so a step the reader chooses is applied under the same
+        approval and the same allowlist as any other remediation.
+        """
+        job = agent.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="unknown job")
+        plan = app.state.plans.get(job.plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        suggestions = agent.suggestion(plan, job.findings)
+        return {"suggestions": [item.model_dump() for item in suggestions]}
 
     @app.get("/api/jobs/{job_id}/remediation", dependencies=guard)
     def list_remediation(job_id: str) -> dict:

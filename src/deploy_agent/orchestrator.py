@@ -13,6 +13,7 @@ import json
 import tempfile
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Sequence
@@ -66,6 +67,8 @@ from .repositories import (
 from .prompts import (
     GUIDANCE_INSTRUCTION,
     GUIDANCE_SYSTEM,
+    SUGGESTION_INSTRUCTION,
+    SUGGESTION_SYSTEM,
     TROUBLESHOOTING_INSTRUCTION,
     TROUBLESHOOTING_SYSTEM,
 )
@@ -76,7 +79,15 @@ from .models import (
     is_generated_path,
     Finding,
     RemediationAction,
+    Suggestion,
     utc_now,
+)
+from .secrets import (
+    CREATE_SECRET,
+    create_arguments,
+    missing_keys,
+    write_manifest_file,
+    write_values_file,
 )
 from .security import AuditLog, assert_allowed_remediation, sanitise_for_model
 
@@ -433,6 +444,232 @@ class DeploymentAgent:
             return "", self._llm.unavailable_reason()
         return _format_guidance(result), ""
 
+    # -- suggestions -------------------------------------------------------
+
+    def suggestion_options(
+        self, plan: DeploymentPlan, findings: Sequence[Finding] = ()
+    ) -> list[Suggestion]:
+        """Return the steps that would fix the open findings.
+
+        The list is built by the agent and not by the model: the model
+        only ranks it and explains it. A step that changes the repository
+        carries the command that applies it, because the agent never
+        edits the source of an application.
+        """
+        options: list[Suggestion] = []
+        stack = plan.stack
+        if stack.startup_values:
+            name = startup_secret_name(plan.request.service_name)
+            options.append(
+                Suggestion(
+                    id=CREATE_SECRET,
+                    kind="secret",
+                    title=(
+                        f"create the secret {name} with the values the application"
+                        " reads"
+                    ),
+                    reason=(
+                        "the application reads these values before it serves, and the"
+                        " workload names the secret"
+                    ),
+                    confidence="high",
+                    keys=list(stack.startup_values),
+                )
+            )
+        for module in stack.missing_dependencies:
+            command = f"npm install {module} --save" if stack.language == "node" else ""
+            options.append(
+                Suggestion(
+                    id=f"declare:{module}",
+                    kind="repository",
+                    title=(
+                        f"declare {module} in the manifest of the application and"
+                        " build the image again"
+                    ),
+                    reason=(
+                        "the source requires it and the manifest does not declare it,"
+                        " so the container exits at once"
+                    ),
+                    confidence="high",
+                    command=command,
+                )
+            )
+        if stack.health_limiter:
+            options.append(
+                Suggestion(
+                    id="health_limiter",
+                    kind="repository",
+                    title=(
+                        "serve the health route outside the rate limiter, so the"
+                        " probes do not exhaust its budget"
+                    ),
+                    reason=(
+                        "the probes come from the node, so they share the budget of"
+                        " the limiter with every pod on it"
+                    ),
+                    confidence="medium",
+                )
+            )
+        for finding in findings:
+            if finding.status == "applied":
+                # A step that was taken is not offered again.
+                continue
+            for action in build_actions(
+                finding,
+                namespace=plan.request.namespace,
+                service_name=plan.request.service_name,
+                deployment_name=plan.request.service_name,
+            ):
+                options.append(
+                    Suggestion(
+                        id=action.id,
+                        kind="cluster",
+                        action=action.kind,
+                        title=action.description,
+                        reason=f"the finding {finding.signature} is open",
+                        confidence="medium",
+                    )
+                )
+        return options
+
+    def suggestion(
+        self, plan: DeploymentPlan, findings: Sequence[Finding] = ()
+    ) -> list[Suggestion]:
+        """Ask the model which of the steps to take first.
+
+        The model ranks the steps the agent built and explains them. A
+        step it names that the agent does not know is dropped, so the
+        list never carries a command of the model.
+        """
+        options = self.suggestion_options(plan, findings)
+        if not options:
+            return []
+        if not self._llm.available:
+            # The model is optional: without it the agent still knows the
+            # steps, and it offers them in the order of the evidence.
+            return options
+        payload = {
+            "plan": {
+                "id": plan.id,
+                "stack": plan.stack.model_dump(),
+                "findings": list(plan.findings),
+            },
+            "findings": [
+                {"signature": finding.signature, "summary": finding.summary}
+                for finding in findings
+            ],
+            "options": [option.model_dump() for option in options],
+        }
+        result = self._llm.complete_json(
+            system=SUGGESTION_SYSTEM,
+            payload=payload,
+            instruction=SUGGESTION_INSTRUCTION,
+        )
+        return self._rank_options(options, result)
+
+    def _rank_options(
+        self, options: Sequence[Suggestion], result: Any
+    ) -> list[Suggestion]:
+        """Return the options in the order the model recommends.
+
+        The model may only reorder the list the agent built. An option it
+        names that the agent does not know is dropped, and an option it
+        does not mention keeps its place at the end.
+        """
+        if not isinstance(result, Mapping):
+            return list(options)
+        entries = result.get("suggestions")
+        if not isinstance(entries, list):
+            return list(options)
+        by_id = {option.id: option for option in options}
+        ranked: list[Suggestion] = []
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            option = by_id.get(str(entry.get("action") or "").strip())
+            if option is None or any(option.id == item.id for item in ranked):
+                continue
+            confidence = str(entry.get("confidence") or "").strip().lower()
+            if confidence not in {"high", "medium", "low"}:
+                confidence = option.confidence
+            reason = str(entry.get("reason") or "").strip()
+            ranked.append(
+                option.model_copy(
+                    update={
+                        "confidence": confidence,
+                        "reason": reason or option.reason,
+                    }
+                )
+            )
+        for option in options:
+            if not any(option.id == item.id for item in ranked):
+                ranked.append(option)
+        return ranked
+
+    def apply_secret(
+        self, plan: DeploymentPlan, values: Mapping[str, str], approver: str
+    ) -> str:
+        """Create the secret that holds the values the application reads.
+
+        The values are written to a file only the owner can read, the
+        secret is rendered from that file and applied, and both files are
+        removed. The values never reach the arguments of a process, the
+        plan, the job record or the audit log.
+        """
+        if not (approver or "").strip():
+            raise PermissionError("the secret needs an approver")
+        if self._kube is None:
+            raise RuntimeError("Kubernetes client is not configured")
+        keys = list(plan.stack.startup_values)
+        if not keys:
+            raise ValueError(
+                "the application reads no value, so it needs no secret"
+            )
+        # Only the values the plan names are taken. A value the operator
+        # sent that the application does not read is left out, so the
+        # secret holds exactly what the workload asks for.
+        supplied = {
+            key: values[key]
+            for key in keys
+            if (values.get(key) or "").strip()
+        }
+        if not supplied:
+            raise ValueError("no value was supplied, so there is nothing to create")
+        absent = missing_keys(keys, supplied)
+        name = startup_secret_name(plan.request.service_name)
+        namespace = plan.request.namespace
+        values_file = write_values_file(supplied)
+        manifest_file: Path | None = None
+        try:
+            rendered = self._kube.run_admin(
+                create_arguments(name, values_file), namespace=namespace
+            )
+            manifest_file = write_manifest_file(rendered)
+            output = self._kube.run_admin(
+                ["apply", "-f", str(manifest_file)], namespace=namespace
+            )
+        finally:
+            values_file.unlink(missing_ok=True)
+            if manifest_file is not None:
+                manifest_file.unlink(missing_ok=True)
+        # The log carries the names of the keys, never their values.
+        self._audit.record(
+            "secret.applied",
+            plan_id=plan.id,
+            secret=name,
+            namespace=namespace,
+            keys=sorted(supplied),
+            absent=absent,
+            approver=approver,
+        )
+        return {
+            "secret": name,
+            "namespace": namespace,
+            "keys": sorted(supplied),
+            "absent": absent,
+            "output": output,
+        }
+
     def publish(
         self, plan: DeploymentPlan, destination: Path, folder: str = ""
     ) -> Path:
@@ -529,6 +766,7 @@ class DeploymentAgent:
         # its answer is advisory: the pipeline and the manifests are the
         # ones the generators wrote.
         advice, note = self.guidance(plan)
+        suggestions = self.suggestion(plan)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -542,6 +780,7 @@ class DeploymentAgent:
                 "target": "cloud",
                 "guidance": advice,
                 "guidance_note": note,
+                "suggestions": [item.model_dump() for item in suggestions],
                 "context": self._settings.cloud.context,
                 "kubeconfig": self._settings.cloud.kubeconfig or "",
                 "namespace": plan.request.namespace,
@@ -888,6 +1127,10 @@ class DeploymentAgent:
         # what the deployment was built from, and the review says what
         # it missed.
         advice, note = self.guidance(plan) if not dry_run else ("", "")
+        findings = self._live_url_findings(
+            verified, live_url, reason, port, public, public_reason
+        )
+        suggestions = self.suggestion(plan, findings)
         job = DeploymentJob(
             id=uuid.uuid4().hex[:12],
             plan_id=plan.id,
@@ -898,9 +1141,7 @@ class DeploymentAgent:
             approved_by=approver,
             approved_at=utc_now(),
             events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
-            findings=self._live_url_findings(
-                verified, live_url, reason, port, public, public_reason
-            ),
+            findings=findings,
             extra={
                 "mode": "local",
                 "target": "local",
@@ -917,6 +1158,7 @@ class DeploymentAgent:
                 "live_url_verified": verified,
                 "guidance": advice,
                 "guidance_note": note,
+                "suggestions": [item.model_dump() for item in suggestions],
                 "live_url_local": local_url,
                 "live_url_public": public,
                 "live_url_public_verified": public_verified,
@@ -1116,6 +1358,8 @@ class DeploymentAgent:
 
         job.findings = findings
         job.events = list(events)
+        suggestions = self.suggestion(plan, findings)
+        job.extra["suggestions"] = [item.model_dump() for item in suggestions]
         live_url = self._live_url(plan)
         if live_url:
             job.live_url = live_url
@@ -1156,6 +1400,11 @@ class DeploymentAgent:
         carries a hash that nobody is meant to type by hand.
         """
         actions = job.remediation
+        if not actions:
+            # A job that was never observed carries no action yet. The
+            # actions of its open findings are built now, so a step that
+            # the reader chose can be applied without another round.
+            actions = self.propose_remediation(job)
         if not actions:
             raise ValueError(
                 "the job carries no remediation actions, so there is nothing to apply"

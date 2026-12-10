@@ -231,6 +231,26 @@ class KubernetesClient:
             raise KubernetesError(f"kubectl {' '.join(args)} failed: {result.stderr.strip()[:400]}")
         return result.stdout.strip()
 
+    def secret_keys(self, namespace: str, name: str) -> list[str]:
+        """Return the names of the keys a secret holds.
+
+        Only the names are read. The values stay inside the cluster, so
+        they are never printed and never leave the process.
+        """
+        template = "{{range $key, $_ := .data}}{{$key}}{{chr 10}}{{end}}"
+        try:
+            result = self._kubectl(
+                ["get", "secret", name, "-o", f"go-template={template}"],
+                namespace=namespace,
+            )
+        except OSError:
+            # The cluster cannot be reached, so the secret cannot be
+            # read. The names of the keys are still worth reporting.
+            return []
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+
     def ingress_host(self, namespace: str, ingress: str) -> str:
         """Read the host name of an ingress object."""
         args = ["get", "ingress", ingress, "-o", "json"]

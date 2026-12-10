@@ -189,6 +189,29 @@ class Finding(BaseModel):
     fix_scope: Literal["cluster", "repository"] = "cluster"
 
 
+class Suggestion(BaseModel):
+    """One step the agent recommends, with the reason and the confidence.
+
+    The agent builds the list of the steps and the model only ranks it,
+    so a step the agent does not know is never carried.
+    """
+
+    id: str
+    title: str
+    # What the step changes: the cluster, the secret of the startup
+    # values, or the repository of the application.
+    kind: Literal["cluster", "secret", "repository"] = "cluster"
+    reason: str = ""
+    confidence: Literal["high", "medium", "low"] = "low"
+    # The action on the cluster, taken from the allowlist.
+    action: str = ""
+    # The command of a change in the repository. The agent never applies
+    # it: the source of an application is not the agent's to change.
+    command: str = ""
+    # The keys the secret of the startup values needs.
+    keys: list[str] = Field(default_factory=list)
+
+
 class RemediationAction(BaseModel):
     """A cluster change the agent is willing to make after approval."""
 

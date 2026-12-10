@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Sequence
 
 from .appconfig import DEFAULT_API_VERSION, app_configuration_status, load_app_configuration
 from .config import Settings
@@ -32,6 +34,7 @@ from .integrations.service_connections import (
     scheme_requirements,
     type_descriptor,
 )
+from .generators import startup_secret_name
 from .models import DeploymentRequest, RepositoryRef
 from .ngrok import public_url as ngrok_public_url
 from .repositories import (
@@ -39,6 +42,7 @@ from .repositories import (
     parse_repository_url,
     service_name_from_url,
 )
+from .secrets import missing_keys, read_values_file
 from .orchestrator import DeploymentAgent
 from .validation import check_namespace, check_service_name
 
@@ -168,6 +172,22 @@ def _print_available_actions(job, args) -> None:
         for line in _remediation_command(action, args.job, plan_path):
             print(f"      {line}", file=sys.stderr)
         print("", file=sys.stderr)
+
+
+def _read_values(path: str, keys: Sequence[str]) -> dict[str, str]:
+    """Return the values the application reads.
+
+    The values come from a file when one is named, and are asked for
+    when it is not. The input is hidden, so a value never appears on the
+    screen of the operator or in the arguments of a process.
+    """
+    if path:
+        return read_values_file(Path(path).expanduser())
+    values: dict[str, str] = {}
+    print("The application reads these values. The input is hidden.")
+    for key in keys:
+        values[key] = getpass.getpass(f"  {key}: ")
+    return values
 
 
 def _add_env_file_option(parser: argparse.ArgumentParser) -> None:
@@ -511,6 +531,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="print the commands without running them"
     )
     _add_env_file_option(machine)
+
+    secret_show = sub.add_parser(
+        "secret-show",
+        help="list the values the application reads and the secret that holds them",
+    )
+    secret_show.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    secret_show.add_argument("--output", default="", help="write the report to this file")
+    _add_env_file_option(secret_show)
+
+    secret_set = sub.add_parser(
+        "secret-set",
+        help="create the secret that holds the values the application reads",
+    )
+    secret_set.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    secret_set.add_argument(
+        "--values-file",
+        default="",
+        help="file with the KEY=value lines; the values are asked for when it is empty",
+    )
+    secret_set.add_argument("--approver", default="", help="name of the person who approved it")
+    secret_set.add_argument(
+        "--dry-run", action="store_true", help="print what would happen without doing it"
+    )
+    _add_env_file_option(secret_set)
 
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
@@ -1655,6 +1699,99 @@ def _dispatch(
         print(advice)
         if args.output:
             _save_json(args.output, {"plan_id": plan.id, "guidance": advice})
+        return 0
+
+    if args.command == "secret-show":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        keys = list(plan.stack.startup_values)
+        if not keys:
+            print("The application reads no value, so it needs no secret.")
+            return 0
+        name = startup_secret_name(plan.request.service_name)
+        lines = [
+            "The application reads these values before it serves:",
+            "",
+        ]
+        lines.extend(f"  {key}" for key in keys)
+        lines.extend(
+            [
+                "",
+                f"They belong in the secret {name} in the namespace"
+                f" {plan.request.namespace}.",
+                "",
+                "Create it with:",
+                f"  deploy-agent secret-set --plan {args.plan}",
+            ]
+        )
+        report = "\n".join(lines)
+        print(report)
+        if args.output:
+            _save_json(
+                args.output,
+                {
+                    "plan_id": plan.id,
+                    "secret": name,
+                    "namespace": plan.request.namespace,
+                    "keys": keys,
+                },
+            )
+        return 0
+
+    if args.command == "secret-set":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        keys = list(plan.stack.startup_values)
+        if not keys:
+            print("The application reads no value, so it needs no secret.")
+            return 0
+        values = _read_values(args.values_file, keys)
+        # A value the operator does not have yet is not refused: the
+        # secret holds the values that were supplied, and the report
+        # names the values that are still absent.
+        absent = missing_keys(keys, values)
+        if absent and not any((values.get(key) or "").strip() for key in keys):
+            print(
+                "error: no value was supplied, so there is nothing to create",
+                file=sys.stderr,
+            )
+            return 2
+        name = startup_secret_name(plan.request.service_name)
+        if args.dry_run:
+            print(
+                f"The secret {name} would hold {len(keys)} values in the namespace"
+                f" {plan.request.namespace}."
+            )
+            return 0
+        bound = agent.bound_to(
+            context=plan.request.context, kubeconfig=plan.request.kubeconfig
+        )
+        bound.register_plan(plan)
+        try:
+            result = bound.apply_secret(plan, values, args.approver)
+        except PermissionError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except RuntimeError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        print(
+            f"The secret {name} holds the {len(result['keys'])} values the"
+            " application reads, in the namespace"
+            f" {plan.request.namespace}."
+        )
+        if result["absent"]:
+            print(
+                "These values are still absent, and the application reads them:"
+            )
+            for key in result["absent"]:
+                print(f"  {key}")
+        print("The values are not in the plan, the job record or the log.")
         return 0
 
     if args.command == "public-url":
