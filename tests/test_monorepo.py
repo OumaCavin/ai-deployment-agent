@@ -185,6 +185,17 @@ def test_the_build_context_excludes_the_other_applications(tmp_path):
     assert "frontend/" in ignore
 
 
+def test_the_build_context_excludes_the_descriptor_of_another_provider():
+    """The descriptor of a platform holds its credentials."""
+    stack = StackSpec(language="node", framework="express", port=3000)
+
+    ignore = render_dockerignore(stack)
+
+    assert "fly.toml" in ignore
+    assert "railway.toml" in ignore
+    assert "render.yaml" in ignore
+
+
 def test_the_workload_names_the_secret_of_the_startup_values(tmp_path):
     root = _monorepo(tmp_path)
     stack = detect_stack(_files(root), _contents(root))

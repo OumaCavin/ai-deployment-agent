@@ -37,6 +37,7 @@ from .errors import ConfigurationError
 from .ngrok import public_url
 from .generators import (
     NGINX_CONFIG,
+    PLATFORM_FILES,
     render_dockerfile,
     render_dockerignore,
     render_manifests,
@@ -1494,14 +1495,27 @@ class DeploymentAgent:
         carried = [
             path for path in files if path.split("/")[-1].startswith(".env")
         ]
-        if not carried:
-            return []
-        return [
-            "the repository carries "
-            + ", ".join(carried[:4])
-            + "; the build context excludes them, so the credentials in them"
-            " never reach the image"
+        platform = [
+            path
+            for path in files
+            if path.split("/")[-1] in PLATFORM_FILES
         ]
+        findings: list[str] = []
+        if carried:
+            findings.append(
+                "the repository carries "
+                + ", ".join(carried[:4])
+                + "; the build context excludes them, so the credentials in them"
+                " never reach the image"
+            )
+        if platform:
+            findings.append(
+                "the repository carries the descriptor of another provider ("
+                + ", ".join(sorted(platform)[:4])
+                + "); the build context excludes them, so the credentials they"
+                " hold never reach the image"
+            )
+        return findings
 
     def _validate(self, artifacts: Any, request: DeploymentRequest, stack: Any) -> list[str]:
         import yaml
