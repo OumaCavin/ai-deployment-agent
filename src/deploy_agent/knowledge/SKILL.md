@@ -61,7 +61,7 @@ Everything else is read from the repository: runtime, framework, port, build and
    A Deployment with a resource request and limit and both probes, a ClusterIP Service that exposes port 80 to that port, and an Ingress only when a host is published. The probe points at the route the repository serves; when it serves none, the probe checks the port, because a path the application does not answer keeps the pod from ever becoming ready.
 
 8. **Check that the probes and the application do not fight over a budget.**
-   A rate limiter in front of the health route counts the probes, and the probes come from the node, so every pod on the node shares one counter. The probes alone can exhaust it, and the pod is then restarted for the reason it was checked. Exempt the health route from the limiter in the application, and only slow the probe when the arithmetic proves the slower probe is inside the budget.
+   A rate limiter in front of the health route counts the probes, and the probes come from the node, so every pod on the node shares one counter. The probes alone can exhaust it, and the pod is then restarted for the reason it was checked. Exempt the health route from the limiter in the application, and only slow the probe when the arithmetic proves the slower probe is inside the budget. A limiter that covers the health route is a finding of the plan, because a finding is cheaper than a pod that restarts itself.
 
 9. **Keep every credential out of the artifacts.**
    No token, no password and no connection string in the container file, the pipeline, the manifests, the commit or the log. Credentials enter through service connections or the environment of the process that needs them. A published artifact is read by every reviewer and by every build agent.

@@ -1125,6 +1125,11 @@ The probe carries a fixed prompt and nothing else: no repository content, no
 cluster data and no credential in the output. It exits with a non-zero
 status when the endpoint does not answer.
 
+When the model is switched off, misconfigured or silent, the job record
+says so: the advice is empty and the reason travels with it. An empty
+review that explains itself is never mistaken for a review that found
+nothing.
+
 The model receives the findings and a short excerpt of the container logs,
 and nothing else. Repository content is untrusted data: it is never sent to
 the model, and where it would be sent it is truncated and passed as data
