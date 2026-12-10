@@ -94,7 +94,7 @@ Rules for the plan: every detected fact carries the file or the line it came fro
 
 ## Failure handling
 
-- **The build fails on a missing dependency**: the source requires a module the manifest does not declare. Add it to the manifest and the lock file; do not install it inside the image, because the next build would carry a layer the manifest does not explain.
+- **The build fails on a missing dependency**: the source requires a module the manifest does not declare. Add it to the manifest and the lock file; do not install it inside the image, because the next build would carry a layer the manifest does not explain. The change lives in the repository, so the agent proposes no change on the cluster: the pods would come back with the same image and the same failure.
 - **The pod never becomes ready**: the probe points at a route the application does not serve, or the application needs an environment value it did not receive. Read the container log before touching the probe; a relaxed probe hides a broken application instead of fixing it.
 - **The cluster cannot pull the image**: the reference in the manifest does not carry the registry the pipeline pushed to, or the cluster has no pull secret. Compare the reference that was pushed with the reference in the manifest.
 - **A name is refused by the API server**: Kubernetes accepts lowercase letters, digits and dashes only. An underscore in a namespace or a service name fails at apply time, so it is worth checking while the plan is written.

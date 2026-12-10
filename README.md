@@ -1026,6 +1026,19 @@ The code around it is attached to the finding, and the advisory step names
 the change that would fix the failure. The agent never edits the source of
 the application: it proposes, and a person applies.
 
+A cause that lives in the repository gets no proposal at all. A container
+that exits because the image does not carry a module comes back with the
+same image after a restart, so the agent says where the change belongs and
+proposes nothing on the cluster:
+
+```text
+missing_module
+  The application requires the module @supabase/supabase-js, and the image
+  does not carry it. The change is in the repository: declare the module in
+  the manifest and build the image again. No change on the cluster can fix
+  it, so the agent proposes none.
+```
+
 ## The verification of a deployment
 
 A deployment is not finished when the pods are running. It is finished when

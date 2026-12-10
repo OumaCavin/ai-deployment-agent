@@ -17,6 +17,7 @@
 | the image serves the port the plan states | the `EXPOSE` of the container file, the port of the manifest and the port of the server agree | a probe on another port waits for an answer that never comes, and the rollout times out |
 | the probes and the application do not share a budget | the health route is not behind a rate limiter, the plan says so when it is, and the probes stay inside its budget | the probes come from the node, so they share the counter of every pod on it, and a restarted pod is a pod that was never checked |
 | the plan was reviewed | the job record carries the advice, or the reason there is none | an empty review that explains itself is not the same as a review that found nothing |
+| a proposed action can fix the finding | the cause is not in the repository | a rollout restart of a container that misses a module repeats the failure, and the approval it asks for is wasted |
 
 ## Reading the pipeline shape
 
