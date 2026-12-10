@@ -983,6 +983,23 @@ A value that is still missing is named in the report, and a second run
 updates the secret. The secret is rendered first and applied afterwards, so a
 secret that is already there is updated and never refused.
 
+A container reads the values of a secret when it starts, so the pods that are
+running keep the old ones. The workload is restarted as part of the same
+approved change, and the report says so:
+
+```text
+The secret tour-values holds the 5 values the application reads, in the
+namespace apps-tour.
+The workload was restarted, so its pods read the values now.
+```
+
+The secret belongs to the cluster of the path of the plan: the cluster of the
+local path for a plan of the local path, and the cluster of the cloud path for
+a plan of the cloud path. The cloud path reaches its cluster through the
+pipeline, so it needs a kubeconfig of that cluster to hold the values. The
+machine path has no cluster at all: its values are read from the environment
+of the machine.
+
 ## The recommended next step
 
 When a plan or a deployment carries an open finding, the agent builds the
@@ -1009,6 +1026,12 @@ In the portal the same list stands in the panel of the recommended next step,
 and a click runs the step under the approval of the approver name. The
 portal refreshes the list after every action that can carry a finding: a
 plan, a deployment and an observation.
+
+A step of the cluster is applied to the cluster the deployment went to, not to
+the cluster kubectl selects by default. A step of the secret opens the panel
+that asks for the values. A step of the repository shows the command to run,
+and a step that has no command to run shows the advice alone: the agent never
+edits the source of an application.
 
 ## The live URL
 

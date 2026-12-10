@@ -56,6 +56,7 @@ from .integrations import (
     LLMClient,
 )
 from .integrations import git
+from .integrations.kubernetes import KubernetesError
 from .live import wait_for_url
 from .integrations.bitbucket import parse_repository_reference
 from .integrations.vm import VMClient
@@ -306,6 +307,32 @@ class DeploymentAgent:
             audit=self._audit,
         )
 
+
+    def bound_to_plan(self, plan: DeploymentPlan) -> "DeploymentAgent":
+        """Return an agent bound to the cluster the plan targets.
+
+        A plan of the local path belongs to the cluster of the local path
+        and a plan of the cloud path to the cluster of the cloud path, so
+        a secret never lands in a cluster the plan does not target. The
+        cloud path reaches its cluster through the pipeline, so it needs
+        a kubeconfig of that cluster to hold the values.
+        """
+        target = plan.request.target
+        if target == "vm":
+            raise RuntimeError(
+                "the machine path has no cluster: the values are read from the"
+                " environment of the machine"
+            )
+        profile = self._settings.local if target == "local" else self._settings.cloud
+        context = plan.request.context or profile.context
+        kubeconfig = plan.request.kubeconfig or profile.kubeconfig or ""
+        if target != "local" and not context and not kubeconfig:
+            raise RuntimeError(
+                "the cloud path reaches its cluster through the pipeline, and no"
+                " kubeconfig of that cluster is configured: name one with"
+                " --kubeconfig or in the environment file"
+            )
+        return self.bound_to(context=context, kubeconfig=kubeconfig)
 
     def get_job(self, job_id: str) -> DeploymentJob | None:
         """Return a stored job by identifier."""
@@ -652,6 +679,22 @@ class DeploymentAgent:
             values_file.unlink(missing_ok=True)
             if manifest_file is not None:
                 manifest_file.unlink(missing_ok=True)
+        # A container reads the values of a secret when it starts, so the
+        # pods that are running keep the old ones. The workload is
+        # restarted, and that restart is the action the allowlist holds
+        # for a workload that has to read something new.
+        assert_allowed_remediation("restart_rollout")
+        restarted = False
+        try:
+            self._kube.run_admin(
+                ["rollout", "restart", f"deployment/{plan.request.service_name}"],
+                namespace=namespace,
+            )
+            restarted = True
+        except KubernetesError:
+            # The workload is not there yet, so there is nothing to
+            # restart. The values are there when it starts.
+            restarted = False
         # The log carries the names of the keys, never their values.
         self._audit.record(
             "secret.applied",
@@ -660,6 +703,7 @@ class DeploymentAgent:
             namespace=namespace,
             keys=sorted(supplied),
             absent=absent,
+            restarted=restarted,
             approver=approver,
         )
         return {
@@ -667,6 +711,7 @@ class DeploymentAgent:
             "namespace": namespace,
             "keys": sorted(supplied),
             "absent": absent,
+            "restarted": restarted,
             "output": output,
         }
 
@@ -1427,7 +1472,7 @@ class DeploymentAgent:
 
     def remediate(self, job: DeploymentJob, action_id: str, approver: str) -> DeploymentJob:
         """Execute one approved remediation action."""
-        if not approver:
+        if not (approver or "").strip():
             raise PermissionError("remediation requires an approver")
         action = next((item for item in job.remediation if item.id == action_id), None)
         if action is None:

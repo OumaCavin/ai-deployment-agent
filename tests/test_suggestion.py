@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
 from deploy_agent.config import Settings
+from deploy_agent.integrations.kubernetes import KubernetesError
 from deploy_agent.integrations.llm import LLMClient
 from deploy_agent.models import DeploymentRequest, Finding, RepositoryRef
 from deploy_agent.orchestrator import DeploymentAgent
@@ -392,3 +393,90 @@ def test_the_values_are_reported_even_when_the_cluster_is_out_of_reach(
     assert body["secret"] == "tour-values"
     assert "SUPABASE_URL" in body["required"]
     assert body["reachable"] is False
+
+def test_the_secret_restarts_the_workload_so_the_pods_read_the_values(
+    monkeypatch, tmp_path
+):
+    """A container reads the values of a secret when it starts."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    agent = _agent(tmp_path)
+    plan = _plan(agent, _app(tmp_path))
+
+    result = agent.apply_secret(
+        plan,
+        {"SUPABASE_URL": "https://example.supabase.co"},
+        "cavin.otieno",
+    )
+
+    assert result["restarted"] is True
+    calls = [
+        " ".join(call)
+        for call in agent.kubernetes.executed
+        if "rollout" in " ".join(call)
+    ]
+    assert calls, "the workload was not restarted"
+    assert "deployment/tour" in calls[0]
+
+
+def test_a_workload_that_is_not_there_yet_needs_no_restart(monkeypatch, tmp_path):
+    """The values are there when the workload starts."""
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", FakeCluster)
+    agent = _agent(tmp_path)
+    plan = _plan(agent, _app(tmp_path))
+
+    def refuse(arguments, namespace=None):
+        if "rollout" in " ".join(arguments):
+            raise KubernetesError("the deployment is not there")
+        return "ok"
+
+    agent.kubernetes.run_admin = refuse
+
+    result = agent.apply_secret(
+        plan,
+        {"SUPABASE_URL": "https://example.supabase.co"},
+        "cavin.otieno",
+    )
+
+    assert result["restarted"] is False
+
+
+def test_a_remediation_needs_an_approver_that_is_not_blanks(tmp_path):
+    """The name of a person is not a row of spaces."""
+    import pytest
+
+    from deploy_agent.models import DeploymentJob
+
+    agent = _agent(tmp_path)
+    plan = _plan(agent, _app(tmp_path))
+    job = DeploymentJob(
+        id="job1",
+        plan_id=plan.id,
+        status="failed",
+        findings=[
+            Finding(
+                id="CrashLoopBackOff",
+                signature="crash-loop",
+                summary="the container exits at once",
+                proposed_actions=["rollout_undo"],
+            )
+        ],
+    )
+    agent.propose_remediation(job)
+
+    with pytest.raises(PermissionError):
+        agent.remediate(job, "CrashLoopBackOff-rollout_undo", "   ")
+
+
+def test_a_cause_in_the_repository_proposes_no_change_on_the_cluster():
+    """No change on the cluster would fix a cause that lives in the code."""
+    from deploy_agent.diagnosis import build_actions
+
+    finding = Finding(
+        id="missing_module",
+        signature="missing-module",
+        summary="the source requires a module the manifest does not declare",
+        proposed_actions=["rollout_undo"],
+        fix_scope="repository",
+    )
+
+    assert build_actions(finding, "apps", "tour", "tour") == []

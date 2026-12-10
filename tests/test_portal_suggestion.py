@@ -17,6 +17,31 @@ from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
 
+def _app(tmp_path):
+    """An application that reads two values before it serves."""
+    root = tmp_path / "tour"
+    root.mkdir()
+    (root / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "tour",
+                "version": "1.0.0",
+                "scripts": {"start": "node server.js"},
+                "dependencies": {"express": "^4.18.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "server.js").write_text(
+        "const express = require('express');\n"
+        "const supabase = process.env.SUPABASE_URL;\n"
+        "const app = express();\n"
+        "app.listen(process.env.PORT || 3000);\n",
+        encoding="utf-8",
+    )
+    return root
+
+
 PORTAL_SCRIPT = (
     __import__("pathlib").Path(__file__).resolve().parents[1]
     / "src"
@@ -48,6 +73,13 @@ function makeElement(tag) {
     },
     querySelectorAll: function () {
       return [];
+    },
+    querySelector: function (selector) {
+      const name = selector.replace(".", "");
+      const found = element.children.find(function (child) {
+        return child.className === name || child.className.indexOf(name) >= 0;
+      });
+      return found || null;
     },
     setAttribute: function (name, value) {
       element.attributes[name] = value;
@@ -344,3 +376,171 @@ def test_the_step_is_described_for_the_reader(tmp_path):
     assert "[high] create the secret tour-values" in output
     assert "the values the application reads" in output
     assert "SUPABASE_URL" in output
+
+class RecordingCluster:
+    """A cluster that records the context it was built with."""
+
+    instances: list = []
+
+    def __init__(self, settings=None, runner=None) -> None:
+        self.settings = settings
+        self.executed: list[list[str]] = []
+        self.states = [
+            {
+                "name": "tour-abc123",
+                "phase": "Running",
+                "reason": "",
+                "message": "",
+                "restarts": 7,
+                "last_exit_code": 137,
+                "last_reason": "OOMKilled",
+            }
+        ]
+        RecordingCluster.instances.append(self)
+
+    def contexts(self):
+        return ["kind-deploy-agent"]
+
+    def current_context(self):
+        return "kind-deploy-agent"
+
+    def probe(self, args, context="", namespace=None):
+        return 0, "node/kind-deploy-agent-control-plane"
+
+    def port_forward(self, service, namespace, local_port=8080, remote_port=80, context=""):
+        return 4321, ""
+
+    def pod_states(self, namespace, selector=None):
+        return list(self.states)
+
+    def events(self, namespace, selector=None):
+        return []
+
+    def logs(self, namespace, pod, previous=False, tail=200):
+        return ""
+
+    def ingress_host(self, namespace, ingress):
+        return "app.example.com"
+
+    def secret_keys(self, namespace, name):
+        return []
+
+    def run_admin(self, args, namespace=None):
+        self.executed.append(list(args))
+        return "ok"
+
+
+def test_the_change_of_the_panel_reaches_the_cluster_of_the_job(monkeypatch, tmp_path):
+    """The cluster of the deployment is not always the default one."""
+    from test_portal_local import _successful_steps
+
+    monkeypatch.setattr("deploy_agent.orchestrator.KubernetesClient", RecordingCluster)
+    _successful_steps(monkeypatch)
+    RecordingCluster.instances.clear()
+    app = create_app()
+    client = TestClient(app)
+
+    plan = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(_app(tmp_path)), "branch": "main"},
+            "service_name": "tour",
+            "namespace": "apps-tour",
+            "target": "local",
+            "context": "kind-other",
+            "kubeconfig": "/tmp/kubeconfig-other.yaml",
+        },
+    )
+    assert plan.status_code == 200
+    job = client.post("/api/jobs", json={"approver": "cavin.otieno"}).json()
+    client.post(f"/api/jobs/{job['id']}/observe", json={})
+    actions = client.get(f"/api/jobs/{job['id']}/remediation").json()["actions"]
+    assert actions
+
+    answer = client.post(
+        f"/api/jobs/{job['id']}/remediate",
+        json={"action_id": actions[0]["id"], "approver": "cavin.otieno"},
+    )
+
+    assert answer.status_code == 200
+    bound = [
+        cluster
+        for cluster in RecordingCluster.instances
+        if cluster.settings is not None and cluster.settings.context == "kind-other"
+    ]
+    assert bound, "the cluster of the deployment was never reached"
+    calls = [call for cluster in bound for call in cluster.executed]
+    assert any("deployment/tour" in " ".join(call) for call in calls)
+    default = [
+        cluster
+        for cluster in RecordingCluster.instances
+        if cluster.settings is not None and cluster.settings.context != "kind-other"
+    ]
+    for cluster in default:
+        assert not [
+            call for call in cluster.executed if "deployment/tour" in " ".join(call)
+        ], "the default cluster was changed"
+
+
+def test_the_values_panel_says_that_the_cluster_could_not_be_read(tmp_path):
+    """A cluster that cannot be read is not a secret that misses values."""
+    output = _run(
+        tmp_path,
+        """
+        portal.state.planId = "plan1";
+        globalThis.responses["/api/plans/plan1/secret"] = {
+          body: {
+            secret: "tour-values",
+            namespace: "apps-tour",
+            required: ["SUPABASE_URL"],
+            present: [],
+            absent: ["SUPABASE_URL"],
+            reachable: false,
+          },
+        };
+        await portal.loadSecret();
+        console.log(JSON.stringify({
+          note: globalThis.elements["secret-note"].textContent,
+        }));
+        """,
+    )
+
+    result = json.loads(output)
+    assert "could not be read" in result["note"]
+    assert "missing" not in result["note"]
+
+
+def test_a_step_of_the_repository_without_a_command_offers_no_button(tmp_path):
+    """The agent never makes a change in the source of an application."""
+    output = _run(
+        tmp_path,
+        """
+        portal.renderSuggestions([
+          {
+            id: "health_limiter",
+            title: "serve the health route outside the rate limiter",
+            kind: "repository",
+            confidence: "medium",
+            reason: "the probes share the budget",
+          },
+          {
+            id: "declare:@supabase/supabase-js",
+            title: "declare @supabase/supabase-js",
+            kind: "repository",
+            confidence: "high",
+            reason: "the manifest does not declare it",
+            command: "npm install @supabase/supabase-js --save",
+          },
+        ]);
+        const cards = globalThis.elements["suggestion-list"].children;
+        console.log(JSON.stringify({
+          buttons: cards.map(function (card) {
+            const button = card.querySelector(".card-action");
+            return button ? button.textContent : "";
+          }),
+        }));
+        """,
+    )
+
+    result = json.loads(output)
+    assert result["buttons"] == ["", "Show the command"]

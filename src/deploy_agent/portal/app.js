@@ -334,14 +334,18 @@ function renderSuggestions(items) {
       card.appendChild(command);
     }
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "card-action";
-    button.textContent = suggestionButtonLabel(item);
-    button.addEventListener("click", () => {
-      runSuggestion(item);
-    });
-    card.appendChild(button);
+    if (item.kind !== "repository" || item.command) {
+      // A step of the repository that carries no command is a change in
+      // the source of the application, and the agent never makes it.
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "card-action";
+      button.textContent = suggestionButtonLabel(item);
+      button.addEventListener("click", () => {
+        runSuggestion(item);
+      });
+      card.appendChild(button);
+    }
 
     suggestionList.appendChild(card);
   });
@@ -382,9 +386,11 @@ async function runSuggestion(item) {
   }
   if (item.kind === "repository") {
     // The agent never edits the source of an application.
-    suggestionNote.textContent =
-      "the change belongs to the repository: run the command of the step," +
-      " then deploy again.";
+    suggestionNote.textContent = item.command
+      ? "the change belongs to the repository: run the command of the step," +
+        " then deploy again."
+      : "the change belongs to the repository: change the source of the" +
+        " application, then deploy again.";
     return;
   }
   if (!state.jobId) {
@@ -438,6 +444,16 @@ function renderSecretFields(result) {
     secretFields.appendChild(label);
   });
   const absent = result.absent || [];
+  if (result.reachable === false) {
+    // The cluster could not be read, so the panel does not claim that a
+    // value is missing. It names the values and stops there.
+    secretNote.textContent =
+      "the cluster could not be read, so the values the secret holds are not" +
+      " known. The application reads: " +
+      required.join(", ") +
+      ".";
+    return;
+  }
   secretNote.textContent = absent.length
     ? "the secret " +
       result.secret +
@@ -685,7 +701,12 @@ secretForm.addEventListener("submit", async (event) => {
     });
     clearValues();
     const absent = result.absent || [];
-    secretNote.textContent = absent.length
+    const restart = result.restarted
+      ? " The workload was restarted, so its pods read the values now."
+      : " The workload was not running yet, so it reads the values when it" +
+        " starts.";
+    await loadSecret();
+    secretNote.textContent = (absent.length
       ? "the secret " +
         result.secret +
         " now holds " +
@@ -699,8 +720,7 @@ secretForm.addEventListener("submit", async (event) => {
         result.secret +
         " holds every value the application reads, in the namespace " +
         result.namespace +
-        ".";
-    await loadSecret();
+        ".") + restart;
   } catch (error) {
     secretNote.textContent = "the secret was not created: " + error.message;
   } finally {
@@ -744,6 +764,7 @@ if (typeof module !== "undefined" && module.exports) {
     parseValues: parseValues,
     renderSuggestions: renderSuggestions,
     refreshSuggestions: refreshSuggestions,
+    loadSecret: loadSecret,
     runSuggestion: runSuggestion,
     collectValues: collectValues,
     state: state,

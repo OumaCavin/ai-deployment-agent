@@ -553,6 +553,10 @@ application.
 | the values | the keys the secret of the startup values needs |
 | the command | the command of a change in the repository |
 
+A step of the repository that carries no command shows the advice alone, and
+no button: there is no command to run, because the change is in the source of
+the application and the agent never makes it.
+
 #### Values the application reads
 
 The panel holds one field for each value the application reads before it
@@ -568,7 +572,13 @@ record, the audit log and the arguments of a process never carry them.
 | Approver | the name of the person who accepted the change | the secret is a change of the cluster, and it waits for an approval | `cavin.otieno` |
 
 A value that is still absent is named in the panel, and the secret is
-updated by a second run. The command line does the same:
+updated by a second run. The workload is restarted as part of the same
+approved change, because a container reads the values of a secret when it
+starts. The secret belongs to the cluster of the path of the plan, and a plan
+of the machine path has no cluster: its values are read from the environment
+of the machine.
+
+The command line does the same:
 
 ```bash
 deploy-agent secret-show --plan plan.json

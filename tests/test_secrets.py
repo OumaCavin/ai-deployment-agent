@@ -130,3 +130,26 @@ def test_the_names_of_the_keys_are_read_from_the_cluster():
     assert keys == ["SUPABASE_URL", "STRIPE_SECRET_KEY"]
     assert "tour-values" in calls[0]
     assert "apps" in calls[0]
+
+def test_a_cluster_that_cannot_be_read_is_not_a_secret_without_keys():
+    """A secret that is not there and a cluster that cannot be read differ."""
+    from deploy_agent.config import KubernetesSettings
+    from deploy_agent.integrations.kubernetes import KubernetesClient
+
+    def absent(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 1, "", 'Error from server (NotFound): secrets "tour-values" not found'
+        )
+
+    def unreachable(command, **kwargs):
+        raise FileNotFoundError("kubectl")
+
+    settings = KubernetesSettings(context="kind")
+
+    not_there = KubernetesClient(settings, runner=absent).secret_keys("apps", "tour-values")
+    out_of_reach = KubernetesClient(settings, runner=unreachable).secret_keys(
+        "apps", "tour-values"
+    )
+
+    assert not_there == []
+    assert out_of_reach is None

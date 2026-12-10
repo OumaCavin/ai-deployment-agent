@@ -188,6 +188,11 @@ def build_actions(
 ) -> list[RemediationAction]:
     """Turn a finding into concrete, allowlisted remediation actions."""
     actions: list[RemediationAction] = []
+    if finding.fix_scope == "repository":
+        # A cause that lives in the repository is fixed by a commit, and
+        # no change on the cluster would fix it. The pods would come back
+        # with the same image and the same failure.
+        return actions
     for kind in finding.proposed_actions:
         if kind == "rollout_undo":
             command = f"kubectl rollout undo deployment/{deployment_name} -n {namespace}"

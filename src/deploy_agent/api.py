@@ -322,16 +322,25 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         present: list[str] = []
         reachable = True
         if required:
-            bound = agent.bound_to(
-                context=plan.request.context, kubeconfig=plan.request.kubeconfig
-            )
             try:
-                present = bound.kubernetes.secret_keys(plan.request.namespace, name)
-            except (OSError, KubernetesError):
-                # The cluster cannot be reached right now. The values the
-                # application reads are still known, so they are reported
-                # and the operator fills them in.
-                reachable = False
+                bound = agent.bound_to_plan(plan)
+            except RuntimeError:
+                # The path of the plan has no cluster the agent may reach.
+                # The values the application reads are still known, so
+                # they are reported and the operator fills them in.
+                bound = None
+            if bound is not None:
+                try:
+                    keys = bound.kubernetes.secret_keys(plan.request.namespace, name)
+                except (OSError, KubernetesError):
+                    keys = None
+                if keys is None:
+                    # The cluster cannot be reached right now. The values
+                    # the application reads are still known, so they are
+                    # reported and the operator fills them in.
+                    reachable = False
+                else:
+                    present = keys
         absent = [key for key in required if key not in present]
         return {
             "plan_id": plan.id,
@@ -353,9 +362,10 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         plan = app.state.plans.get(plan_id)
         if plan is None:
             raise HTTPException(status_code=404, detail="unknown plan")
-        bound = agent.bound_to(
-            context=plan.request.context, kubeconfig=plan.request.kubeconfig
-        )
+        try:
+            bound = agent.bound_to_plan(plan)
+        except RuntimeError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
         bound.register_plan(plan)
         try:
             result = bound.apply_secret(plan, payload.values, payload.approver)
@@ -371,6 +381,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "namespace": result["namespace"],
             "keys": result["keys"],
             "absent": result["absent"],
+            "restarted": result["restarted"],
             "output": result["output"][:400],
         }
 
@@ -475,12 +486,21 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         job = agent.get_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="unknown job")
+        # The change reaches the cluster the job was deployed against,
+        # which is not always the cluster kubectl selects by default.
+        bound = agent.bound_to(
+            context=str(job.extra.get("context", "")),
+            kubeconfig=str(job.extra.get("kubeconfig", "")),
+        )
+        plan = app.state.plans.get(job.plan_id)
+        if plan is not None:
+            bound.register_plan(plan)
         try:
-            action = agent.resolve_action(job, payload.action_id)
+            action = bound.resolve_action(job, payload.action_id)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         try:
-            return agent.remediate(job, action.id, payload.approver).model_dump()
+            return bound.remediate(job, action.id, payload.approver).model_dump()
         except PermissionError as error:
             raise HTTPException(status_code=403, detail=str(error)) from error
 

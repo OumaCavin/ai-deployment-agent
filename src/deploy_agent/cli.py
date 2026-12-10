@@ -1776,9 +1776,11 @@ def _dispatch(
                 f" {plan.request.namespace}."
             )
             return 0
-        bound = agent.bound_to(
-            context=plan.request.context, kubeconfig=plan.request.kubeconfig
-        )
+        try:
+            bound = agent.bound_to_plan(plan)
+        except RuntimeError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         bound.register_plan(plan)
         try:
             result = bound.apply_secret(plan, values, args.approver)
@@ -1802,6 +1804,13 @@ def _dispatch(
             )
             for key in result["absent"]:
                 print(f"  {key}")
+        if result.get("restarted"):
+            print("The workload was restarted, so its pods read the values now.")
+        else:
+            print(
+                "The workload was not running yet, so it reads the values when it"
+                " starts."
+            )
         print("The values are not in the plan, the job record or the log.")
         return 0
 

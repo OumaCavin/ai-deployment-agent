@@ -238,11 +238,13 @@ class KubernetesClient:
             raise KubernetesError(f"kubectl {' '.join(args)} failed: {result.stderr.strip()[:400]}")
         return result.stdout.strip()
 
-    def secret_keys(self, namespace: str, name: str) -> list[str]:
+    def secret_keys(self, namespace: str, name: str) -> list[str] | None:
         """Return the names of the keys a secret holds.
 
         Only the names are read. The values stay inside the cluster, so
-        they are never printed and never leave the process.
+        they are never printed and never leave the process. None means
+        the cluster could not be read at all, and an empty list means
+        the secret is not there.
         """
         template = "{{range $key, $_ := .data}}{{$key}}{{chr 10}}{{end}}"
         try:
@@ -253,9 +255,13 @@ class KubernetesClient:
         except OSError:
             # The cluster cannot be reached, so the secret cannot be
             # read. The names of the keys are still worth reporting.
-            return []
+            return None
         if result.returncode != 0:
-            return []
+            if "(notfound)" in (result.stderr or "").lower():
+                # The secret is not there yet.
+                return []
+            # The cluster refused the read, so nothing is known.
+            return None
         return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
 
     def ingress_host(self, namespace: str, ingress: str) -> str:
