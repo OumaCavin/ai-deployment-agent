@@ -878,8 +878,17 @@ never carried. A click runs the step under the approval of the approver name:
 a step that acts on the cluster is applied through the same allowlist and the
 same approval as any other remediation, a step that creates the secret of the
 startup values opens the panel that asks for them, and a step that changes
-the repository shows the command to run, because the agent never edits the
-source of an application.
+the repository runs the command in a checkout of the source, under the
+approval of the approver of the change.
+
+**Changes in the repository** holds where a change of the source lands:
+the working copy on this machine, a branch of the remote repository, or
+both. The panel names the target of the deployment, asks for the
+approver of the change, runs the command of a step in the checkout of the
+source and shows the diff of the change. The command never runs in a
+cluster, and the tree of the operator is never touched: the agent works
+in a copy of the source under its own folder, and the image of the next
+deployment is built from that copy.
 
 **Values the application reads** holds the values the application reads before
 it serves, one field for each of them. The agent cannot invent a credential,
@@ -927,8 +936,8 @@ deploy-agent guidance --plan plan.json
 
 The answer is advisory: it changes no artifact, no finding and no cluster.
 
-The [runbook](docs/RUNBOOK.md#the-six-panels) lists every field of the six
-panels, why the agent needs it, and a sample value for every one of them,
+The [runbook](docs/RUNBOOK.md#the-seven-panels) lists every field of the
+seven panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
 record of the deployment. It also explains the **Deployment path** field and
 carries a filled form for each of the three paths, so a form that only names
@@ -1051,9 +1060,77 @@ plan, a deployment and an observation.
 
 A step of the cluster is applied to the cluster the deployment went to, not to
 the cluster kubectl selects by default. A step of the secret opens the panel
-that asks for the values. A step of the repository shows the command to run,
-and a step that has no command to run shows the advice alone: the agent never
-edits the source of an application.
+that asks for the values. A step of the repository runs the command in a
+checkout of the source, under the approval of the approver of the change, and
+a step that has no command to run shows the advice alone.
+
+## A change in the repository
+
+A finding whose cause is in the source is fixed by a change of the
+repository, and the agent offers the step that makes it. The command runs
+in a checkout of the source **on the machine that runs the agent** and
+never in a cluster: the cluster runs the image, and the image is built
+from the source. The change reaches the workload on the next
+deployment, when the image is built again from the checkout.
+
+```bash
+deploy-agent repository-step --plan plan.json --step declare:helmet --approver cavin.otieno
+```
+
+```text
+npm install helmet --save
+The change:
+ package-lock.json | 853 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ package.json      |   9 +-
+ 2 files changed, 860 insertions(+), 2 deletions(-)
+The change lands in the target local.
+A person commits and pushes it. The next deployment builds the image from this checkout.
+```
+
+The name of the module is checked before it reaches a command line, and
+the command is rebuilt by the agent from that name, so a step the model
+named never carries a command of its own. The tree of the operator is
+never touched: the agent works in a copy of the source under its own
+folder.
+
+### Where the change lands
+
+Where the change lands is a setting of the operator, and the plan may
+name a target of its own.
+
+| Target | The change lands |
+| --- | --- |
+| `local` | in the working copy on this machine; a person commits and pushes it |
+| `remote` | in a branch of the repository, pushed for the review of the diff |
+| `both` | in the working copy and in the branch, from the same working copy |
+
+```bash
+DEPLOY_AGENT_REPOSITORY_CHANGE_TARGET=both
+DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED=true
+```
+
+A target that the enabled modes do not allow is refused when the agent
+starts, so a change never lands nowhere and never lands where nobody
+asked for it. A mode that is not enabled is refused when the change
+needs it, and the answer names the setting to change.
+
+The approval of a change is not the approval of a deployment. A change
+needs the name of the person who accepted it, and that name is written
+to the audit trail with the command that ran.
+
+```text
+repository.step_applied  approver=cavin.otieno  command=npm install helmet --save
+```
+
+A branch of the remote repository is pushed with the credential of the
+repository, and the credential never reaches the arguments of a
+process: it travels through the environment and a helper of git. A
+remote that is a folder of the machine, or an address that ssh reads,
+needs no credential at all.
+
+The portal has the same door in the panel **Changes in the repository**:
+it names the target, it asks for the approver of the change, it runs
+the command under that approval and it shows the diff of the change.
 
 ## The live URL
 

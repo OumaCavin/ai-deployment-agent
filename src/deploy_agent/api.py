@@ -44,6 +44,29 @@ class RemediationPayload(BaseModel):
     approver: str
 
 
+class RepositoryStepPayload(BaseModel):
+    """A step of the repository and the approver of the change.
+
+    The approval of a change of the source is not the approval of the
+    deployment, so it carries its own name.
+    """
+
+    step_id: str
+    approver: str
+    repository_token: str = ""
+
+
+class RepositoryPublishPayload(BaseModel):
+    """The approver of the publication of a change.
+
+    The name is the one of the person who reviewed the diff of the
+    change and accepted that it goes to a branch of the repository.
+    """
+
+    approver: str
+    repository_token: str = ""
+
+
 class SecretPayload(BaseModel):
     """The values the application reads, and the approver of the change.
 
@@ -182,6 +205,29 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "azure_devops_configured": agent.azure_devops_configured,
             "bitbucket_configured": agent.bitbucket_configured,
             "llm_available": agent.llm_available,
+        }
+
+    @app.get("/api/settings")
+    def read_settings() -> dict:
+        """Return the configuration the portal works with.
+
+        The answer names what is enabled and nothing else: a credential
+        is never part of it. The portal uses it to offer only the
+        targets the agent can act on.
+        """
+        repository = settings.repository
+        return {
+            "repository": {
+                "change_target": repository.change_target,
+                "local_enabled": repository.local_enabled,
+                "remote_enabled": repository.remote_enabled,
+                "remote_provider": repository.remote_provider,
+                "branch_prefix": repository.branch_prefix,
+                "rebuild_image": repository.rebuild_image,
+                "work_dir": repository.work_dir,
+                "source_dir": repository.source_dir,
+            },
+            "dry_run": settings.dry_run,
         }
 
     @app.get("/api/prompts", dependencies=guard)
@@ -351,6 +397,81 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "absent": absent,
             "reachable": reachable,
         }
+
+    @app.get("/api/plans/{plan_id}/repository-change", dependencies=guard)
+    def repository_change(plan_id: str) -> dict:
+        """Return where the changes of this deployment land and what they are.
+
+        The change is read from the working copy of the application, so
+        the reader sees the difference before it is used.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        root = agent.working_copy_path(plan)
+        diff = agent.diff_of(root) if root.exists() else ""
+        return {
+            "plan_id": plan.id,
+            "target": agent.change_target(plan),
+            "root": str(root),
+            "diff": diff,
+            "changed": bool(diff),
+            "branch_prefix": agent.settings.repository.branch_prefix,
+            "remote_provider": agent.settings.repository.remote_provider,
+        }
+
+    @app.post("/api/plans/{plan_id}/repository-step", dependencies=guard)
+    def run_repository_step(plan_id: str, payload: RepositoryStepPayload) -> dict:
+        """Run a step of the repository in a checkout of the source.
+
+        The command never runs in a cluster: it changes the source of
+        the application, and the image is built from the source.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        try:
+            result = agent.apply_repository_step(
+                plan,
+                payload.step_id,
+                payload.approver,
+                token=payload.repository_token,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except ConfigurationError as error:
+            detail = error.message
+            if error.hint:
+                detail = f"{detail} {error.hint}"
+            raise HTTPException(status_code=400, detail=detail) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return result
+
+    @app.post("/api/plans/{plan_id}/repository-step/publish", dependencies=guard)
+    def publish_repository_step(
+        plan_id: str, payload: RepositoryPublishPayload
+    ) -> dict:
+        """Push the change of the working copy to a branch of the repository."""
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        try:
+            result = agent.publish_repository_change(
+                plan, payload.approver, token=payload.repository_token
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ConfigurationError as error:
+            detail = error.message
+            if error.hint:
+                detail = f"{detail} {error.hint}"
+            raise HTTPException(status_code=400, detail=detail) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return result
 
     @app.post("/api/plans/{plan_id}/secret", dependencies=guard)
     def set_plan_secret(plan_id: str, payload: SecretPayload) -> dict:

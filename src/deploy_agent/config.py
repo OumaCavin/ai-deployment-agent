@@ -323,6 +323,136 @@ class LLMSettings:
 
 
 @dataclass(frozen=True)
+class RepositorySettings:
+    """Where a change in the source of an application lands.
+
+    A step that changes the repository runs in a checkout of the source
+    and never in a cluster: the cluster runs the image, and the image is
+    built from the source. The change lands in a working copy on the
+    machine of the operator, in a branch of the remote repository, or in
+    both, and the operator chooses.
+    """
+
+    # local, remote or both.
+    change_target: str = "local"
+    # The local working copy is available.
+    local_enabled: bool = True
+    # A change that has no diff is not published.
+    require_diff_review: bool = True
+    # A branch of the remote repository is available.
+    remote_enabled: bool = False
+    # The provider that holds the repository.
+    remote_provider: str = "bitbucket"
+    # The prefix of the branch the agent pushes.
+    branch_prefix: str = "agent/"
+    # The image is built again from the working copy.
+    rebuild_image: bool = True
+    # The deployment waits for the name of the person who accepted it.
+    require_approval: bool = True
+    # Where the checkout the agent changes is kept.
+    work_dir: str = ""
+    # The name of the folder of the checkout inside the folder of the plan.
+    source_dir: str = "source"
+
+    def validate(self) -> None:
+        """Refuse a target the enabled modes do not allow.
+
+        The target names where the change lands, and the modes name
+        where it may land. A target that is not enabled is a
+        configuration nobody can act on.
+        """
+        from .errors import ConfigurationError
+
+        if self.change_target not in {"local", "remote", "both"}:
+            raise ConfigurationError(
+                f"the repository change target is {self.change_target!r}",
+                hint=(
+                    "Set DEPLOY_AGENT_REPOSITORY_CHANGE_TARGET to local, remote or"
+                    " both."
+                ),
+            )
+        if self.change_target in {"local", "both"} and not self.local_enabled:
+            raise ConfigurationError(
+                "the repository change target needs the local working copy",
+                hint=(
+                    "Set DEPLOY_AGENT_REPOSITORY_LOCAL_ENABLED to true, or choose"
+                    " another change target."
+                ),
+            )
+        if self.change_target in {"remote", "both"} and not self.remote_enabled:
+            raise ConfigurationError(
+                "the repository change target needs the remote branch",
+                hint=(
+                    "Set DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED to true, or choose"
+                    " another change target."
+                ),
+            )
+        if self.change_target == "both" and not (
+            self.local_enabled and self.remote_enabled
+        ):
+            raise ConfigurationError(
+                "the target both needs the local working copy and the remote branch",
+                hint=(
+                    "Set DEPLOY_AGENT_REPOSITORY_LOCAL_ENABLED and"
+                    " DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED to true."
+                ),
+            )
+        if self.remote_provider not in {"github", "bitbucket"}:
+            raise ConfigurationError(
+                f"the remote provider is {self.remote_provider!r}",
+                hint="Set DEPLOY_AGENT_REPOSITORY_REMOTE_PROVIDER to github or bitbucket.",
+            )
+        if not self.require_approval:
+            raise ConfigurationError(
+                "the approval of a deployment cannot be turned off",
+                hint=(
+                    "Every deployment waits for the name of the person who accepted"
+                    " it. Set DEPLOY_AGENT_REPOSITORY_REQUIRE_APPROVAL to true."
+                ),
+            )
+
+
+def repository_settings(env: Mapping[str, str]) -> RepositorySettings:
+    """Read where a change in the source of an application lands."""
+    settings = RepositorySettings(
+        change_target=(
+            read_value(env, "DEPLOY_AGENT_REPOSITORY_CHANGE_TARGET") or "local"
+        ).lower(),
+        local_enabled=read_value(
+            env, "DEPLOY_AGENT_REPOSITORY_LOCAL_ENABLED", "true"
+        ).lower()
+        in {"1", "true", "yes"},
+        require_diff_review=read_value(
+            env, "DEPLOY_AGENT_REPOSITORY_REQUIRE_DIFF_REVIEW", "true"
+        ).lower()
+        in {"1", "true", "yes"},
+        remote_enabled=read_value(
+            env, "DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED", "false"
+        ).lower()
+        in {"1", "true", "yes"},
+        remote_provider=(
+            read_value(env, "DEPLOY_AGENT_REPOSITORY_REMOTE_PROVIDER") or "bitbucket"
+        ).lower(),
+        branch_prefix=read_value(env, "DEPLOY_AGENT_REPOSITORY_BRANCH_PREFIX")
+        or "agent/",
+        source_dir=(
+            read_value(env, "DEPLOY_AGENT_REPOSITORY_SOURCE_DIR") or "source"
+        ),
+        rebuild_image=read_value(
+            env, "DEPLOY_AGENT_REPOSITORY_REBUILD_IMAGE", "true"
+        ).lower()
+        in {"1", "true", "yes"},
+        require_approval=read_value(
+            env, "DEPLOY_AGENT_REPOSITORY_REQUIRE_APPROVAL", "true"
+        ).lower()
+        in {"1", "true", "yes"},
+        work_dir=read_value(env, "DEPLOY_AGENT_WORK_DIR"),
+    )
+    settings.validate()
+    return settings
+
+
+@dataclass(frozen=True)
 class Settings:
     """Aggregate settings for the agent process."""
 
@@ -333,6 +463,7 @@ class Settings:
     ngrok: NgrokSettings = NgrokSettings()
     vm: VMSettings = VMSettings()
     llm: LLMSettings = LLMSettings()
+    repository: RepositorySettings = RepositorySettings()
     dry_run: bool = False
     target_environment: str = "dev"
     portal_token: str = ""
@@ -427,6 +558,7 @@ class Settings:
         )
 
         llm = llm_settings(env)
+        repository = repository_settings(env)
 
         # The tunnel of ngrok is opened on the machine of the operator, and
         # the agent only reads the address it publishes.
@@ -442,6 +574,7 @@ class Settings:
             ngrok=ngrok,
             vm=vm,
             llm=llm,
+            repository=repository,
             dry_run=env.get("DEPLOY_AGENT_DRY_RUN", "").lower() in {"1", "true", "yes"},
             target_environment=(
                 first_value(env, "DEPLOY_AGENT_ENVIRONMENT", "ENVIRONMENT") or "dev"

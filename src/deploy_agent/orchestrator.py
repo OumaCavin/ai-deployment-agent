@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import time
 import uuid
@@ -17,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlparse
 
 from .config import (
     BitbucketSettings,
@@ -26,7 +30,7 @@ from .config import (
     VMSettings,
 )
 
-from .detection import candidate_roots, detect_stack, source_suffixes
+from .detection import PACKAGE_NAME, candidate_roots, detect_stack, source_suffixes
 from .diagnosis import (
     build_actions,
     classify,
@@ -160,6 +164,26 @@ READABLE_FILES = (
     "settings.gradle.kts",
 )
 
+# The path that keeps the installed modules out of a change. They are
+# built again in the image, and a repository never carries them.
+_NO_MODULES = ":(exclude,glob)**/node_modules/**"
+
+
+def _remote_label(address: str) -> str:
+    """Return the address of a remote without its credential.
+
+    The address of a remote may carry a credential in the part before
+    the name of the host, and the answer of the agent is read by other
+    people, so the credential is removed from it.
+    """
+    if "://" not in address:
+        return address
+    head, _, tail = address.partition("://")
+    if "@" in tail.split("/")[0]:
+        tail = tail.split("@", 1)[1]
+    return head + "://" + tail
+
+
 # The code of a program. The files of an application are read to find the
 # modules it requires and the values it reads at startup, so the detector
 # sees the whole application and not only its manifest.
@@ -238,6 +262,11 @@ class DeploymentAgent:
         self._audit = audit or AuditLog(path=Path("audit/agent.log"))
         self._jobs: dict[str, DeploymentJob] = {}
         self._plans: dict[str, DeploymentPlan] = {}
+
+    @property
+    def settings(self) -> Settings:
+        """The configuration of the agent."""
+        return self._settings
 
     @property
     def llm_available(self) -> bool:
@@ -556,6 +585,335 @@ class DeploymentAgent:
         )
         return declared
 
+    # -- changes in the repository -----------------------------------------
+
+    def change_target(self, plan: DeploymentPlan) -> str:
+        """Return where a change in the source of an application lands.
+
+        The plan may name the target, and then the plan decides. The
+        configured target is the answer when the plan names none.
+        """
+        stated = (plan.request.repository_change_target or "").strip().lower()
+        if not stated:
+            return self._settings.repository.change_target
+        if stated not in {"local", "remote", "both"}:
+            raise ConfigurationError(
+                f"the repository change target of the plan is {stated!r}",
+                hint="Choose local, remote or both.",
+            )
+        return stated
+
+    def repository_command(self, plan: DeploymentPlan, step_id: str) -> list[str]:
+        """Return the arguments of the command of a step of the repository.
+
+        The command is built by the agent from the name of the module the
+        source requires, so a step the model named never carries a
+        command of its own, and the name is checked before it reaches a
+        command line.
+        """
+        if not step_id.startswith("declare:"):
+            raise ValueError(
+                "the step does not change the manifest of the application"
+            )
+        module = step_id.split(":", 1)[1]
+        if not PACKAGE_NAME.match(module):
+            raise ValueError("the name of the module is not one npm can install")
+        if plan.stack.language != "node":
+            raise ValueError(
+                "the agent installs a module of a Node application only"
+            )
+        return ["npm", "install", module, "--save"]
+
+    def working_copy_path(self, plan: DeploymentPlan) -> Path:
+        """Return the folder of the checkout the agent changes."""
+        return self._working_copy_path(plan)
+
+    def diff_of(self, root: Path) -> str:
+        """Return the difference between a checkout and its origin."""
+        return self._diff_of(root)
+
+    def _working_copy_path(self, plan: DeploymentPlan) -> Path:
+        """Return the folder of the checkout the agent changes."""
+        base = self._settings.repository.work_dir or (
+            Path(os.path.expanduser("~")) / ".deploy-agent" / "work"
+        )
+        source_dir = self._settings.repository.source_dir or "source"
+        return Path(base) / plan.id / source_dir
+
+    def _working_copy(self, plan: DeploymentPlan, token: str = "") -> Path:
+        """Return the checkout the agent changes.
+
+        Every plan has a checkout of its own, so a change of one
+        application never touches another. A folder of the operator is
+        copied, so the change never touches the working tree either.
+        """
+        root = self._working_copy_path(plan)
+        if (root / ".git").exists():
+            return root
+        request = plan.request
+        if request.repository.provider == "local":
+            source = Path(request.repository.url).resolve()
+            # The remote of the source is remembered, so a branch of the
+            # change can be pushed to the repository the source came
+            # from. The tree of the operator is never touched.
+            remote = git.remote_url(source)
+            root.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(
+                source,
+                root,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("node_modules", ".git", "dist", "build"),
+            )
+            # The copy has no history, so it gets one: the diff of the
+            # change is read against it.
+            git.run(root, ["init", "--quiet"])
+            git.run(root, ["add", "--all"])
+            git.run(
+                root,
+                [
+                    "-c",
+                    "user.email=agent@deploy-agent",
+                    "-c",
+                    "user.name=deploy-agent",
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    "the state before the change",
+                ],
+            )
+            if remote:
+                git.run(root, ["remote", "add", "origin", remote])
+            return root
+        root.parent.mkdir(parents=True, exist_ok=True)
+        self.checkout_source(request, root, token)
+        return root
+
+    def _diff_of(self, root: Path) -> str:
+        """Return the difference between the checkout and its origin.
+
+        A file that is new is part of the change, so the review names
+        every file the change touches.
+        """
+        # The modules that the command installed are not part of the
+        # change: they are built again in the image.
+        git.run(root, ["add", "--intent-to-add", "--all", "--", ".", _NO_MODULES])
+        stat = git.run(root, ["diff", "--stat"])
+        diff = git.run(root, ["diff"])
+        if diff.returncode != 0:
+            return ""
+        if not (diff.stdout or "").strip():
+            return ""
+        summary = (stat.stdout or "").strip()
+        detail = (diff.stdout or "").strip()
+        return summary + chr(10) + detail
+
+    def apply_repository_step(
+        self,
+        plan: DeploymentPlan,
+        step_id: str,
+        approver: str,
+        token: str = "",
+    ) -> dict:
+        """Run a step of the repository in a checkout of the source.
+
+        The command never runs in a cluster: it changes the source, and
+        the image is built from the source afterwards. The change waits
+        for the approval of the person who accepted it, and that approval
+        is not the approval of the deployment.
+        """
+        if not (approver or "").strip():
+            raise PermissionError(
+                "a change of the source needs the name of the person who accepted it"
+            )
+        target = self.change_target(plan)
+        if target in {"local", "both"} and not self._settings.repository.local_enabled:
+            raise ConfigurationError(
+                "the change would land nowhere",
+                hint=(
+                    "The working copy of the machine is not available for the"
+                    " changes of this deployment. Set"
+                    " DEPLOY_AGENT_REPOSITORY_LOCAL_ENABLED to true, or choose the"
+                    " target remote."
+                ),
+            )
+        arguments = self.repository_command(plan, step_id)
+        root = self._working_copy(plan, token)
+        before = self._diff_of(root)
+        try:
+            result = subprocess.run(
+                arguments,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=900,
+            )
+        except FileNotFoundError as error:
+            raise RuntimeError(
+                "the command of the step is not on this machine: "
+                f"{arguments[0]} ({error})"
+            ) from error
+        diff = self._diff_of(root)
+        changed = bool(diff) and diff != before
+        self._audit.record(
+            "repository.step_applied",
+            plan_id=plan.id,
+            step=step_id,
+            command=" ".join(arguments),
+            returncode=result.returncode,
+            changed=changed,
+            approver=approver,
+        )
+        return {
+            "step": step_id,
+            "command": " ".join(arguments),
+            "root": str(root),
+            "returncode": result.returncode,
+            "output": (result.stdout or "")[-2000:],
+            "error": (result.stderr or "")[-2000:],
+            "diff": diff,
+            "changed": changed,
+            "target": target,
+        }
+
+    def _branch_name(self, plan: DeploymentPlan) -> str:
+        """Return the name of the branch the agent pushes."""
+        prefix = self._settings.repository.branch_prefix or "agent/"
+        stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
+        return f"{prefix}{stamp}-{plan.id[:6]}"
+
+    def publish_repository_change(
+        self,
+        plan: DeploymentPlan,
+        approver: str,
+        token: str = "",
+    ) -> dict:
+        """Push the change of the working copy to a branch of the repository.
+
+        The branch waits for a review of the diff, and the review is the
+        approval of the person who accepted the change.
+        """
+        if not (approver or "").strip():
+            raise PermissionError(
+                "publishing a change needs the name of the person who accepted it"
+            )
+        target = self.change_target(plan)
+        if target not in {"remote", "both"}:
+            raise ConfigurationError(
+                "the change target does not publish to a branch of the repository",
+                hint=(
+                    "Choose the target remote or both for the repository changes of"
+                    " this deployment."
+                ),
+            )
+        if not self._settings.repository.remote_enabled:
+            raise ConfigurationError(
+                "a branch of the remote repository is not available",
+                hint=(
+                    "Set DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED to true, or choose"
+                    " the target local for this deployment."
+                ),
+            )
+        root = self._working_copy(plan, token)
+        remote = git.remote_url(root)
+        if not remote:
+            raise ConfigurationError(
+                "this deployment has no remote repository to publish to",
+                hint=(
+                    "The source of the deployment is a folder without a remote."
+                    " Choose the target local for this deployment."
+                ),
+            )
+        if self._settings.repository.require_diff_review and not self._diff_of(root):
+            raise ConfigurationError(
+                "there is no change to publish",
+                hint=(
+                    "The checkout of the source carries no change, so the branch"
+                    " would hold nothing to review."
+                ),
+            )
+        branch = self._branch_name(plan)
+        git.run(root, ["checkout", "--quiet", "-b", branch])
+        git.run(root, ["add", "--all", "--", ".", _NO_MODULES])
+        git.run(
+            root,
+            [
+                "-c",
+                "user.email=agent@deploy-agent",
+                "-c",
+                "user.name=deploy-agent",
+                "commit",
+                "--quiet",
+                "--message",
+                f"the agent applies {plan.stack.language} changes of the deployment",
+            ],
+        )
+        username, secret = self._push_credential(plan, token, remote)
+        result = git.push(
+            root,
+            branch,
+            username=username,
+            token=secret,
+        )
+        pushed = result.returncode == 0
+        self._audit.record(
+            "repository.change_published",
+            plan_id=plan.id,
+            branch=branch,
+            pushed=pushed,
+            approver=approver,
+        )
+        return {
+            "branch": branch,
+            "pushed": pushed,
+            "provider": self._settings.repository.remote_provider,
+            "remote": _remote_label(remote),
+            "output": (result.stdout or "")[-1000:],
+            "error": (result.stderr or "")[-1000:],
+        }
+
+    def _push_credential(
+        self, plan: DeploymentPlan, token: str, remote: str = ""
+    ) -> tuple[str, str]:
+        """Return the credential the push uses.
+
+        A remote that is a folder of this machine, or an address that
+        ssh reads, needs no credential. An address that https reads
+        needs one, and it is asked for again when the change is pushed:
+        the agent never stores it.
+        """
+        address = (remote or "").strip()
+        if not address.lower().startswith(("http://", "https://")):
+            return "", ""
+        provider = self._settings.repository.remote_provider
+        host = urlparse(address).hostname or ""
+        if "github" in host:
+            provider = "github"
+        elif "bitbucket" in host:
+            provider = "bitbucket"
+        if provider == "github":
+            client = GitHubClient(token)
+            if not client.authenticated:
+                raise ConfigurationError(
+                    "the GitHub credential is not configured",
+                    hint=(
+                        "Set GITHUB_TOKEN in the shell or in a .env file next to the"
+                        " command, then retry."
+                    ),
+                )
+            return "x-access-token", client._token
+        client = self._bitbucket_client(token)
+        if client is None:
+            raise ConfigurationError(
+                "Bitbucket credentials are not configured",
+                hint=(
+                    "Set BITBUCKET_APP_PASSWORD in the shell or in a .env file next"
+                    " to the command, then retry."
+                ),
+            )
+        username, password = client._auth()
+        return username, password
+
     # -- suggestions -------------------------------------------------------
 
     def suggestion_options(
@@ -589,7 +947,13 @@ class DeploymentAgent:
                 )
             )
         for module in stack.missing_dependencies:
-            command = f"npm install {module} --save" if stack.language == "node" else ""
+            # The name comes from the source of the application, so it is
+            # checked before it ever reaches a command line.
+            command = (
+                f"npm install {module} --save"
+                if stack.language == "node" and PACKAGE_NAME.match(module)
+                else ""
+            )
             options.append(
                 Suggestion(
                     id=f"declare:{module}",
@@ -1411,6 +1775,13 @@ class DeploymentAgent:
         application of GitHub in the same way.
         """
         request = plan.request
+        if self._settings.repository.rebuild_image:
+            # A change the agent made to the source is in the working
+            # copy, so the image is built from it and the change reaches
+            # the workload.
+            working = self._working_copy_path(plan)
+            if working.exists():
+                return working
         if request.repository.provider == "local":
             return Path(request.repository.url).resolve()
         target = Path(tempfile.mkdtemp(prefix="deploy-agent-source-"))

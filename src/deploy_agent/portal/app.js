@@ -1,6 +1,8 @@
 const state = {
   planId: null,
   jobId: null,
+  changeTarget: "local",
+  changeApplied: false,
   // The provider the form chose. The check of the repository fills it
   // with the provider that holds the address.
   provider: "",
@@ -24,6 +26,12 @@ const deployNote = document.getElementById("deploy-note");
 const suggestionButton = document.getElementById("suggestion-button");
 const suggestionList = document.getElementById("suggestion-list");
 const suggestionNote = document.getElementById("suggestion-note");
+const changeApprover = document.getElementById("change-approver");
+const changeModes = document.getElementById("change-modes");
+const changeTarget = document.getElementById("change-target");
+const changeOutput = document.getElementById("change-output");
+const changeNote = document.getElementById("change-note");
+const publishButton = document.getElementById("publish-button");
 const secretForm = document.getElementById("secret-form");
 const secretFields = document.getElementById("secret-fields");
 const secretFile = document.getElementById("secret-file");
@@ -240,7 +248,7 @@ function suggestionButtonLabel(item) {
     return "Supply the values";
   }
   if (item.kind === "repository") {
-    return "Show the command";
+    return "Run the command";
   }
   return "Apply the step";
 }
@@ -400,12 +408,14 @@ async function runSuggestion(item) {
     return;
   }
   if (item.kind === "repository") {
-    // The agent never edits the source of an application.
-    suggestionNote.textContent = item.command
-      ? "the change belongs to the repository: run the command of the step," +
-        " then deploy again."
-      : "the change belongs to the repository: change the source of the" +
+    if (!item.command) {
+      // The agent never edits the source of an application.
+      suggestionNote.textContent =
+        "the change belongs to the repository: change the source of the" +
         " application, then deploy again.";
+      return;
+    }
+    await runRepositoryStep(item);
     return;
   }
   if (!state.jobId) {
@@ -434,6 +444,77 @@ async function runSuggestion(item) {
     suggestionNote.textContent = "the step failed: " + error.message;
   }
 }
+
+async function runRepositoryStep(item) {
+  // The command runs in a checkout of the source on this machine, and
+  // never in a cluster: the cluster runs the image, and the image is
+  // built from the source.
+  const approver = changeApprover.value.trim();
+  if (!approver) {
+    suggestionNote.textContent =
+      "the approver of the change is required: it names the person who" +
+      " accepted the change, and it is not the approval of the deployment";
+    return;
+  }
+  suggestionNote.textContent = "the command runs in the checkout of the source...";
+  try {
+    const result = await post("/api/plans/" + state.planId + "/repository-step", {
+      step_id: item.id,
+      approver: approver,
+      repository_token: value(planForm, "token"),
+    });
+    state.changeApplied = true;
+    changeOutput.textContent = result.diff || "The command changed nothing.";
+    changeTarget.textContent =
+      "the change lands in " + result.target + ": " + result.root;
+    if (result.target === "local") {
+      changeNote.textContent =
+        "a person commits and pushes it. The next deployment builds the image" +
+        " from this checkout, so the workload picks the change up.";
+      publishButton.disabled = true;
+    } else {
+      changeNote.textContent =
+        "publish the change to a branch of the repository, and the pipeline" +
+        " builds that branch.";
+      publishButton.disabled = false;
+    }
+    suggestionNote.textContent =
+      "the command ran in the checkout of the source: " + result.command;
+  } catch (error) {
+    suggestionNote.textContent = "the command did not run: " + error.message;
+  }
+}
+
+publishButton.addEventListener("click", async () => {
+  if (!state.planId || !state.changeApplied) {
+    return;
+  }
+  const approver = changeApprover.value.trim();
+  if (!approver) {
+    changeNote.textContent = "the approver of the change is required";
+    return;
+  }
+  changeNote.textContent = "the change is pushed...";
+  try {
+    const result = await post(
+      "/api/plans/" + state.planId + "/repository-step/publish",
+      {
+        approver: approver,
+        repository_token: value(planForm, "token"),
+      }
+    );
+    if (result.pushed) {
+      changeNote.textContent =
+        "the change was pushed to the branch " + result.branch + " of " +
+        result.provider + ".";
+    } else {
+      changeNote.textContent =
+        "the branch " + result.branch + " was not pushed: " + result.error;
+    }
+  } catch (error) {
+    changeNote.textContent = "the change was not pushed: " + error.message;
+  }
+});
 
 // -- the values the application reads ------------------------------------
 
@@ -559,6 +640,38 @@ function clearValues() {
   });
 }
 
+async function loadSettings() {
+  // The modes of the change are the ones the operator configured, so
+  // the form offers only a target the agent can act on.
+  try {
+    const result = await get("/api/settings");
+    const repository = result.repository || {};
+    const select = planForm.elements["changeTarget"];
+    const options = Array.prototype.slice.call(select.options);
+    const localEnabled = repository.local_enabled !== false;
+    const remoteEnabled = repository.remote_enabled === true;
+    options.forEach((option) => {
+      const value = option.value;
+      const needsLocal = value === "local" || value === "both";
+      const needsRemote = value === "remote" || value === "both";
+      option.disabled =
+        (needsLocal && !localEnabled) || (needsRemote && !remoteEnabled);
+    });
+    if (!repository.remote_enabled) {
+      changeModes.textContent =
+        "a branch of the remote repository is not enabled on this machine, so" +
+        " the change stays in the working copy.";
+    } else {
+      changeModes.textContent =
+        "the change may stay in the working copy, go to a branch of the remote" +
+        " repository, or both.";
+    }
+  } catch (error) {
+    // The portal works without the answer: the agent refuses a target
+    // it cannot act on, and it says why.
+  }
+}
+
 async function loadPrompts() {
   try {
     const result = await get("/api/prompts");
@@ -651,6 +764,7 @@ planForm.addEventListener("submit", async (event) => {
     workspace_path: value(planForm, "workspacePath"),
     kubeconfig: value(planForm, "kubeconfig"),
     context: value(planForm, "context"),
+    repository_change_target: value(planForm, "changeTarget") || "",
     service_connections: {
       source: value(planForm, "sourceEndpoint"),
       registry: value(planForm, "registryEndpoint"),
@@ -669,6 +783,13 @@ planForm.addEventListener("submit", async (event) => {
     deployNote.textContent = label.note;
     planOutput.textContent = describePlan(plan);
     suggestionButton.disabled = false;
+    state.changeTarget = value(planForm, "changeTarget") || "local";
+    state.changeApplied = false;
+    changeOutput.textContent = "No change yet.";
+    changeNote.textContent = "";
+    publishButton.disabled = true;
+    changeTarget.textContent =
+      "the changes of this deployment land in " + state.changeTarget + ".";
     await loadSecret();
     await refreshSuggestions();
   } catch (error) {
@@ -811,6 +932,7 @@ secretFile.addEventListener("change", async () => {
 // The prompts are read after every element is bound, so the token field
 // is defined when the request carries the header.
 loadPrompts();
+loadSettings();
 
 // The portal is a plain script in the browser, so what it writes for a
 // reader is exported for the test that reads the same text.
@@ -828,6 +950,7 @@ if (typeof module !== "undefined" && module.exports) {
     loadSecret: loadSecret,
     runSuggestion: runSuggestion,
     collectValues: collectValues,
+    loadSettings: loadSettings,
     state: state,
   };
 }

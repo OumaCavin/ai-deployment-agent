@@ -241,6 +241,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="branch to build from (default: the branch the repository publishes)",
     )
     plan.add_argument(
+        "--change-target",
+        default="",
+        choices=["", "local", "remote", "both"],
+        help="where a change of the source lands (default: the configured target)",
+    )
+    plan.add_argument(
         "--service",
         default="",
         help="service name used for workloads and URLs (default: the name of the repository)",
@@ -566,6 +572,38 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="print what would happen without doing it"
     )
     _add_env_file_option(secret_set)
+
+    repository_step = sub.add_parser(
+        "repository-step",
+        help="run a step that changes the source of the application",
+    )
+    repository_step.add_argument(
+        "--plan", required=True, help="plan file produced by the plan command"
+    )
+    repository_step.add_argument(
+        "--step",
+        default="",
+        help="the step to run, for example declare:helmet",
+    )
+    repository_step.add_argument(
+        "--approver", default="", help="name of the person who accepted the change"
+    )
+    repository_step.add_argument(
+        "--publish",
+        action="store_true",
+        help="push the change to a branch of the repository",
+    )
+    repository_step.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the command of the step without running it",
+    )
+    repository_step.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    _add_env_file_option(repository_step)
 
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
@@ -1427,6 +1465,7 @@ def _dispatch(
                 RepositoryRef(provider="local", url=workspace) if workspace else None
             ),
             workspace_repository_type=args.workspace_repo_type,
+            repository_change_target=args.change_target,
             service_connections={
                 "source": args.source_endpoint or profile.source_connection,
                 "registry": args.registry_endpoint or profile.registry_connection,
@@ -1710,6 +1749,108 @@ def _dispatch(
         print(advice)
         if args.output:
             _save_json(args.output, {"plan_id": plan.id, "guidance": advice})
+        return 0
+
+    if args.command == "repository-step":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        provider = plan.request.repository.provider
+        if not args.publish and not args.step:
+            print("error: the step to run is not named", file=sys.stderr)
+            print(
+                "hint: name the step, for example --step declare:helmet, or use"
+                " --publish to push the change that is already in the checkout.",
+                file=sys.stderr,
+            )
+            return 2
+        if args.publish:
+            try:
+                published = agent.publish_repository_change(
+                    plan, args.approver, token=_token_from(args.token_env, provider)
+                )
+            except PermissionError as error:
+                print(f"error: {error}", file=sys.stderr)
+                return 2
+            except ConfigurationError as error:
+                print(f"error: {error.message}", file=sys.stderr)
+                if error.hint:
+                    print(f"hint: {error.hint}", file=sys.stderr)
+                return 2
+            except RuntimeError as error:
+                print(f"error: {error}", file=sys.stderr)
+                return 2
+            if published["pushed"]:
+                print(
+                    f"The change was pushed to the branch {published['branch']} of"
+                    f" {published.get('remote') or published['provider']}."
+                )
+            else:
+                print(
+                    f"The branch {published['branch']} was not pushed:",
+                    file=sys.stderr,
+                )
+                print(published["error"][-400:], file=sys.stderr)
+                return 1
+            return 0
+        if args.dry_run:
+            try:
+                arguments = agent.repository_command(plan, args.step)
+                target = agent.change_target(plan)
+            except ValueError as error:
+                print(f"error: {error}", file=sys.stderr)
+                return 2
+            except ConfigurationError as error:
+                print(f"error: {error.message}", file=sys.stderr)
+                if error.hint:
+                    print(f"hint: {error.hint}", file=sys.stderr)
+                return 2
+            print("The command would run in the checkout of the source:")
+            print("  " + " ".join(arguments))
+            print(f"The change would land in the target {target}.")
+            return 0
+        try:
+            result = agent.apply_repository_step(
+                plan,
+                args.step,
+                args.approver,
+                token=_token_from(args.token_env, provider),
+            )
+        except PermissionError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except ConfigurationError as error:
+            print(f"error: {error.message}", file=sys.stderr)
+            if error.hint:
+                print(f"hint: {error.hint}", file=sys.stderr)
+            return 2
+        except RuntimeError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        print(f"The command ran in {result['root']}:")
+        print("  " + result["command"])
+        if result["error"]:
+            print(result["error"][-400:])
+        if not result["changed"]:
+            print("The command changed nothing.")
+            return 0
+        print("The change:")
+        print(result["diff"][:2000])
+        print(f"The change lands in the target {result['target']}.")
+        if result["target"] in {"remote", "both"}:
+            print(
+                "Publish it with:"
+                f" deploy-agent repository-step --plan {args.plan} --publish"
+                f" --approver {args.approver}"
+            )
+        else:
+            print(
+                "A person commits and pushes it. The next deployment builds the"
+                " image from this checkout."
+            )
         return 0
 
     if args.command == "secret-show":

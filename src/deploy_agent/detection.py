@@ -233,6 +233,11 @@ _ENV_READ = re.compile(
     r"|Environment\.GetEnvironmentVariable\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"
 )
 
+# The name of a module a package manager can install. The name comes
+# from the source of the application, so it is checked before it ever
+# reaches a command line.
+PACKAGE_NAME = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
+
 # The values the agent supplies itself, so they never belong in a secret.
 _AGENT_VALUES = frozenset({"PORT", "NODE_ENV"})
 

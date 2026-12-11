@@ -34,6 +34,7 @@ Ask only for what the repository cannot answer:
 - the registry the cluster pulls from, and the image name (empty means the image name is the service name)
 - for the pipeline: the organisation, the project, the source and registry service connections, the branch
 - the approver, when the work touches a shared system
+- where a change of the source lands, when the deployment may change the source at all
 
 Everything else is read from the repository: runtime, framework, port, build and start commands, health route, declared dependencies. See `stack-detection.md` for the per-stack facts.
 
@@ -66,7 +67,10 @@ Everything else is read from the repository: runtime, framework, port, build and
 9. **Keep every credential out of the artifacts.**
    No token, no password and no connection string in the container file, the pipeline, the manifests, the commit or the log. Credentials enter through service connections or the environment of the process that needs them. A published artifact is read by every reviewer and by every build agent.
 
-10. **Check the artifacts before handing them over.**
+10. **Change the source in a checkout, never in a cluster.**
+    A cause that lives in the repository is fixed by a change of the source, and the change runs on the machine that runs the agent: the command is rebuilt by the agent from the name of the module the source requires, it runs in a checkout of the source under its own folder, and the tree of the operator is never touched. The cluster runs the image, and the image is built from the source, so the change reaches the workload when the image is built again. The change needs the name of the person who accepted it, and that approval is not the approval of the deployment. Where the change lands is a setting of the operator: the working copy, a branch of the remote repository, or both, and a target the enabled modes do not allow is refused.
+
+11. **Check the artifacts before handing them over.**
    The container file does not run as root, every command in it exists, the pipeline logs in before it pushes and waits for the build before it deploys, the manifests parse as YAML and declare a kind, and every name is a DNS-1123 name. The checks and the commands behind them are in `verification.md`.
 
 11. **Prove the deployment before you hand over an address.**

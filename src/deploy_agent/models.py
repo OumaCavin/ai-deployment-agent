@@ -111,6 +111,9 @@ class DeploymentRequest(BaseModel):
     # They are an input of the plan, so the same repository and the same
     # inputs generate the same artifacts.
     declared_values: list[str] = Field(default_factory=list)
+    # Where a change in the source of the application lands: local,
+    # remote or both. Empty means the configured target.
+    repository_change_target: str = ""
 
     @property
     def workspace_folder(self) -> str:

@@ -40,6 +40,11 @@
         <option value="vm">machine (virtual machine over SSH)</option>
       </select></label>
       <label>Namespace<input name="namespace" placeholder="the namespace of the path, for example apps" /></label>
+      <label>Repository changes<select name="changeTarget">
+        <option value="local" selected>a working copy on this machine</option>
+        <option value="remote">a branch of the remote repository</option>
+        <option value="both">both, and a branch of the remote repository</option>
+      </select></label>
       <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
       <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
       <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
@@ -74,6 +79,19 @@
     </div>
     <div id="suggestion-list" class="cards"></div>
     <div id="suggestion-note" class="note">No recommendation yet.</div>
+  </section>
+
+  <section class="panel">
+    <h2>Changes in the repository</h2>
+    <div class="note">A step that changes the source runs in a checkout of the application on this machine, never in a cluster: the cluster runs the image, and the image is built from the source. The change waits for the approver of the change, and that approval is not the approval of the deployment.</div>
+    <label>Approver of the change<input id="change-approver" placeholder="approver name of the change" /></label>
+    <div id="change-modes" class="note"></div>
+    <div id="change-target" class="note"></div>
+    <div id="change-output" class="output">No change yet.</div>
+    <div class="actions">
+      <button type="button" id="publish-button" disabled>Publish the change</button>
+    </div>
+    <div id="change-note" class="note"></div>
   </section>
 
   <section class="panel">

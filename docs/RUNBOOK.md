@@ -342,13 +342,14 @@ path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
-### The six panels
+### The seven panels
 
-The portal shows six things: the input of a deployment, the plan it produced,
-the recommended next step, the values the application reads, the findings and
-the remediations of the workload, and the prompts of the agent. Each field
-below says what it is, why the agent needs it, and what a filled field looks
-like. The samples come from the catalogue service on the local path.
+The portal shows seven things: the input of a deployment, the plan it
+produced, the recommended next step, the changes in the repository, the
+values the application reads, the findings and the remediations of the
+workload, and the prompts of the agent. Each field below says what it is,
+why the agent needs it, and what a filled field looks like. The samples come
+from the catalogue service on the local path.
 
 #### Deployment input
 
@@ -556,6 +557,28 @@ application.
 A step of the repository that carries no command shows the advice alone, and
 no button: there is no command to run, because the change is in the source of
 the application and the agent never makes it.
+
+#### Changes in the repository
+
+A change of the source is a change of the repository, and the panel says
+where it lands.
+
+| Field | What it is | Why the agent needs it | Sample |
+| --- | --- | --- | --- |
+| Repository changes | where a change of the source lands: the working copy on this machine, a branch of the remote repository, or both | the target is a setting of the deployment, so one repository may be changed on one machine and published on another | `a working copy on this machine` |
+| Approver of the change | the name of the person who accepted the change | the approval of a change of the source is not the approval of a deployment, so it carries its own name | `cavin.otieno` |
+
+The panel shows the diff of the change after the command ran, and the button
+**Publish the change** pushes it to a branch of the repository when the
+target carries one. The command runs in a checkout of the source on the
+machine that holds the portal and never in a cluster, and the tree of the
+operator is never touched.
+
+The same door from the command line:
+
+```bash
+deploy-agent repository-step --plan plan.json --step declare:helmet --approver cavin.otieno
+```
 
 #### Values the application reads
 
@@ -1066,6 +1089,25 @@ from the environment file, or set it to false, and retry.
 Set it to false when you want the agent to act. The switch is off by
 default.
 
+## Where a change of the source lands
+
+The switches of the repository decide where a change of the source lands,
+and a target that the enabled modes do not allow is refused when the agent
+starts.
+
+```bash
+DEPLOY_AGENT_REPOSITORY_CHANGE_TARGET=both
+DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED=true
+DEPLOY_AGENT_REPOSITORY_REMOTE_PROVIDER=bitbucket
+DEPLOY_AGENT_REPOSITORY_BRANCH_PREFIX=agent/
+```
+
+The checkouts the agent changes live under `DEPLOY_AGENT_WORK_DIR`, one
+folder per plan, and the folder of the checkout is named by
+`DEPLOY_AGENT_REPOSITORY_SOURCE_DIR`. The approval of a change cannot be
+turned off: `DEPLOY_AGENT_REPOSITORY_REQUIRE_APPROVAL=false` is refused.
+
+
 ## Azure DevOps setup
 
 ### In the browser, once
@@ -1385,6 +1427,65 @@ it does not answer on 4040.
 - The application is on the internet now, so its own rules apply: the CORS
   list of the application decides which sites may call it from a browser,
   and the rate limit of the application counts the traffic of everybody.
+
+## A change in the repository
+
+A cause that lives in the source is fixed by a change of the repository.
+The agent never runs that change in a cluster: the cluster runs the image,
+and the image is built from the source. The command therefore runs in a
+checkout of the source on the machine that runs the agent.
+
+### The steps
+
+1. Read the finding. The recommended next step names the step and the
+   command: `npm install helmet --save`.
+2. Run it in the checkout of the source, under the approval of the person
+   who accepted the change:
+
+```bash
+deploy-agent repository-step --plan plan.json --step declare:helmet --approver cavin.otieno
+```
+
+3. Read the diff. It names every file the change touches, and the modules
+   that were installed stay out of it, because the image installs them again.
+4. Land the change where the target says:
+
+   - `local`: a person commits and pushes the working copy.
+   - `remote`: the agent pushes a branch for the review of the diff.
+   - `both`: the working copy is kept and the branch is pushed.
+
+```bash
+deploy-agent repository-step --plan plan.json --publish --approver cavin.otieno
+```
+
+5. Deploy again. The image is built from the working copy, so the workload
+   picks the change up.
+
+### The rules
+
+- The command is rebuilt by the agent from the name of the module the
+  source requires. A step the model named never carries a command of its
+  own, and the name is checked before it reaches a command line.
+- The approval of a change is not the approval of a deployment. A change
+  needs the name of the person who accepted it, and the name is written to
+  the audit trail with the command that ran.
+- The tree of the operator is never touched. The agent works in a copy of
+  the source under its own folder, and the copy carries the remote of the
+  source, so a branch goes to the repository the source came from.
+- A credential never reaches the arguments of a process. The push reads it
+  from the environment through a helper of git, and a remote that is a folder
+  of the machine needs none.
+
+### When it refuses
+
+```text
+error: a branch of the remote repository is not available
+hint: Set DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED to true, or choose the
+target local for this deployment.
+```
+
+The target of the deployment is a setting of the operator, and a target
+that the enabled modes do not allow is refused when the agent starts.
 
 ## Publish, execute, observe
 

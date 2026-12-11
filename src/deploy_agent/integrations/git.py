@@ -74,6 +74,67 @@ def clone(
                 pass
 
 
+def run(
+    destination: Path,
+    arguments: Sequence[str],
+    runner: Runner | None = None,
+) -> subprocess.CompletedProcess:
+    """Run a git command in a checkout.
+
+    The command carries no credential, so it needs nothing but the
+    checkout itself.
+    """
+    runner = runner or subprocess.run
+    return runner(
+        ["git", *arguments],
+        cwd=str(destination),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def push(
+    destination: Path,
+    branch: str,
+    remote: str = "origin",
+    username: str = "",
+    token: str = "",
+    runner: Runner | None = None,
+) -> subprocess.CompletedProcess:
+    """Push a branch of a checkout to its remote.
+
+    The credential travels through the environment, as it does for the
+    clone, so the address that reaches git carries no secret.
+    """
+    runner = runner or subprocess.run
+    command: list[str] = ["git", "push", "--quiet", remote, branch]
+
+    environment = dict(os.environ)
+    helper: Path | None = None
+    if token:
+        helper = _askpass_helper(destination)
+        environment["GIT_ASKPASS"] = str(helper)
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["DEPLOY_AGENT_GIT_USERNAME"] = username
+        environment["DEPLOY_AGENT_GIT_TOKEN"] = token
+    try:
+        return runner(
+            command,
+            cwd=str(destination),
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+    finally:
+        if helper is not None:
+            try:
+                helper.unlink()
+            except OSError:
+                pass
+
+
 def branch_of(destination: Path, runner: Runner | None = None) -> str:
     """Return the branch a checkout sits on.
 
@@ -93,6 +154,24 @@ def branch_of(destination: Path, runner: Runner | None = None) -> str:
     if branch in {"", "HEAD"}:
         return ""
     return branch
+
+
+def remote_url(destination: Path, name: str = "origin", runner: Runner | None = None) -> str:
+    """Return the address of a remote of a checkout.
+
+    An address that is empty means the checkout carries no such remote,
+    so nothing can be pushed to it.
+    """
+    runner = runner or subprocess.run
+    result = runner(
+        ["git", "-C", str(destination), "remote", "get-url", name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return ""
+    return (result.stdout or "").strip()
 
 
 def redact(text: str, token: str) -> str:

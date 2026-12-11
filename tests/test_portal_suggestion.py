@@ -61,6 +61,7 @@ function makeElement(tag) {
     disabled: false,
     files: [],
     children: [],
+    elements: {},
     attributes: {},
     listeners: {},
     addEventListener: function (name, handler) {
@@ -103,6 +104,16 @@ globalThis.document = {
     if (!elements[id]) {
       elements[id] = makeElement("input");
       elements[id].id = id;
+    }
+    if (id === "plan-form" && !elements[id].elements.changeTarget) {
+      // The form carries the select that names where a change lands.
+      elements[id].elements.changeTarget = {
+        options: [
+          { value: "local", disabled: false },
+          { value: "remote", disabled: false },
+          { value: "both", disabled: false },
+        ],
+      };
     }
     return elements[id];
   },
@@ -156,6 +167,32 @@ def _run(tmp_path, body):
 
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
+
+
+def test_the_form_offers_only_the_targets_the_agent_can_act_on(tmp_path):
+    """A target the agent cannot act on is not offered."""
+    output = _run(
+        tmp_path,
+        """
+        globalThis.responses["/api/settings"] = {
+          body: { repository: { local_enabled: true, remote_enabled: false } },
+        };
+        await portal.loadSettings();
+        const select = globalThis.elements["plan-form"].elements.changeTarget;
+        console.log(JSON.stringify({
+          modes: globalThis.elements["change-modes"].textContent,
+          options: select.options.map(function (option) {
+            return { value: option.value, disabled: option.disabled };
+          }),
+        }));
+        """,
+    )
+
+    result = json.loads(output)
+    assert result["options"][0] == {"value": "local", "disabled": False}
+    assert result["options"][1] == {"value": "remote", "disabled": True}
+    assert result["options"][2] == {"value": "both", "disabled": True}
+    assert "working copy" in result["modes"]
 
 
 def test_the_page_carries_the_two_panels(tmp_path):
@@ -270,18 +307,61 @@ def test_the_step_of_the_values_opens_the_panel_of_the_values(tmp_path):
     assert "supply the values" in result["note"]
 
 
-def test_a_step_of_the_repository_is_never_run_by_the_agent(tmp_path):
-    """The source of an application is not the agent's to change."""
+def test_a_step_of_the_repository_runs_in_the_checkout_of_the_source(tmp_path):
+    """The command changes the source, so it never runs in a cluster."""
     output = _run(
         tmp_path,
         """
         portal.state.planId = "plan1";
+        globalThis.elements["change-approver"].value = "cavin.otieno";
+        globalThis.responses["/api/plans/plan1/repository-step"] = {
+          body: {
+            step: "declare:helmet",
+            command: "npm install helmet --save",
+            root: "/home/cavin/.deploy-agent/work/plan1/source",
+            diff: "package.json | 1 +",
+            changed: true,
+            target: "local",
+          },
+        };
         await portal.runSuggestion({
-          id: "declare:@supabase/supabase-js",
-          title: "declare @supabase/supabase-js",
+          id: "declare:helmet",
+          title: "declare helmet in the manifest of the application",
           kind: "repository",
           confidence: "high",
-          command: "npm install @supabase/supabase-js --save",
+          command: "npm install helmet --save",
+        });
+        console.log(JSON.stringify({
+          calls: globalThis.calls,
+          note: globalThis.elements["suggestion-note"].textContent,
+          change: globalThis.elements["change-output"].textContent,
+          target: globalThis.elements["change-target"].textContent,
+        }));
+        """,
+    )
+
+    result = json.loads(output)
+    posts = [call for call in result["calls"] if call["method"] == "POST"]
+    assert posts[0]["url"] == "/api/plans/plan1/repository-step"
+    assert posts[0]["body"]["step_id"] == "declare:helmet"
+    assert posts[0]["body"]["approver"] == "cavin.otieno"
+    assert result["change"] == "package.json | 1 +"
+    assert "local" in result["target"]
+
+
+def test_a_step_of_the_repository_needs_the_approver_of_the_change(tmp_path):
+    """The approval of a change is not the approval of the deployment."""
+    output = _run(
+        tmp_path,
+        """
+        portal.state.planId = "plan1";
+        globalThis.elements["change-approver"].value = "";
+        await portal.runSuggestion({
+          id: "declare:helmet",
+          title: "declare helmet in the manifest of the application",
+          kind: "repository",
+          confidence: "high",
+          command: "npm install helmet --save",
         });
         console.log(JSON.stringify({
           calls: globalThis.calls,
@@ -292,7 +372,7 @@ def test_a_step_of_the_repository_is_never_run_by_the_agent(tmp_path):
 
     result = json.loads(output)
     assert [call for call in result["calls"] if call["method"] == "POST"] == []
-    assert "repository" in result["note"]
+    assert "approver of the change" in result["note"]
 
 
 def test_the_values_reach_the_agent_and_the_approver_with_them(tmp_path):
@@ -550,7 +630,7 @@ def test_a_step_of_the_repository_without_a_command_offers_no_button(tmp_path):
     )
 
     result = json.loads(output)
-    assert result["buttons"] == ["", "Show the command"]
+    assert result["buttons"] == ["", "Run the command"]
 
 def test_the_operator_adds_a_value_the_detector_did_not_find(tmp_path):
     """A value the detector cannot see is named by the operator."""
