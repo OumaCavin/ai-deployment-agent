@@ -2,10 +2,34 @@
   --bg: #0f1115;
   --panel: #171a21;
   --border: #262b36;
+  --field: #0d1016;
+  --card: #11151d;
   --text: #e6e8ee;
   --muted: #9aa3b2;
   --accent: #f2b134;
+  --on-accent: #171a21;
   --error: #e06c5f;
+  --accent-soft: rgba(242, 177, 52, 0.16);
+  --muted-soft: rgba(154, 163, 178, 0.16);
+  --error-soft: rgba(224, 108, 95, 0.14);
+}
+
+/* The light theme. The dark one is the default, and the button in the
+   header carries the choice of the reader. */
+:root[data-theme="light"] {
+  --bg: #f3f4f7;
+  --panel: #ffffff;
+  --border: #d6dae2;
+  --field: #f7f8fb;
+  --card: #f7f8fb;
+  --text: #191c22;
+  --muted: #586070;
+  --accent: #8a6410;
+  --on-accent: #ffffff;
+  --error: #b3392c;
+  --accent-soft: rgba(138, 100, 16, 0.13);
+  --muted-soft: rgba(88, 96, 112, 0.13);
+  --error-soft: rgba(179, 57, 44, 0.12);
 }
 
 * { box-sizing: border-box; }
@@ -26,6 +50,28 @@ header {
 header h1 { margin: 0; font-size: 24px; letter-spacing: 0.02em; }
 header .token { margin-top: 12px; max-width: 340px; }
 header p { margin: 6px 0 0; color: var(--muted); }
+
+.header-row {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.header-row .token { margin-top: 0; }
+
+/* The theme button is a quiet one: it sits next to the title and it
+   changes nothing but the colours of the page. */
+button.theme {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 500;
+  padding: 8px 12px;
+}
+
+button.theme:hover { border-color: var(--accent); }
 
 main {
   display: grid;
@@ -53,7 +99,7 @@ form { display: grid; gap: 12px; }
 label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
 
 input {
-  background: #0d1016;
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
@@ -64,7 +110,7 @@ input {
 input:focus { outline: 1px solid var(--accent); }
 
 textarea {
-  background: #0d1016;
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
@@ -111,7 +157,7 @@ details.prompts summary {
 }
 
 select {
-  background: #0d1016;
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
@@ -123,7 +169,7 @@ button {
   background: var(--accent);
   border: none;
   border-radius: 6px;
-  color: #171a21;
+  color: var(--on-accent);
   cursor: pointer;
   font-weight: 600;
   padding: 9px 14px;
@@ -144,7 +190,7 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
 .actions input { flex: 1 1 140px; }
 
 .output {
-  background: #0d1016;
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 12px;
@@ -162,7 +208,7 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
 }
 
 .card {
-  background: #0d1016;
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px;
@@ -200,12 +246,12 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   letter-spacing: 0.06em;
 }
 
-.badge.high { background: rgba(242, 177, 52, 0.16); color: var(--accent); }
-.badge.medium { background: rgba(154, 163, 178, 0.16); color: var(--muted); }
-.badge.low { background: rgba(224, 108, 95, 0.14); color: var(--error); }
+.badge.high { background: var(--accent-soft); color: var(--accent); }
+.badge.medium { background: var(--muted-soft); color: var(--muted); }
+.badge.low { background: var(--error-soft); color: var(--error); }
 
 .card-command {
-  background: #11151d;
+  background: var(--card);
   border-radius: 6px;
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 11px;

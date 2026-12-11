@@ -5,15 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AI Deployment Agent</title>
 <link rel="stylesheet" href="/static/styles.css?v={{version}}" />
+<script>
+  // The theme is applied before the page is painted, so the page never
+  // flashes in the colours of the other theme.
+  try {
+    var stored = window.localStorage.getItem("portal-theme");
+    if (stored === "light" || stored === "dark") {
+      document.documentElement.setAttribute("data-theme", stored);
+    }
+  } catch (error) {
+    // The browser refuses the storage, and the default theme is used.
+  }
+</script>
 </head>
 <body>
 <header>
   <h1>AI Deployment Agent</h1>
   <p>Repository to Kubernetes, with an approval before every change.</p>
-  <label class="token">Portal token
-    <input id="portal-token" type="password" autocomplete="off"
-      placeholder="only when the portal asks for one" />
-  </label>
+  <div class="header-row">
+    <label class="token">Portal token
+      <input id="portal-token" type="password" autocomplete="off"
+        placeholder="only when the portal asks for one" />
+    </label>
+    <button type="button" id="theme-button" class="theme">Light theme</button>
+  </div>
 </header>
 
 <main>

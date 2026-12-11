@@ -40,6 +40,7 @@ const secretButton = document.getElementById("secret-button");
 const addValueButton = document.getElementById("secret-add-button");
 const secretNote = document.getElementById("secret-note");
 const pathNote = document.getElementById("path-note");
+const themeButton = document.getElementById("theme-button");
 const promptText = document.getElementById("prompt-text");
 const promptButton = document.getElementById("prompt-button");
 const promptNote = document.getElementById("prompt-note");
@@ -92,6 +93,57 @@ async function get(url) {
     throw new Error(readableDetail(await response.text()));
   }
   return response.json();
+}
+
+// The theme of the page. The dark one is the default, the reader may
+// choose the light one, and the choice is kept in the browser so the
+// page opens in the colours it was left in.
+function storedTheme() {
+  try {
+    return window.localStorage.getItem("portal-theme") || "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function chosenTheme() {
+  // The choice of the reader. It is the answer when the page carries no
+  // theme of its own, and the dark one when there is no choice.
+  return storedTheme() === "light" ? "light" : "dark";
+}
+
+function currentTheme() {
+  const root = document.documentElement;
+  const applied =
+    root && root.getAttribute ? root.getAttribute("data-theme") : "";
+  if (applied === "light" || applied === "dark") {
+    return applied;
+  }
+  return chosenTheme();
+}
+
+function syncTheme() {
+  // The choice of the reader is applied to the page. The page never
+  // decides the theme on its own, so the two never fight.
+  const theme = chosenTheme();
+  const root = document.documentElement;
+  if (root && root.setAttribute) {
+    root.setAttribute("data-theme", theme);
+  }
+  if (themeButton) {
+    themeButton.textContent = theme === "light" ? "Dark theme" : "Light theme";
+  }
+  return theme;
+}
+
+function setTheme(theme) {
+  const chosen = theme === "light" ? "light" : "dark";
+  try {
+    window.localStorage.setItem("portal-theme", chosen);
+  } catch (error) {
+    // The browser refuses the storage, and the theme is applied anyway.
+  }
+  return syncTheme();
 }
 
 function value(form, name) {
@@ -1022,6 +1074,10 @@ promptButton.addEventListener("click", async () => {
   }
 });
 
+themeButton.addEventListener("click", () => {
+  setTheme(currentTheme() === "light" ? "dark" : "light");
+});
+
 // The path is the first choice of the deployment, so the fields of the
 // other paths are hidden as soon as it is made.
 planForm.addEventListener("change", (event) => {
@@ -1035,6 +1091,7 @@ planForm.addEventListener("change", (event) => {
 loadPrompts();
 loadSettings();
 applyPath();
+syncTheme();
 
 // The portal is a plain script in the browser, so what it writes for a
 // reader is exported for the test that reads the same text.
@@ -1054,6 +1111,9 @@ if (typeof module !== "undefined" && module.exports) {
     collectValues: collectValues,
     loadSettings: loadSettings,
     applyPath: applyPath,
+    currentTheme: currentTheme,
+    setTheme: setTheme,
+    syncTheme: syncTheme,
     showInstructions: showInstructions,
     instructionTexts: instructionTexts,
     state: state,

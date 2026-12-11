@@ -143,8 +143,23 @@ globalThis.document = {
     return makeElement(tag);
   },
 };
+globalThis.stored = {};
 globalThis.window = {
-  localStorage: { getItem: function () { return null; }, setItem: function () {} },
+  localStorage: {
+    getItem: function (key) {
+      return globalThis.stored[key] === undefined ? null : globalThis.stored[key];
+    },
+    setItem: function (key, value) {
+      globalThis.stored[key] = value;
+    },
+  },
+};
+globalThis.document.documentElement = {
+  attributes: {},
+  setAttribute: function (name, value) { this.attributes[name] = value; },
+  getAttribute: function (name) {
+    return this.attributes[name] === undefined ? null : this.attributes[name];
+  },
 };
 globalThis.calls = [];
 globalThis.responses = {};
@@ -189,6 +204,52 @@ def _run(tmp_path, body):
 
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
+
+
+def test_the_theme_button_switches_the_theme(tmp_path):
+    """The reader chooses the colours of the page, and the choice is kept."""
+    output = _run(
+        tmp_path,
+        """
+        console.log(JSON.stringify({ theme: portal.currentTheme() }));
+        await globalThis.elements["theme-button"].listeners.click[0]();
+        console.log(JSON.stringify({
+          theme: portal.currentTheme(),
+          stored: globalThis.stored,
+          label: globalThis.elements["theme-button"].textContent,
+        }));
+        """,
+    )
+
+    lines = output.split("\n")
+    before = json.loads(lines[0])
+    after = json.loads(lines[1])
+    assert before["theme"] == "dark"
+    assert after["theme"] == "light"
+    assert after["stored"]["portal-theme"] == "light"
+    assert after["label"] == "Dark theme"
+
+
+def test_the_page_carries_the_theme_button(tmp_path):
+    """The portal offers the choice of the colours."""
+    app = create_app()
+    client = TestClient(app)
+
+    page = client.get("/")
+
+    assert page.status_code == 200
+    assert 'id="theme-button"' in page.text
+    assert "data-theme" in page.text
+
+
+def test_the_stylesheet_carries_both_themes(tmp_path):
+    """The light theme and the dark one live in the same stylesheet."""
+    styles = (PORTAL_SCRIPT.parent / "styles.css").read_text(encoding="utf-8")
+
+    assert ':root[data-theme="light"]' in styles
+    assert "--bg:" in styles
+    assert "--panel:" in styles
+    assert "#0d1016" not in styles.split(":root[data-theme")[1]
 
 
 def test_the_path_hides_the_fields_of_the_other_paths(tmp_path):

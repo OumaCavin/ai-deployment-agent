@@ -818,6 +818,11 @@ deploy-agent serve --host 127.0.0.1 --port 8000
 Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
 `/api/health`, and it stays open even when the portal asks for a token.
 
+The button in the header switches the colours of the page between the dark
+theme and the light one. The choice is kept in the browser, so the page
+opens in the colours it was left in, and it is applied before the page is
+painted, so it never flashes in the colours of the other theme.
+
 The form carries three groups of input, and the plan panel answers with the
 stack the agent found and the findings that tell you what is still missing.
 

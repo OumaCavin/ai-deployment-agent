@@ -289,6 +289,10 @@ an exported value always wins over the file.
 Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
 `/api/health`.
 
+The button in the header switches the colours of the page between the dark
+theme and the light one. The choice is kept in the browser, so the page
+opens in the colours it was left in.
+
 The form carries the repository, the target cluster and the connection
 parameters:
 
