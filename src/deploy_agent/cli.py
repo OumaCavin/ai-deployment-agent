@@ -621,6 +621,27 @@ def build_parser() -> argparse.ArgumentParser:
     guidance.add_argument("--output", default="", help="write the advice to this file")
     _add_env_file_option(guidance)
 
+    prompt_show = sub.add_parser(
+        "prompt-show",
+        help="show the prompts of the agent and the instructions of a deployment",
+    )
+    prompt_show.add_argument(
+        "--plan", default="", help="plan file the deployment is about"
+    )
+    _add_env_file_option(prompt_show)
+
+    prompt_add = sub.add_parser(
+        "prompt-add",
+        help="add an instruction to the advisory step of a deployment",
+    )
+    prompt_add.add_argument(
+        "--plan", required=True, help="plan file the deployment is about"
+    )
+    prompt_add.add_argument(
+        "--text", required=True, help="the instruction the model reads"
+    )
+    _add_env_file_option(prompt_add)
+
     public = sub.add_parser(
         "public-url",
         help="print the public address of the local workload, when a tunnel carries it",
@@ -1749,6 +1770,44 @@ def _dispatch(
         print(advice)
         if args.output:
             _save_json(args.output, {"plan_id": plan.id, "guidance": advice})
+        return 0
+
+    if args.command == "prompt-show":
+        from .models import DeploymentPlan
+        from .prompts import as_dict
+
+        print("The prompts of the agent:")
+        for name, prompt in as_dict().items():
+            print(f"  {name}: {prompt['purpose']}")
+            print(f"    used by: {prompt['used_by']}")
+        if args.plan:
+            plan = DeploymentPlan.model_validate(_load_json(args.plan))
+            extra = list(plan.request.extra_prompts)
+            print()
+            if not extra:
+                print("This deployment adds no instruction of its own.")
+            else:
+                print("This deployment adds these instructions:")
+                for text in extra:
+                    print(f"  - {text}")
+        return 0
+
+    if args.command == "prompt-add":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        text = (args.text or "").strip()
+        if not text:
+            print("error: the instruction is empty", file=sys.stderr)
+            return 2
+        plan.request.extra_prompts.append(text)
+        # The instruction is an input of the plan, so the plan file carries
+        # it and the same deployment always gets the same advice.
+        _save_json(args.plan, plan.model_dump())
+        print(f"The deployment now carries {len(plan.request.extra_prompts)} instruction(s):")
+        for line in plan.request.extra_prompts:
+            print(f"  - {line}")
+        print("The plan file holds them.")
         return 0
 
     if args.command == "repository-step":

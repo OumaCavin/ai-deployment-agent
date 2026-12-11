@@ -864,6 +864,24 @@ with the actions that would fix them.
 
 ### The panels
 
+**Deployment settings** holds the choices of the deployment. The
+**Deployment path** is the first one: it decides which fields the form
+carries, because a machine holds no pipeline and no kubeconfig and a
+kind cluster needs no service connection. The **Repository changes**
+field says where a change of the source lands, and the **Agent prompts**
+part of the panel holds the prompts the advisory model is given. They
+are reviewed code, and they are shown here so a developer sees how the
+agent is told to answer before the agent answers. The model reviews a
+plan against the rules of the agent and explains a failure, and
+nothing else: it never selects a remediation, never writes an artifact
+and never receives a credential. The model is optional, and the agent
+plans, deploys, observes and remediates without it.
+
+Under the prompts, the operator may add an instruction to the advisory
+step of that deployment. It travels with the plan, so the same
+repository and the same inputs generate the same advice, and it
+reaches the model wherever the model speaks about that deployment.
+
 **Plan** holds the reviewable record of what the agent intends to do: the
 identity of the plan (`59d5e4ecb169`), the path it belongs to (`local`), the
 stack it found (`dotnet`, `net9.0`, `dotnet CatalogService.dll`, the base
@@ -909,14 +927,6 @@ A job that deployed cleanly carries `deployed`, the live URL
 it; a job that failed carries the finding, its evidence and the action that
 would fix it.
 
-**Agent prompts** holds the prompts the advisory model is given. They are
-reviewed code, and they are shown here so a developer sees how the agent is
-told to answer before the agent answers. The model reviews a plan against
-the rules of the agent and explains a failure, and nothing else: it never
-selects a remediation, never writes an artifact and never receives a
-credential. The model is optional, and the agent plans, deploys, observes
-and remediates without it.
-
 The rules the model reads live in the package, next to the code that
 applies them, so a change of the code and a change of the rules travel
 together:
@@ -936,8 +946,8 @@ deploy-agent guidance --plan plan.json
 
 The answer is advisory: it changes no artifact, no finding and no cluster.
 
-The [runbook](docs/RUNBOOK.md#the-seven-panels) lists every field of the
-seven panels, why the agent needs it, and a sample value for every one of them,
+The [runbook](docs/RUNBOOK.md#the-six-panels) lists every field of the
+six panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
 record of the deployment. It also explains the **Deployment path** field and
 carries a filled form for each of the three paths, so a form that only names
@@ -1299,8 +1309,32 @@ gate of a pipeline of its own.
 ## The advisory language model
 
 The prompts of the agent are reviewed code in `src/deploy_agent/prompts.py`,
-and the portal shows them, so a developer sees how the agent is told to
-answer before the agent answers.
+and the portal shows them in the panel of the deployment settings, so a
+developer sees how the agent is told to answer before the agent answers.
+
+### An instruction of your own
+
+The predefined prompts never change, and a deployment may carry an
+instruction of its own. It is an input of the plan, so the same
+repository and the same inputs generate the same advice, and it reaches
+the model wherever the model speaks about that deployment: the review of
+the plan, the ranking of the next step and the explanation of a
+failure.
+
+```bash
+deploy-agent prompt-add --plan plan.json --text "always name the health route in the review"
+```
+
+The plan file carries the instruction, and the portal writes it from the
+field **Instruction for the model** in the panel of the deployment
+settings:
+
+```bash
+deploy-agent prompt-show --plan plan.json
+```
+
+The instruction is advice and nothing more: it changes no artifact, no
+finding and no cluster, and it is never a command.
 
 The agent works without a language model. Every artifact it produces comes
 from the deterministic templates, and every cluster change comes from an

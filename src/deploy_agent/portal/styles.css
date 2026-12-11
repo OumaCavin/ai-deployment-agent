@@ -63,6 +63,53 @@ input {
 
 input:focus { outline: 1px solid var(--accent); }
 
+textarea {
+  background: #0d1016;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+textarea:focus { outline: 1px solid var(--accent); }
+
+fieldset.group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 14px 16px;
+}
+
+fieldset.group legend {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 0 6px;
+  text-transform: uppercase;
+}
+
+/* The fields of the path that is not chosen are not shown. */
+.path-fields {
+  border-left: 2px solid var(--accent);
+  display: grid;
+  gap: 12px;
+  padding-left: 12px;
+}
+
+.path-fields[hidden] { display: none; }
+
+details.prompts summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
 select {
   background: #0d1016;
   border: 1px solid var(--border);

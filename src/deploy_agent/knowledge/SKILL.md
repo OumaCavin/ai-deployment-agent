@@ -35,6 +35,7 @@ Ask only for what the repository cannot answer:
 - for the pipeline: the organisation, the project, the source and registry service connections, the branch
 - the approver, when the work touches a shared system
 - where a change of the source lands, when the deployment may change the source at all
+- the instructions of the operator, when the advisory step needs more than the rules of the agent
 
 Everything else is read from the repository: runtime, framework, port, build and start commands, health route, declared dependencies. See `stack-detection.md` for the per-stack facts.
 

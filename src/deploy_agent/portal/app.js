@@ -39,6 +39,11 @@ const secretApprover = document.getElementById("secret-approver");
 const secretButton = document.getElementById("secret-button");
 const addValueButton = document.getElementById("secret-add-button");
 const secretNote = document.getElementById("secret-note");
+const pathNote = document.getElementById("path-note");
+const promptText = document.getElementById("prompt-text");
+const promptButton = document.getElementById("prompt-button");
+const promptNote = document.getElementById("prompt-note");
+const promptList = document.getElementById("prompt-list");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -90,8 +95,60 @@ async function get(url) {
 }
 
 function value(form, name) {
-  const element = form.elements[name];
+  const element = form && form.elements ? form.elements[name] : undefined;
   return element ? element.value : "";
+}
+
+// What each path does. The path is the first choice of the deployment,
+// and it decides which fields the form carries: the pipeline of the
+// cloud path is of no use to a machine, and the kubeconfig of a cluster
+// is of no use to a machine either.
+const PATH_NOTES = {
+  cloud:
+    "the cloud path builds the image in Azure DevOps, pushes it to the" +
+    " registry of the pipeline and applies the manifests to the cluster of" +
+    " the pipeline.",
+  local:
+    "the local path builds the image on this machine, pushes it to the local" +
+    " registry and applies the manifests to the kind cluster of this machine.",
+  vm:
+    "the machine path builds the image in the pipeline and runs the container" +
+    " on a machine over ssh, so the machine pulls the image the pipeline" +
+    " pushed.",
+};
+
+function applyPath() {
+  // The fields of the other paths are not shown and not sent, so a plan
+  // carries the coordinates of its own path and none of the others.
+  const path = value(planForm, "target") || "cloud";
+  if (planForm && planForm.querySelectorAll) {
+    const groups = planForm.querySelectorAll("[data-paths]");
+    Array.prototype.forEach.call(groups, (group) => {
+      const paths = (group.getAttribute("data-paths") || "").split(/\s+/);
+      group.hidden = paths.indexOf(path) < 0;
+    });
+  }
+  if (pathNote) {
+    pathNote.textContent = PATH_NOTES[path] || "";
+  }
+  return path;
+}
+
+function instructionTexts() {
+  const text = promptText ? (promptText.value || "").trim() : "";
+  return text ? [text] : [];
+}
+
+function showInstructions(list) {
+  const items = list || [];
+  if (!promptList) {
+    return;
+  }
+  if (!items.length) {
+    promptList.textContent = "This deployment adds no instruction of its own.";
+    return;
+  }
+  promptList.textContent = items.map((text) => "- " + text).join("\n");
 }
 
 function describeJob(job) {
@@ -744,6 +801,7 @@ checkButton.addEventListener("click", async () => {
 planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const port = value(planForm, "port");
+  const path = applyPath();
   const body = {
     repository: {
       provider: state.provider || value(planForm, "provider") || "auto",
@@ -752,25 +810,32 @@ planForm.addEventListener("submit", async (event) => {
     },
     repository_token: value(planForm, "token"),
     service_name: value(planForm, "service"),
-    target: value(planForm, "target") || "cloud",
+    target: path,
     namespace: value(planForm, "namespace") || "",
     container_port: port ? Number(port) : null,
     image_repository: value(planForm, "imageRepository"),
     image_registry: value(planForm, "registry"),
     live_url_host: value(planForm, "host"),
-    workspace_repository: value(planForm, "workspaceRepo")
-      ? { provider: "local", url: value(planForm, "workspaceRepo"), branch: "main" }
-      : null,
-    workspace_path: value(planForm, "workspacePath"),
-    kubeconfig: value(planForm, "kubeconfig"),
-    context: value(planForm, "context"),
     repository_change_target: value(planForm, "changeTarget") || "",
-    service_connections: {
+    extra_prompts: instructionTexts(),
+  };
+  // The path decides what the plan carries. A machine holds no pipeline
+  // and no kubeconfig, so the plan of that path holds neither.
+  if (path !== "vm") {
+    body.kubeconfig = value(planForm, "kubeconfig");
+    body.context = value(planForm, "context");
+    body.workspace_repository = value(planForm, "workspaceRepo")
+      ? { provider: "local", url: value(planForm, "workspaceRepo"), branch: "main" }
+      : null;
+    body.workspace_path = value(planForm, "workspacePath");
+  }
+  if (path === "cloud") {
+    body.service_connections = {
       source: value(planForm, "sourceEndpoint"),
       registry: value(planForm, "registryEndpoint"),
       cluster: value(planForm, "clusterEndpoint"),
-    },
-  };
+    };
+  }
 
   planOutput.textContent = "Generating plan...";
   try {
@@ -790,6 +855,9 @@ planForm.addEventListener("submit", async (event) => {
     publishButton.disabled = true;
     changeTarget.textContent =
       "the changes of this deployment land in " + state.changeTarget + ".";
+    promptText.value = "";
+    promptButton.disabled = false;
+    showInstructions(plan.request ? plan.request.extra_prompts : []);
     await loadSecret();
     await refreshSuggestions();
   } catch (error) {
@@ -929,10 +997,44 @@ secretFile.addEventListener("change", async () => {
     " is created.";
 });
 
+promptButton.addEventListener("click", async () => {
+  if (!state.planId) {
+    promptNote.textContent =
+      "generate the plan first: the instruction belongs to a deployment.";
+    return;
+  }
+  const text = (promptText.value || "").trim();
+  if (!text) {
+    promptNote.textContent = "the instruction is empty.";
+    return;
+  }
+  promptNote.textContent = "the instruction is added...";
+  try {
+    const result = await post("/api/plans/" + state.planId + "/prompt", {
+      text: text,
+    });
+    promptText.value = "";
+    promptNote.textContent =
+      "the deployment carries " + result.extra_prompts.length + " instruction(s).";
+    showInstructions(result.extra_prompts);
+  } catch (error) {
+    promptNote.textContent = "the instruction was not added: " + error.message;
+  }
+});
+
+// The path is the first choice of the deployment, so the fields of the
+// other paths are hidden as soon as it is made.
+planForm.addEventListener("change", (event) => {
+  if (event.target && event.target.name === "target") {
+    applyPath();
+  }
+});
+
 // The prompts are read after every element is bound, so the token field
 // is defined when the request carries the header.
 loadPrompts();
 loadSettings();
+applyPath();
 
 // The portal is a plain script in the browser, so what it writes for a
 // reader is exported for the test that reads the same text.
@@ -951,6 +1053,9 @@ if (typeof module !== "undefined" && module.exports) {
     runSuggestion: runSuggestion,
     collectValues: collectValues,
     loadSettings: loadSettings,
+    applyPath: applyPath,
+    showInstructions: showInstructions,
+    instructionTexts: instructionTexts,
     state: state,
   };
 }

@@ -67,6 +67,17 @@ class RepositoryPublishPayload(BaseModel):
     repository_token: str = ""
 
 
+class PromptPayload(BaseModel):
+    """An instruction the operator adds to the advisory step.
+
+    The instruction belongs to one deployment, so it travels with the
+    plan and reaches the model only where the model speaks about that
+    deployment.
+    """
+
+    text: str
+
+
 class SecretPayload(BaseModel):
     """The values the application reads, and the approver of the change.
 
@@ -316,14 +327,26 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 "namespace": namespace,
                 "image_registry": registry,
                 "service_name": service_name,
-                "service_connections": {
-                    "source": payload.service_connections.source
-                    or profile.source_connection,
-                    "registry": payload.service_connections.registry
-                    or profile.registry_connection,
-                    "cluster": payload.service_connections.cluster
-                    or profile.cluster_connection,
-                },
+                # The machine path runs the container on a machine over
+                # ssh, so it carries no pipeline, no kubeconfig and no
+                # service connection.
+                "workspace_repository": (
+                    None if target == "vm" else payload.workspace_repository
+                ),
+                "kubeconfig": "" if target == "vm" else payload.kubeconfig,
+                "context": "" if target == "vm" else payload.context,
+                "service_connections": (
+                    {}
+                    if target == "vm"
+                    else {
+                        "source": payload.service_connections.source
+                        or profile.source_connection,
+                        "registry": payload.service_connections.registry
+                        or profile.registry_connection,
+                        "cluster": payload.service_connections.cluster
+                        or profile.cluster_connection,
+                    }
+                ),
             }
         )
         plan = agent.plan(request, payload.repository_token)
@@ -472,6 +495,34 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         except RuntimeError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return result
+
+    @app.post("/api/plans/{plan_id}/prompt", dependencies=guard)
+    def add_prompt(plan_id: str, payload: PromptPayload) -> dict:
+        """Add an instruction to the advisory step of this deployment.
+
+        The instruction is an input of the plan, so it travels with it
+        and the model reads it in every place the model speaks about this
+        deployment. The predefined prompts are reviewed code and never
+        change.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        text = (payload.text or "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="the instruction is empty")
+        plan.request.extra_prompts.append(text)
+        # The trail records that an instruction was added and not what it
+        # says: the text of an instruction belongs to the plan.
+        agent.audit.record(
+            "plan.prompt_added",
+            plan_id=plan.id,
+            instructions=len(plan.request.extra_prompts),
+        )
+        return {
+            "plan_id": plan_id,
+            "extra_prompts": list(plan.request.extra_prompts),
+        }
 
     @app.post("/api/plans/{plan_id}/secret", dependencies=guard)
     def set_plan_secret(plan_id: str, payload: SecretPayload) -> dict:

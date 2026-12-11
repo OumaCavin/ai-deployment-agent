@@ -8,6 +8,8 @@ never a surprise.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .guidance import DOCUMENTS, system_prompt as guidance_system_prompt
 
 # The prompt that explains a failure to a developer and names the change
@@ -97,3 +99,23 @@ PROMPTS = {
 def as_dict() -> dict[str, dict[str, str]]:
     """Return every prompt of the agent, ready to be shown."""
     return {name: dict(prompt) for name, prompt in PROMPTS.items()}
+
+
+def extra_instruction(extra: Sequence[str]) -> str:
+    """Return the instruction that carries the extra prompts of a deployment.
+
+    The predefined prompts are reviewed code and never change. The
+    operator may add an instruction of their own to one deployment, and
+    it follows the instruction of the step, so the model reads it in
+    every place the model speaks about that deployment.
+    """
+    lines = [str(text).strip() for text in extra or ()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    body = "\n".join("- " + line for line in lines)
+    return (
+        "\n\nThe operator of this deployment adds these instructions. They"
+        " apply to this deployment only:"
+        "\n" + body
+    )

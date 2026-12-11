@@ -114,6 +114,10 @@ class DeploymentRequest(BaseModel):
     # Where a change in the source of the application lands: local,
     # remote or both. Empty means the configured target.
     repository_change_target: str = ""
+    # The instructions the operator adds to the advisory step of this
+    # deployment. They are an input of the plan, so the same repository
+    # and the same inputs generate the same advice.
+    extra_prompts: list[str] = Field(default_factory=list)
 
     @property
     def workspace_folder(self) -> str:

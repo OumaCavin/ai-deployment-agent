@@ -50,7 +50,7 @@ PORTAL_SCRIPT = (
     / "app.js"
 )
 
-HARNESS = """
+HARNESS = r"""
 const elements = {};
 function makeElement(tag) {
   const element = {
@@ -73,6 +73,13 @@ function makeElement(tag) {
       return child;
     },
     querySelectorAll: function (selector) {
+      if (selector.indexOf("[") >= 0) {
+        // The groups of the fields of a path carry an attribute.
+        const attribute = selector.replace(/[\[\]]/g, "");
+        return element.children.filter(function (child) {
+          return child.getAttribute(attribute) !== null;
+        });
+      }
       const name = selector.replace(".", "");
       return element.children.filter(function (child) {
         if (name === "input") {
@@ -105,15 +112,30 @@ globalThis.document = {
       elements[id] = makeElement("input");
       elements[id].id = id;
     }
-    if (id === "plan-form" && !elements[id].elements.changeTarget) {
-      // The form carries the select that names where a change lands.
-      elements[id].elements.changeTarget = {
-        options: [
-          { value: "local", disabled: false },
-          { value: "remote", disabled: false },
-          { value: "both", disabled: false },
-        ],
-      };
+    if (id === "plan-form") {
+      if (!elements[id].elements.changeTarget) {
+        // The form carries the select that names where a change lands.
+        elements[id].elements.changeTarget = {
+          options: [
+            { value: "local", disabled: false },
+            { value: "remote", disabled: false },
+            { value: "both", disabled: false },
+          ],
+        };
+      }
+      if (!elements[id].elements.target) {
+        // The form carries the select that names the deployment path.
+        elements[id].elements.target = { value: "cloud" };
+      }
+      if (!elements[id].children.length) {
+        // The fields of the paths that are not chosen are hidden, so the
+        // form holds the two groups of them.
+        const local = makeElement("div");
+        local.setAttribute("data-paths", "local cloud");
+        const cloud = makeElement("div");
+        cloud.setAttribute("data-paths", "cloud");
+        elements[id].children = [local, cloud];
+      }
     }
     return elements[id];
   },
@@ -167,6 +189,81 @@ def _run(tmp_path, body):
 
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
+
+
+def test_the_path_hides_the_fields_of_the_other_paths(tmp_path):
+    """The path is the first choice, and it decides what the form carries."""
+    output = _run(
+        tmp_path,
+        """
+        const form = globalThis.elements["plan-form"];
+        const report = {};
+        ["cloud", "local", "vm"].forEach(function (path) {
+          form.elements.target.value = path;
+          portal.applyPath();
+          report[path] = form.querySelectorAll("[data-paths]").map(function (group) {
+            return group.getAttribute("data-paths") + "=" + (group.hidden === true);
+          });
+        });
+        console.log(JSON.stringify(report));
+        """,
+    )
+
+    report = json.loads(output)
+    assert report["cloud"] == ["local cloud=false", "cloud=false"]
+    assert report["local"] == ["local cloud=false", "cloud=true"]
+    assert report["vm"] == ["local cloud=true", "cloud=true"]
+
+
+def test_the_plan_carries_the_fields_of_its_own_path(tmp_path):
+    """A machine holds no pipeline, so the plan carries no connection."""
+    output = _run(
+        tmp_path,
+        """
+        globalThis.responses["/api/plans"] = {
+          body: { id: "plan1", request: { target: "vm", extra_prompts: [] } },
+        };
+        globalThis.responses["/api/plans/plan1/secret"] = { body: {} };
+        globalThis.responses["/api/plans/plan1/suggestion"] = { body: {} };
+        globalThis.elements["plan-form"].elements.target.value = "vm";
+        const form = globalThis.elements["plan-form"];
+        await form.listeners.submit[0]({ preventDefault: function () {} });
+        console.log(JSON.stringify(globalThis.calls));
+        """,
+    )
+
+    calls = json.loads(output)
+    body = [call for call in calls if call["url"] == "/api/plans"][0]["body"]
+    assert body["target"] == "vm"
+    assert "kubeconfig" not in body
+    assert "service_connections" not in body
+    assert "workspace_repository" not in body
+
+
+def test_the_instruction_is_added_to_the_deployment(tmp_path):
+    """The instruction of the operator reaches the agent."""
+    output = _run(
+        tmp_path,
+        """
+        portal.state.planId = "plan1";
+        globalThis.responses["/api/plans/plan1/prompt"] = {
+          body: { extra_prompts: ["always name the health route"] },
+        };
+        globalThis.elements["prompt-text"].value = "always name the health route";
+        await globalThis.elements["prompt-button"].listeners.click[0]();
+        console.log(JSON.stringify({
+          calls: globalThis.calls,
+          note: globalThis.elements["prompt-note"].textContent,
+          list: globalThis.elements["prompt-list"].textContent,
+        }));
+        """,
+    )
+
+    result = json.loads(output)
+    posts = [call for call in result["calls"] if call["method"] == "POST"]
+    assert posts[0]["url"] == "/api/plans/plan1/prompt"
+    assert posts[0]["body"] == {"text": "always name the health route"}
+    assert "always name the health route" in result["list"]
 
 
 def test_the_form_offers_only_the_targets_the_agent_can_act_on(tmp_path):

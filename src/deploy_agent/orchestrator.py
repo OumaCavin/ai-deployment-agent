@@ -76,6 +76,7 @@ from .prompts import (
     SUGGESTION_SYSTEM,
     TROUBLESHOOTING_INSTRUCTION,
     TROUBLESHOOTING_SYSTEM,
+    extra_instruction,
 )
 from .models import (
     DeploymentJob,
@@ -267,6 +268,11 @@ class DeploymentAgent:
     def settings(self) -> Settings:
         """The configuration of the agent."""
         return self._settings
+
+    @property
+    def audit(self) -> AuditLog:
+        """The trail of the actions of the agent."""
+        return self._audit
 
     @property
     def llm_available(self) -> bool:
@@ -471,7 +477,8 @@ class DeploymentAgent:
         result = self._llm.complete_json(
             system=GUIDANCE_SYSTEM,
             payload=payload,
-            instruction=GUIDANCE_INSTRUCTION,
+            instruction=GUIDANCE_INSTRUCTION
+            + extra_instruction(plan.request.extra_prompts),
         )
         if not result:
             return "", self._llm.unavailable_reason()
@@ -1039,7 +1046,8 @@ class DeploymentAgent:
         result = self._llm.complete_json(
             system=SUGGESTION_SYSTEM,
             payload=payload,
-            instruction=SUGGESTION_INSTRUCTION,
+            instruction=SUGGESTION_INSTRUCTION
+            + extra_instruction(plan.request.extra_prompts),
         )
         return self._rank_options(options, result)
 
@@ -1855,7 +1863,9 @@ class DeploymentAgent:
                     fix_scope="repository",
                 )
             )
-        advisory = self._advisory_summary(findings, logs, sections)
+        advisory = self._advisory_summary(
+            findings, logs, sections, plan.request.extra_prompts
+        )
         if advisory:
             findings.append(
                 Finding(
@@ -2564,6 +2574,7 @@ class DeploymentAgent:
         findings: Sequence[Finding],
         logs: Sequence[str],
         code_sections: Sequence[str] = (),
+        extra: Sequence[str] = (),
     ) -> str:
         if not self._llm.available or not findings:
             return ""
@@ -2579,7 +2590,7 @@ class DeploymentAgent:
         result = self._llm.complete_json(
             system=TROUBLESHOOTING_SYSTEM,
             payload=payload,
-            instruction=TROUBLESHOOTING_INSTRUCTION,
+            instruction=TROUBLESHOOTING_INSTRUCTION + extra_instruction(extra),
         )
         if not result:
             return ""

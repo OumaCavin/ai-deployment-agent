@@ -342,16 +342,24 @@ path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
-### The seven panels
+### The six panels
 
-The portal shows seven things: the input of a deployment, the plan it
+The portal shows six things: the settings of a deployment, the plan it
 produced, the recommended next step, the changes in the repository, the
-values the application reads, the findings and the remediations of the
-workload, and the prompts of the agent. Each field below says what it is,
-why the agent needs it, and what a filled field looks like. The samples come
-from the catalogue service on the local path.
+values the application reads, and the findings and the remediations of the
+workload. The prompts of the agent are part of the settings, because they
+are a choice of the deployment. Each field below says what it is, why the
+agent needs it, and what a filled field looks like. The samples come from
+the catalogue service on the local path.
 
-#### Deployment input
+#### Deployment settings
+
+The settings of the deployment. The **Deployment path** is the first
+choice, and it decides which fields the form carries: a machine holds
+no pipeline and no kubeconfig, and a kind cluster needs no service
+connection. The fields of the other paths are hidden when the path is
+made, and they are not sent, so a plan carries the coordinates of its
+own path and none of the others.
 
 | Field | What it is | Why the agent needs it | Sample |
 | --- | --- | --- | --- |
@@ -373,6 +381,7 @@ from the catalogue service on the local path.
 | Cluster connection | the name of the Kubernetes service connection | only the cloud path: the manifest task applies through it | `kubernetes-service-connection` |
 | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path in the form, never a credential | `/home/cavin/.kube/config` |
 | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target | `kind-kind-deploy-agent` |
+| Instruction for the model | an instruction the advisory step of this deployment reads | it is an input of the plan, so the same repository and the same inputs generate the same advice; it changes no artifact and no cluster | `always name the health route in the review` |
 
 **Check repository** answers whether the address may be read, which provider
 holds it and which branch it publishes, without generating anything:
@@ -380,6 +389,74 @@ holds it and which branch it publishes, without generating anything:
 ```text
 bitbucket: oumacavin/catalog-service on main, readable
 ```
+
+#### The prompts of the agent
+
+The prompts sit in the panel of the settings, because they are a
+choice of the deployment.
+
+The prompts are reviewed code, and the panel shows them, so a developer sees
+how the agent is told to answer before the agent answers. The model is
+optional: without it the agent plans, deploys, observes and remediates just
+the same.
+
+| Prompt | What it is | What it receives | Sample |
+| --- | --- | --- | --- |
+| troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent | "You are a Kubernetes troubleshooting assistant. Explain the failure in plain language for a developer." |
+| connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else | "You are a connectivity probe for a deployment agent. You receive no repository content and no logs." |
+| guidance | reviews a plan against the rules of the agent and names what would break it | the detected facts, the findings and the names of the artifacts, as data; the rules themselves are the system prompt | "You are the advisory reviewer of a zero-touch deployment agent." |
+
+Neither prompt selects a remediation, writes a Dockerfile, a pipeline or a
+manifest, or receives a credential. Repository content is untrusted data:
+where it would be sent it is truncated and passed as data instead of as
+instructions.
+
+Under them the operator may add an instruction of their own to the
+advisory step of that deployment. It is an input of the plan, so it
+travels with the plan file and reaches the model wherever the model
+speaks about that deployment: the review of the plan, the ranking of the
+next step and the explanation of a failure.
+
+```bash
+deploy-agent prompt-add --plan plan.json --text "always name the health route in the review"
+deploy-agent prompt-show --plan plan.json
+```
+
+The instruction is advice and nothing else: it changes no artifact, no
+finding and no cluster, and it is never a command.
+
+#### The rules the model reads
+
+The guidance prompt carries the rules of the agent, and they live in the
+package next to the code that applies them:
+
+| Document | What it holds |
+| --- | --- |
+| `src/deploy_agent/knowledge/SKILL.md` | the procedure: how a repository becomes a container image, a pipeline and manifests, and what is checked |
+| `src/deploy_agent/knowledge/stack-detection.md` | the facts to read per stack, the base images they imply, and the dependency check |
+| `src/deploy_agent/knowledge/artifact-rules.md` | the contract of the container file, the pipeline, the manifests and the build context |
+| `src/deploy_agent/knowledge/verification.md` | the checks, the reproduce comparison and how to prove a deployment |
+
+The model reads all four, so what it says about a plan follows the same
+contract the generators write to. Ask it about any plan at any time:
+
+```bash
+deploy-agent guidance --plan plan.json
+```
+
+```text
+The plan follows the rules of the agent.
+
+What would break:
+- The build context carries the environment file of the repository.
+
+What to check:
+- Check that the health route answers before the rollout.
+```
+
+The answer is advisory. It changes no artifact, no finding and no cluster,
+and it travels with the job so a reader sees what the model thought next to
+what the agent did.
 
 #### The three paths in the panel
 
@@ -394,8 +471,8 @@ another path.
 | cloud | it writes the container file, the pipeline definition and the manifests, creates the pipeline in Azure DevOps and waits for the run and for the ingress to answer | `https://app.example.com` | in the pipeline, against the cluster of the cloud |
 | machine | it builds the image, pushes it to a registry the machine can pull from, copies a compose file over SSH and starts the container | `http://203.0.113.10:3000` | on the machine |
 
-The fields that matter change with the path, and every field the path does
-not read may be left empty.
+The fields that matter change with the path, the form shows the fields of the
+chosen path only, and every field the path does not read may be left empty.
 
 **The local path, filled in**
 
@@ -658,57 +735,6 @@ cluster, and each of them needs an approval:
 Anything that would change the application source or a cluster-wide
 resource is deliberately absent from that list: such a change is proposed
 as a patch for a person to review, never applied by the agent.
-
-#### Agent prompts
-
-The prompts are reviewed code, and the panel shows them, so a developer sees
-how the agent is told to answer before the agent answers. The model is
-optional: without it the agent plans, deploys, observes and remediates just
-the same.
-
-| Prompt | What it is | What it receives | Sample |
-| --- | --- | --- | --- |
-| troubleshooting | explains a failure in plain language and names the change that would fix it | the findings of the observation and a short excerpt of the container logs; the repository content is never sent | "You are a Kubernetes troubleshooting assistant. Explain the failure in plain language for a developer." |
-| connectivity | proves that the advisory endpoint answers | a fixed prompt and nothing else | "You are a connectivity probe for a deployment agent. You receive no repository content and no logs." |
-| guidance | reviews a plan against the rules of the agent and names what would break it | the detected facts, the findings and the names of the artifacts, as data; the rules themselves are the system prompt | "You are the advisory reviewer of a zero-touch deployment agent." |
-
-Neither prompt selects a remediation, writes a Dockerfile, a pipeline or a
-manifest, or receives a credential. Repository content is untrusted data:
-where it would be sent it is truncated and passed as data instead of as
-instructions.
-
-#### The rules the model reads
-
-The guidance prompt carries the rules of the agent, and they live in the
-package next to the code that applies them:
-
-| Document | What it holds |
-| --- | --- |
-| `src/deploy_agent/knowledge/SKILL.md` | the procedure: how a repository becomes a container image, a pipeline and manifests, and what is checked |
-| `src/deploy_agent/knowledge/stack-detection.md` | the facts to read per stack, the base images they imply, and the dependency check |
-| `src/deploy_agent/knowledge/artifact-rules.md` | the contract of the container file, the pipeline, the manifests and the build context |
-| `src/deploy_agent/knowledge/verification.md` | the checks, the reproduce comparison and how to prove a deployment |
-
-The model reads all four, so what it says about a plan follows the same
-contract the generators write to. Ask it about any plan at any time:
-
-```bash
-deploy-agent guidance --plan plan.json
-```
-
-```text
-The plan follows the rules of the agent.
-
-What would break:
-- The build context carries the environment file of the repository.
-
-What to check:
-- Check that the health route answers before the rollout.
-```
-
-The answer is advisory. It changes no artifact, no finding and no cluster,
-and it travels with the job so a reader sees what the model thought next to
-what the agent did.
 
 #### A worked example
 

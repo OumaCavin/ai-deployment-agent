@@ -18,44 +18,72 @@
 
 <main>
   <section class="panel">
-    <h2>Deployment input</h2>
+    <h2>Deployment settings</h2>
     <form id="plan-form">
-      <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app or https://github.com/team/app" required /></label>
-      <label>Provider<select name="provider">
-        <option value="auto" selected>read from the address</option>
-        <option value="bitbucket">Bitbucket Cloud</option>
-        <option value="github">GitHub</option>
-        <option value="local">a folder on this machine</option>
-      </select></label>
-      <label>Branch<input name="branch" placeholder="the branch the repository publishes" /></label>
-      <label>Repository token<input name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
-      <div class="actions">
-        <button type="button" id="check-button">Check repository</button>
-      </div>
-      <div id="check-output" class="note"></div>
-      <label>Service name<input name="service" placeholder="empty takes the name of the repository" /></label>
-      <label>Deployment path<select name="target">
-        <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>
-        <option value="local">local (kind cluster on this machine)</option>
-        <option value="vm">machine (virtual machine over SSH)</option>
-      </select></label>
-      <label>Namespace<input name="namespace" placeholder="the namespace of the path, for example apps" /></label>
-      <label>Repository changes<select name="changeTarget">
-        <option value="local" selected>a working copy on this machine</option>
-        <option value="remote">a branch of the remote repository</option>
-        <option value="both">both, and a branch of the remote repository</option>
-      </select></label>
-      <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
-      <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
-      <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
-      <label>Public host<input name="host" placeholder="app.example.com" /></label>
-      <label>Workspace repository<input name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
-      <label>Workspace folder<input name="workspacePath" placeholder="the name of the service" /></label>
-      <label>Bitbucket connection<input name="sourceEndpoint" placeholder="bitbucket-cloud" /></label>
-      <label>Registry connection<input name="registryEndpoint" placeholder="acr-service-connection" /></label>
-      <label>Cluster connection<input name="clusterEndpoint" placeholder="kubernetes-service-connection" /></label>
-      <label>Kubeconfig<input name="kubeconfig" placeholder="path of the kubeconfig of the cluster" /></label>
-      <label>Kubeconfig context<input name="context" placeholder="the context of the cluster" /></label>
+      <fieldset class="group">
+        <legend>The repository</legend>
+        <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app or https://github.com/team/app" required /></label>
+        <label>Provider<select name="provider">
+          <option value="auto" selected>read from the address</option>
+          <option value="bitbucket">Bitbucket Cloud</option>
+          <option value="github">GitHub</option>
+          <option value="local">a folder on this machine</option>
+        </select></label>
+        <label>Branch<input name="branch" placeholder="the branch the repository publishes" /></label>
+        <label>Repository token<input name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
+        <div class="actions">
+          <button type="button" id="check-button">Check repository</button>
+        </div>
+        <div id="check-output" class="note"></div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>The deployment</legend>
+        <label>Deployment path<select name="target">
+          <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>
+          <option value="local">local (kind cluster on this machine)</option>
+          <option value="vm">machine (virtual machine over SSH)</option>
+        </select></label>
+        <div id="path-note" class="note"></div>
+        <label>Service name<input name="service" placeholder="empty takes the name of the repository" /></label>
+        <label>Namespace<input name="namespace" placeholder="the namespace of the path, for example apps" /></label>
+        <label>Repository changes<select name="changeTarget">
+          <option value="local" selected>a working copy on this machine</option>
+          <option value="remote">a branch of the remote repository</option>
+          <option value="both">both, and a branch of the remote repository</option>
+        </select></label>
+        <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
+        <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
+        <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
+        <label>Public host<input name="host" placeholder="app.example.com" /></label>
+        <div class="path-fields" data-paths="local cloud">
+          <label>Kubeconfig<input name="kubeconfig" placeholder="path of the kubeconfig of the cluster" /></label>
+          <label>Kubeconfig context<input name="context" placeholder="the context of the cluster" /></label>
+          <label>Workspace repository<input name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
+          <label>Workspace folder<input name="workspacePath" placeholder="the name of the service" /></label>
+        </div>
+        <div class="path-fields" data-paths="cloud">
+          <label>Bitbucket connection<input name="sourceEndpoint" placeholder="bitbucket-cloud" /></label>
+          <label>Registry connection<input name="registryEndpoint" placeholder="acr-service-connection" /></label>
+          <label>Cluster connection<input name="clusterEndpoint" placeholder="kubernetes-service-connection" /></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Agent prompts</legend>
+        <div class="note">The predefined prompts are reviewed code and they never change. The instruction below is added to the advisory step of this deployment only, and it reaches the model wherever the model speaks about this deployment.</div>
+        <label>Instruction for the model<textarea id="prompt-text" rows="3" placeholder="always name the health route in the review"></textarea></label>
+        <div class="actions">
+          <button type="button" id="prompt-button" disabled>Append the instruction</button>
+        </div>
+        <div id="prompt-note" class="note"></div>
+        <div id="prompt-list" class="output">This deployment adds no instruction of its own.</div>
+        <details class="prompts">
+          <summary>The predefined prompts</summary>
+          <div id="prompts-output" class="output">Loading the prompts...</div>
+        </details>
+      </fieldset>
+
       <button type="submit">Generate plan</button>
     </form>
   </section>
@@ -115,11 +143,6 @@
     <div id="remediation-output" class="output"></div>
   </section>
 
-  <section class="panel">
-    <h2>Agent prompts</h2>
-    <div class="note">The predefined prompts of the agent. They are reviewed code, and the advisory step never changes an artifact or a cluster.</div>
-    <div id="prompts-output" class="output">Loading the prompts...</div>
-  </section>
 </main>
 
 <script src="/static/app.js?v={{version}}"></script>
