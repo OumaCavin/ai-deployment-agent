@@ -1,0 +1,18 @@
+flowchart LR
+    subgraph agent["The agent"]
+        plan["Plan, the artifacts of one deployment"]
+        job["Job, one run of the plan"]
+        observe["Observation, the findings of the workload"]
+        change["Remediation, one approved change"]
+    end
+
+    ledger["Deployment ledger, one append-only line per change"]
+    page["Portal, the deployments and the issues"]
+    command["Command line, deployments and deployment-show"]
+
+    plan --> job
+    job --> ledger
+    observe --> ledger
+    change --> ledger
+    ledger --> page
+    ledger --> command

@@ -823,6 +823,17 @@ theme and the light one. The choice is kept in the browser, so the page
 opens in the colours it was left in, and it is applied before the page is
 painted, so it never flashes in the colours of the other theme.
 
+The page opens on the history. Every deployment the agent made is a row with
+its state, who approved it, how long it took and whether the address
+answers. The history is read from the ledger, so it survives a restart of
+the portal, and a deployment of it is repeated with one click.
+
+The form below it starts with the source of the deployment, because the
+settings of a deployment mean nothing before it is made. The source is a
+repository the agent connects to, a folder on this machine, or a deployment
+the agent already made, and the form carries the fields of that source
+alone.
+
 The form carries three groups of input, and the plan panel answers with the
 stack the agent found and the findings that tell you what is still missing.
 
@@ -869,10 +880,20 @@ with the actions that would fix them.
 
 ### The panels
 
-**Deployment settings** holds the choices of the deployment. The
-**Deployment path** is the first one: it decides which fields the form
-carries, because a machine holds no pipeline and no kubeconfig and a
-kind cluster needs no service connection. The **Repository changes**
+**Deployments** holds the history of the agent. Every deployment is a row:
+the service, the state, the branch, the approver, the duration and the
+address with the answer of the probe. A row opens into the build, the
+events of the cluster and the findings, and **Deploy again** puts the
+inputs of that deployment back in the form. The filters narrow the history
+to one service, one path or one state.
+
+**New deployment** holds the choices of the deployment. The **source** is
+the first one: a repository the agent connects to, a folder on this machine
+or a deployment the agent already made, and the form carries the fields of
+that source alone. The **Deployment path** is the next one: it decides
+which fields the rest of the form carries, because a machine holds no
+pipeline and no kubeconfig and a kind cluster needs no service connection.
+The **Repository changes**
 field says where a change of the source lands, and the **Agent prompts**
 part of the panel holds the prompts the advisory model is given. They
 are reviewed code, and they are shown here so a developer sees how the
@@ -932,6 +953,11 @@ A job that deployed cleanly carries `deployed`, the live URL
 it; a job that failed carries the finding, its evidence and the action that
 would fix it.
 
+**Issues** holds the findings of the deployments of a service, grouped by
+the service. A finding that repeats is a problem of the service and not of
+one run, so the panel counts it and says where the change that fixes it
+lives: on the cluster or in the repository.
+
 The rules the model reads live in the package, next to the code that
 applies them, so a change of the code and a change of the rules travel
 together:
@@ -951,12 +977,39 @@ deploy-agent guidance --plan plan.json
 
 The answer is advisory: it changes no artifact, no finding and no cluster.
 
-The [runbook](docs/RUNBOOK.md#the-six-panels) lists every field of the
-six panels, why the agent needs it, and a sample value for every one of them,
+The [runbook](docs/RUNBOOK.md#the-panels-of-the-page) lists every field of the
+panels, why the agent needs it, and a sample value for every one of them,
 together with a worked example of a filled form, the plan it returned and the
 record of the deployment. It also explains the **Deployment path** field and
 carries a filled form for each of the three paths, so a form that only names
 a repository and a target is enough to deploy.
+
+## The history of the deployments
+
+Every deployment is written to the ledger when it changes, so the history
+survives the process that ran it. The ledger is an append-only file with one
+line per change, and the line holds the state of the workload and the inputs
+of the plan. It holds no value of the application and no credential.
+
+```bash
+deploy-agent deployments
+deploy-agent deployments --service catalog-service --target local
+deploy-agent deployment-show --id 08faedca2fdb
+```
+
+The command line and the portal read the same file, and
+`DEPLOY_AGENT_DEPLOYMENT_LEDGER` chooses it. It defaults to
+`state/deployments.jsonl` next to the command.
+
+A branch of the repository can hold an environment of its own: its own
+namespace, its own address and its own image. The production environment
+stays untouched while the branch is tested, and the deployment of the
+environment is a deployment of its own with an approval of its own.
+
+```bash
+deploy-agent environment --plan plan.json --branch agent/20260714-abc123
+deploy-agent local-deploy --plan environment-plan.json
+```
 
 ## The values the application reads
 

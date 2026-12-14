@@ -118,6 +118,11 @@ class DeploymentRequest(BaseModel):
     # deployment. They are an input of the plan, so the same repository
     # and the same inputs generate the same advice.
     extra_prompts: list[str] = Field(default_factory=list)
+    # The environment the deployment belongs to. It is empty for the
+    # production environment, and it names the branch whose environment
+    # this deployment is. It is an input of the plan, so the same
+    # repository and the same inputs generate the same artifacts.
+    environment: str = ""
 
     @property
     def workspace_folder(self) -> str:
@@ -260,3 +265,40 @@ class DeploymentJob(BaseModel):
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeploymentRecord(BaseModel):
+    """One deployment as the portal and the command line show it.
+
+    The record is the history of the agent. It names what was deployed,
+    where it went, who approved it and whether the address answered. It
+    carries the inputs of the plan, so the deployment can be repeated
+    with one click, and it carries no value of the application and no
+    credential, so it can be written to disk and shown in a browser.
+    """
+
+    id: str
+    plan_id: str = ""
+    service: str = ""
+    namespace: str = ""
+    target: Literal["local", "cloud", "vm"] = "cloud"
+    status: str = "planned"
+    build_status: str = ""
+    build_result: str = ""
+    live_url: str = ""
+    live_url_verified: bool = False
+    repository: str = ""
+    provider: str = ""
+    branch: str = ""
+    environment: str = ""
+    approver: str = ""
+    image: str = ""
+    error: str = ""
+    created_at: str = Field(default_factory=utc_now)
+    updated_at: str = Field(default_factory=utc_now)
+    duration_seconds: float = 0.0
+    events: list[str] = Field(default_factory=list)
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+    # The inputs of the plan. The deployment is repeated with them, so
+    # they are named one by one and nothing else is carried.
+    inputs: dict[str, Any] = Field(default_factory=dict)

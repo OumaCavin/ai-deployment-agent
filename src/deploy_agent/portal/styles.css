@@ -291,3 +291,57 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 11px;
 }
+/* The history of the deployments. The filters narrow it, and every row
+   is a deployment the agent made. */
+.filters {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  margin-bottom: 4px;
+}
+
+.badge.ok { background: var(--accent-soft); color: var(--accent); }
+.badge.bad { background: var(--error-soft); color: var(--error); }
+.badge.pending { background: var(--muted-soft); color: var(--muted); }
+
+.deployment .card-reason { white-space: pre-wrap; }
+
+/* The source of a deployment is the first choice, so the buttons of the
+   sources sit above the fields they show. */
+.sources {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+button.source {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+}
+
+button.source:hover { border-color: var(--accent); color: var(--text); }
+
+button.source.chosen {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.source-fields {
+  border-left: 2px solid var(--accent);
+  display: grid;
+  gap: 12px;
+  padding-left: 12px;
+}
+
+.source-fields[hidden] { display: none; }
+
+/* The environment of a branch sits below the change it belongs to. */
+.environment {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 12px;
+}

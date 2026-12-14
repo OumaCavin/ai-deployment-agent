@@ -12,6 +12,7 @@ build/
 htmlcov/
 .env
 audit/
+state/
 plans/
 jobs/
 plan.json

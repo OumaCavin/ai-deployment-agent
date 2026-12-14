@@ -270,6 +270,41 @@ Two transitions require an approver: the transition from planned to approved,
 and the transition from remediation_proposed to remediation_approved. The
 approver identity is recorded on the job and in the audit log.
 
+## The deployment history
+
+```mermaid
+flowchart LR
+    subgraph agent["The agent"]
+        plan["Plan, the artifacts of one deployment"]
+        job["Job, one run of the plan"]
+        observe["Observation, the findings of the workload"]
+        change["Remediation, one approved change"]
+    end
+
+    ledger["Deployment ledger, one append-only line per change"]
+    page["Portal, the deployments and the issues"]
+    command["Command line, deployments and deployment-show"]
+
+    plan --> job
+    job --> ledger
+    observe --> ledger
+    change --> ledger
+    ledger --> page
+    ledger --> command
+```
+
+Every deployment is written to the ledger when it changes, so the history
+survives the process that ran it. The ledger is an append-only file with
+one line per change, and the line holds the state of the workload and the
+inputs of the plan. It holds no value of the application and no
+credential, so it can be shown in a browser.
+
+The record is written when the job is created, when the build completes,
+when the workload is observed and when a remediation is applied. The
+history keeps the last state of each deployment, and the findings of the
+deployments of a service are grouped, so a finding that repeats is a
+problem of the service and not of one run.
+
 ## Artifact topology
 
 What the agent writes is Infrastructure as Code: the container file, the
@@ -734,6 +769,10 @@ flowchart LR
         observe["POST /api/jobs/{id}/observe"]
         remediation["GET /api/jobs/{id}/remediation"]
         remediate["POST /api/jobs/{id}/remediate"]
+        deployments["GET /api/deployments"]
+        deployment["GET /api/deployments/{id}"]
+        services["GET /api/services"]
+        environment["POST /api/plans/{id}/environment"]
     end
 
     subgraph commands["Command line commands"]
@@ -752,6 +791,9 @@ flowchart LR
         connectioncmd["service-connection-create, service-connection-list, service-connection-types"]
         doctorcmd["doctor"]
         servecmd["serve"]
+        deploymentscmd["deployments"]
+        deploymentcmd["deployment-show"]
+        environmentcmd["environment"]
     end
 
     portal --> health
@@ -763,6 +805,10 @@ flowchart LR
     portal --> observe
     portal --> remediation
     portal --> remediate
+    portal --> deployments
+    portal --> deployment
+    portal --> services
+    portal --> environment
     cli --> plan
     cli --> publishcmd
     cli --> executecmd
@@ -778,6 +824,9 @@ flowchart LR
     cli --> connectioncmd
     cli --> doctorcmd
     cli --> servecmd
+    cli --> deploymentscmd
+    cli --> deploymentcmd
+    cli --> environmentcmd
     plans --> publish
 ```
 
@@ -829,6 +878,7 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Failure taxonomy | [failure-taxonomy.mmd](docs/diagrams/failure-taxonomy.mmd) |
 | Security trust boundaries | [security-trust-boundaries.mmd](docs/diagrams/security-trust-boundaries.mmd) |
 | API surface | [api-surface.mmd](docs/diagrams/api-surface.mmd) |
+| The deployment history | [deployment-history.mmd](docs/diagrams/deployment-history.mmd) |
 | Test strategy | [test-strategy.mmd](docs/diagrams/test-strategy.mmd) |
 | Responsibility map | [responsibility-map.mmd](docs/diagrams/responsibility-map.mmd) |
 | MVP roadmap | [mvp-roadmap.mmd](docs/diagrams/mvp-roadmap.mmd) |

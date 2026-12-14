@@ -9,6 +9,13 @@ const state = {
   target: "",
   suggestions: [],
   secret: null,
+  // Where the code of the deployment comes from: a repository, a folder
+  // on this machine or a deployment the agent already made.
+  source: "repository",
+  // The deployments of the history, the newest first.
+  deployments: [],
+  // The branch of the published change, when there is one.
+  branch: "",
 };
 
 const planForm = document.getElementById("plan-form");
@@ -45,6 +52,21 @@ const promptText = document.getElementById("prompt-text");
 const promptButton = document.getElementById("prompt-button");
 const promptNote = document.getElementById("prompt-note");
 const promptList = document.getElementById("prompt-list");
+const deploymentsList = document.getElementById("deployments-list");
+const deploymentsRefresh = document.getElementById("deployments-refresh");
+const deploymentService = document.getElementById("deployment-service");
+const deploymentTarget = document.getElementById("deployment-target");
+const deploymentStatus = document.getElementById("deployment-status");
+const sourceNote = document.getElementById("source-note");
+const sourceRepository = document.getElementById("source-repository");
+const sourceFolder = document.getElementById("source-folder");
+const sourcePrevious = document.getElementById("source-previous");
+const previousDeployment = document.getElementById("previous-deployment");
+const previousButton = document.getElementById("previous-button");
+const previousNote = document.getElementById("previous-note");
+const environmentButton = document.getElementById("environment-button");
+const environmentNote = document.getElementById("environment-note");
+const issuesList = document.getElementById("issues-list");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -184,6 +206,427 @@ function applyPath() {
     pathNote.textContent = PATH_NOTES[path] || "";
   }
   return path;
+}
+
+// The source of a deployment is the first choice, and it decides what
+// the form asks for. A repository is checked before a plan is built, a
+// folder on this machine is read directly, and a deployment the agent
+// already made brings its own inputs.
+const SOURCE_NOTES = {
+  repository:
+    "the agent reads the repository, detects the stack and writes the" +
+    " Dockerfile, the manifests and the pipeline of the deployment.",
+  folder:
+    "the agent reads the folder on this machine, so the deployment needs" +
+    " no credential and it has no branch to publish to.",
+  previous:
+    "the inputs of a deployment the agent already made are used again, so" +
+    " the same place is reached with one click.",
+};
+
+function applySource() {
+  const source = state.source || "repository";
+  ["repository", "folder", "previous"].forEach((name) => {
+    const group = document.getElementById("source-" + name + "-fields");
+    if (group) {
+      group.hidden = name !== source;
+    }
+    const button = document.getElementById("source-" + name);
+    if (button) {
+      button.className = name === source ? "source chosen" : "source";
+    }
+  });
+  if (sourceNote) {
+    sourceNote.textContent = SOURCE_NOTES[source] || "";
+  }
+  return source;
+}
+
+function setValue(name, text) {
+  const element = planForm && planForm.elements ? planForm.elements[name] : undefined;
+  if (element) {
+    element.value = text === undefined || text === null ? "" : String(text);
+  }
+  return element;
+}
+
+function filterValue(id) {
+  const element = document.getElementById(id);
+  return element ? (element.value || "").trim() : "";
+}
+
+function statusLabel(status) {
+  // The state of a deployment is named the way the agent names it, so
+  // the history and the plan of a deployment read the same.
+  if (status === "deployed") {
+    return "deployed";
+  }
+  if (status === "failed") {
+    return "failed";
+  }
+  if (status === "remediated") {
+    return "remediated";
+  }
+  if (status === "running") {
+    return "running";
+  }
+  if (status === "pipeline_created") {
+    return "the pipeline runs";
+  }
+  if (status === "approved") {
+    return "approved";
+  }
+  return status || "planned";
+}
+
+function statusClass(status) {
+  if (status === "deployed" || status === "remediated") {
+    return "ok";
+  }
+  if (status === "failed") {
+    return "bad";
+  }
+  return "pending";
+}
+
+function describeDeployment(record) {
+  const lines = [];
+  lines.push("id         : " + record.id);
+  lines.push("plan       : " + record.plan_id);
+  lines.push("namespace  : " + record.namespace);
+  lines.push(
+    "build      : " + (record.build_status || "none") + " / " + (record.build_result || "none")
+  );
+  if (record.image) {
+    lines.push("image      : " + record.image);
+  }
+  lines.push("created    : " + record.created_at);
+  lines.push("updated    : " + record.updated_at);
+  if ((record.events || []).length) {
+    lines.push("");
+    lines.push("events:");
+    record.events.forEach((event) => {
+      lines.push("  " + event);
+    });
+  }
+  if ((record.findings || []).length) {
+    lines.push("");
+    lines.push("findings:");
+    record.findings.forEach((finding) => {
+      lines.push("  " + finding.signature + ": " + finding.summary);
+    });
+  }
+  return lines.join("\n");
+}
+
+function deploymentCard(record) {
+  const card = document.createElement("div");
+  card.className = "card deployment";
+
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent = record.service || "(unnamed service)";
+  const badge = document.createElement("span");
+  badge.className = "badge " + statusClass(record.status);
+  badge.textContent = statusLabel(record.status);
+  head.appendChild(title);
+  head.appendChild(badge);
+  card.appendChild(head);
+
+  const facts = document.createElement("p");
+  facts.className = "card-reason";
+  const lines = [];
+  lines.push("path: " + record.target);
+  if (record.environment) {
+    lines.push("environment: " + record.environment);
+  }
+  if (record.branch) {
+    lines.push("branch: " + record.branch);
+  }
+  if (record.approver) {
+    lines.push("approved by: " + record.approver);
+  }
+  lines.push("took " + Math.round(record.duration_seconds || 0) + "s");
+  if (record.live_url) {
+    lines.push(
+      record.live_url_verified
+        ? "address answers: " + record.live_url
+        : "address does not answer yet: " + record.live_url
+    );
+  }
+  if (record.error) {
+    lines.push("reason: " + record.error);
+  }
+  facts.textContent = lines.join("\n");
+  card.appendChild(facts);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+
+  const details = document.createElement("button");
+  details.type = "button";
+  details.className = "card-action";
+  details.textContent = "Details";
+  const output = document.createElement("pre");
+  output.className = "card-command";
+  output.hidden = true;
+  output.textContent = describeDeployment(record);
+  details.addEventListener("click", () => {
+    output.hidden = !output.hidden;
+    details.textContent = output.hidden ? "Details" : "Hide the details";
+  });
+  actions.appendChild(details);
+
+  const again = document.createElement("button");
+  again.type = "button";
+  again.className = "card-action";
+  again.textContent = "Deploy again";
+  again.addEventListener("click", () => {
+    prefillFromDeployment(record);
+  });
+  actions.appendChild(again);
+
+  card.appendChild(actions);
+  card.appendChild(output);
+  return card;
+}
+
+function renderDeployments(records) {
+  if (!deploymentsList) {
+    return;
+  }
+  deploymentsList.textContent = "";
+  state.deployments = records || [];
+  if (!state.deployments.length) {
+    const empty = document.createElement("p");
+    empty.className = "card-kind";
+    empty.textContent = "the agent has no deployment yet";
+    deploymentsList.appendChild(empty);
+    return;
+  }
+  state.deployments.forEach((record) => {
+    deploymentsList.appendChild(deploymentCard(record));
+  });
+}
+
+function fillServiceFilter(records) {
+  if (!deploymentService) {
+    return;
+  }
+  const services = [];
+  (records || []).forEach((record) => {
+    const name = record.service || "";
+    if (name && services.indexOf(name) < 0) {
+      services.push(name);
+    }
+  });
+  services.sort();
+  const chosen = deploymentService.value || "";
+  deploymentService.textContent = "";
+  const every = document.createElement("option");
+  every.value = "";
+  every.textContent = "every service";
+  deploymentService.appendChild(every);
+  services.forEach((name) => {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    deploymentService.appendChild(option);
+  });
+  deploymentService.value = chosen;
+}
+
+async function loadDeployments() {
+  const query = [];
+  const service = filterValue("deployment-service");
+  const target = filterValue("deployment-target");
+  const status = filterValue("deployment-status");
+  if (service) {
+    query.push("service=" + encodeURIComponent(service));
+  }
+  if (target) {
+    query.push("target=" + encodeURIComponent(target));
+  }
+  if (status) {
+    query.push("status=" + encodeURIComponent(status));
+  }
+  const url = "/api/deployments" + (query.length ? "?" + query.join("&") : "");
+  try {
+    const result = await get(url);
+    renderDeployments(result.deployments || []);
+    fillServiceFilter(result.deployments || []);
+  } catch (error) {
+    if (deploymentsList) {
+      deploymentsList.textContent =
+        "the deployments could not be read: " + error.message;
+    }
+  }
+}
+
+function fillPreviousDeployments(records) {
+  if (!previousDeployment) {
+    return;
+  }
+  const chosen = previousDeployment.value || "";
+  previousDeployment.textContent = "";
+  (records || []).forEach((record) => {
+    const option = document.createElement("option");
+    option.value = record.id;
+    const environment = record.environment ? " (" + record.environment + ")" : "";
+    option.textContent =
+      record.id + "  " + (record.service || "") + "  " + record.status + environment;
+    previousDeployment.appendChild(option);
+  });
+  if (chosen) {
+    previousDeployment.value = chosen;
+  }
+}
+
+function prefillFromDeployment(record) {
+  // The inputs of the deployment are put back in the form, so the same
+  // deployment is one click away.
+  const inputs = record.inputs || {};
+  const repository = inputs.repository || "";
+  const folder = inputs.provider === "local" || repository.startsWith("/");
+  state.source = folder ? "folder" : "repository";
+  state.provider = inputs.provider || "";
+  setValue("repo", repository);
+  setValue("provider", inputs.provider || "auto");
+  setValue("branch", inputs.branch || "");
+  setValue("folder", repository);
+  setValue("service", inputs.service_name || record.service || "");
+  setValue("namespace", inputs.namespace || record.namespace || "");
+  setValue("target", inputs.target || record.target || "cloud");
+  setValue("port", inputs.container_port || "");
+  setValue("imageRepository", inputs.image_repository || "");
+  setValue("registry", inputs.image_registry || "");
+  setValue("host", inputs.live_url_host || "");
+  setValue("changeTarget", inputs.repository_change_target || "");
+  setValue("workspacePath", inputs.workspace_path || "");
+  applySource();
+  applyPath();
+  if (previousNote) {
+    previousNote.textContent =
+      "the inputs of the deployment " + record.id +
+      " are in the form. Press Generate plan.";
+  }
+  if (planForm && planForm.scrollIntoView) {
+    planForm.scrollIntoView();
+  }
+  return record;
+}
+
+function issueCard(service, issue) {
+  const card = document.createElement("div");
+  card.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent = service.service + ": " + issue.signature;
+  const badge = document.createElement("span");
+  badge.className = "badge " + (issue.repeated ? "high" : "medium");
+  badge.textContent = issue.count + "x";
+  head.appendChild(title);
+  head.appendChild(badge);
+  card.appendChild(head);
+  const reason = document.createElement("p");
+  reason.className = "card-reason";
+  reason.textContent = issue.summary || "";
+  card.appendChild(reason);
+  const kind = document.createElement("p");
+  kind.className = "card-kind";
+  kind.textContent =
+    issue.fix_scope === "repository"
+      ? "the change lives in the repository of the application"
+      : "the change lives on the cluster";
+  card.appendChild(kind);
+  const advice = document.createElement("p");
+  advice.className = "card-reason";
+  advice.textContent = issue.recommendation || "";
+  card.appendChild(advice);
+  return card;
+}
+
+function renderIssues(services) {
+  if (!issuesList) {
+    return;
+  }
+  issuesList.textContent = "";
+  let shown = 0;
+  (services || []).forEach((service) => {
+    (service.issues || []).forEach((issue) => {
+      shown += 1;
+      issuesList.appendChild(issueCard(service, issue));
+    });
+  });
+  if (!shown) {
+    const empty = document.createElement("p");
+    empty.className = "card-kind";
+    empty.textContent = "no service has an open finding";
+    issuesList.appendChild(empty);
+  }
+}
+
+async function loadIssues() {
+  try {
+    const result = await get("/api/services");
+    renderIssues(result.services || []);
+  } catch (error) {
+    if (issuesList) {
+      issuesList.textContent = "the issues could not be read: " + error.message;
+    }
+  }
+}
+
+async function deployEnvironment() {
+  if (!state.planId || !state.branch) {
+    if (environmentNote) {
+      environmentNote.textContent =
+        "publish the change to a branch of the repository first";
+    }
+    return;
+  }
+  const approver = approverInput.value.trim();
+  if (!approver) {
+    if (environmentNote) {
+      environmentNote.textContent =
+        "the approver name is required: it names the person who approved the" +
+        " deployment of the environment";
+    }
+    return;
+  }
+  if (environmentNote) {
+    environmentNote.textContent = "the plan of the environment is built...";
+  }
+  try {
+    const plan = await post("/api/plans/" + state.planId + "/environment", {
+      branch: state.branch,
+      repository_token: value(planForm, "token"),
+    });
+    // The deployment of the environment names the plan it deploys, so it
+    // does not take the plan of the page.
+    const job = await post("/api/jobs", {
+      approver: approver,
+      plan_id: plan.id,
+    });
+    state.jobId = job.id;
+    observeButton.disabled = false;
+    findingsOutput.textContent = describeJob(job);
+    if (environmentNote) {
+      environmentNote.textContent =
+        "the environment " + plan.request.environment +
+        " was deployed to the namespace " + plan.request.namespace + ".";
+    }
+    await loadDeployments();
+  } catch (error) {
+    if (environmentNote) {
+      environmentNote.textContent =
+        "the environment was not deployed: " + error.message;
+    }
+  }
 }
 
 function instructionTexts() {
@@ -613,6 +1056,18 @@ publishButton.addEventListener("click", async () => {
       }
     );
     if (result.pushed) {
+      // The branch holds the change, and the branch is the environment
+      // of the change, so the environment can be deployed once the
+      // change is there.
+      state.branch = result.branch || "";
+      if (environmentButton) {
+        environmentButton.disabled = !state.branch;
+      }
+      if (environmentNote) {
+        environmentNote.textContent =
+          "the branch " + state.branch +
+          " can be deployed as an environment of its own.";
+      }
       changeNote.textContent =
         "the change was pushed to the branch " + result.branch + " of " +
         result.provider + ".";
@@ -807,6 +1262,20 @@ async function loadPrompts() {
 }
 
 checkButton.addEventListener("click", async () => {
+  const source = applySource();
+  if (source === "folder") {
+    // A folder on this machine is read directly, so there is no
+    // provider to check and no credential to send.
+    const folder = value(planForm, "folder");
+    if (!folder) {
+      checkOutput.textContent = "name the folder on this machine first";
+      checkOutput.className = "note bad";
+      return;
+    }
+    checkOutput.textContent = "the folder " + folder + " is read directly";
+    checkOutput.className = "note ok";
+    return;
+  }
   const url = value(planForm, "repo");
   if (!url) {
     checkOutput.textContent = "enter the address of the repository first";
@@ -854,10 +1323,24 @@ planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const port = value(planForm, "port");
   const path = applyPath();
+  const source = applySource();
+  // The source decides where the code comes from. A folder on this
+  // machine is read directly, and a deployment of the agent is repeated
+  // with the inputs it holds.
+  let repositoryUrl = value(planForm, "repo");
+  let provider = state.provider || value(planForm, "provider") || "auto";
+  if (source === "folder") {
+    repositoryUrl = value(planForm, "folder");
+    provider = "local";
+  }
+  if (!repositoryUrl) {
+    planOutput.textContent = "The source of the deployment is empty.";
+    return;
+  }
   const body = {
     repository: {
-      provider: state.provider || value(planForm, "provider") || "auto",
-      url: value(planForm, "repo"),
+      provider: provider,
+      url: repositoryUrl,
       branch: value(planForm, "branch") || "",
     },
     repository_token: value(planForm, "token"),
@@ -1086,11 +1569,74 @@ planForm.addEventListener("change", (event) => {
   }
 });
 
+function sourceOf(button) {
+  // The name of the source is taken from the identifier of the button,
+  // so the page and the script agree on it.
+  const id = (button && button.id) || "";
+  if (id.indexOf("folder") >= 0) {
+    return "folder";
+  }
+  if (id.indexOf("previous") >= 0) {
+    return "previous";
+  }
+  return "repository";
+}
+
+[sourceRepository, sourceFolder, sourcePrevious].forEach((button) => {
+  if (!button) {
+    return;
+  }
+  button.addEventListener("click", () => {
+    state.source = sourceOf(button);
+    applySource();
+    fillPreviousDeployments(state.deployments);
+  });
+});
+
+if (previousButton) {
+  previousButton.addEventListener("click", () => {
+    const id = previousDeployment ? (previousDeployment.value || "") : "";
+    const record = state.deployments.find((item) => item.id === id);
+    if (!record) {
+      if (previousNote) {
+        previousNote.textContent = "the deployment is not known";
+      }
+      return;
+    }
+    prefillFromDeployment(record);
+  });
+}
+
+if (deploymentsRefresh) {
+  deploymentsRefresh.addEventListener("click", async () => {
+    await loadDeployments();
+    await loadIssues();
+  });
+}
+
+[deploymentService, deploymentTarget, deploymentStatus].forEach((select) => {
+  if (!select) {
+    return;
+  }
+  select.addEventListener("change", async () => {
+    await loadDeployments();
+  });
+});
+
+if (environmentButton) {
+  environmentButton.addEventListener("click", async () => {
+    await deployEnvironment();
+  });
+}
+
 // The prompts are read after every element is bound, so the token field
 // is defined when the request carries the header.
 loadPrompts();
 loadSettings();
+loadDeployments();
+loadIssues();
 applyPath();
+applySource();
 syncTheme();
 
 // The portal is a plain script in the browser, so what it writes for a
@@ -1116,6 +1662,19 @@ if (typeof module !== "undefined" && module.exports) {
     syncTheme: syncTheme,
     showInstructions: showInstructions,
     instructionTexts: instructionTexts,
+    applySource: applySource,
+    sourceOf: sourceOf,
+    setValue: setValue,
+    statusLabel: statusLabel,
+    describeDeployment: describeDeployment,
+    deploymentCard: deploymentCard,
+    renderDeployments: renderDeployments,
+    loadDeployments: loadDeployments,
+    fillPreviousDeployments: fillPreviousDeployments,
+    prefillFromDeployment: prefillFromDeployment,
+    renderIssues: renderIssues,
+    loadIssues: loadIssues,
+    deployEnvironment: deployEnvironment,
     state: state,
   };
 }

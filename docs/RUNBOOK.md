@@ -346,15 +346,16 @@ path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
-### The six panels
+### The panels of the page
 
-The portal shows six things: the settings of a deployment, the plan it
-produced, the recommended next step, the changes in the repository, the
-values the application reads, and the findings and the remediations of the
-workload. The prompts of the agent are part of the settings, because they
-are a choice of the deployment. Each field below says what it is, why the
-agent needs it, and what a filled field looks like. The samples come from
-the catalogue service on the local path.
+The portal shows eight things: the history of the deployments, the choices
+of a new deployment, the plan it produced, the recommended next step, the
+changes in the repository, the values the application reads, the findings
+and the remediations of the workload, and the issues of the services. The
+prompts of the agent are part of the settings, because they are a choice of
+the deployment. Each field below says what it is, why the agent needs it,
+and what a filled field looks like. The samples come from the catalogue
+service on the local path.
 
 #### Deployment settings
 
@@ -803,6 +804,40 @@ returned and the record of the deployment:
 
 The image tag carries the time of the run, so every record differs there,
 and the image is named after the plan it belongs to.
+
+## The history of the deployments
+
+Every deployment is written to the ledger when it changes, so the history
+survives the process that ran it. The ledger is an append-only file with one
+line per change, and the line holds the state of the workload and the inputs
+of the plan. It holds no value of the application and no credential.
+
+```bash
+deploy-agent deployments
+deploy-agent deployments --service catalog-service --target local --status failed
+deploy-agent deployment-show --id 08faedca2fdb
+```
+
+The file is `state/deployments.jsonl` next to the command, and
+`DEPLOY_AGENT_DEPLOYMENT_LEDGER` moves it elsewhere. The portal reads the
+same file, so the page and the command line tell the same story.
+
+A deployment that failed keeps its reason, and a deployment that succeeded
+keeps the address with the answer of the probe. The findings of the
+deployments of a service are grouped, and a finding that repeats is a
+problem of the service rather than of one run.
+
+A branch of the repository can hold an environment of its own, with its own
+namespace, its own address and its own image:
+
+```bash
+deploy-agent environment --plan plan.json --branch agent/20260714-abc123
+deploy-agent local-deploy --plan environment-plan.json
+```
+
+The deployment of the environment is a deployment of its own, so it needs an
+approval of its own, and the approval of the change stays separate from it.
+The production environment is not touched while the branch is tested.
 
 ## Any repository address
 

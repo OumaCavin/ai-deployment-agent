@@ -35,6 +35,20 @@ class ApprovalPayload(BaseModel):
     """Approver identity for a state-changing action."""
 
     approver: str
+    # The plan the deployment deploys. It is empty when the deployment
+    # takes the plan of the page.
+    plan_id: str = ""
+
+
+class EnvironmentPayload(BaseModel):
+    """The branch whose environment is built, and the credential that reads it.
+
+    The credential reads the repository. It is never written to a plan,
+    to a job record, to the ledger or to the audit log.
+    """
+
+    branch: str
+    repository_token: str = ""
 
 
 class RemediationPayload(BaseModel):
@@ -562,7 +576,14 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
     def create_job(payload: ApprovalPayload) -> dict:
         if not app.state.plans:
             raise HTTPException(status_code=400, detail="no plan available")
-        plan = list(app.state.plans.values())[-1]
+        if payload.plan_id:
+            # A deployment names the plan it deploys, so the deployment
+            # of an environment does not take the last plan of the page.
+            plan = app.state.plans.get(payload.plan_id)
+            if plan is None:
+                raise HTTPException(status_code=404, detail="unknown plan")
+        else:
+            plan = list(app.state.plans.values())[-1]
         if not payload.approver.strip():
             # The approver names the person who accepted the change, so
             # the job record and the audit log carry a name and not a
@@ -608,6 +629,80 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if job is None:
             raise HTTPException(status_code=404, detail="unknown job")
         return job.model_dump()
+
+    @app.get("/api/deployments", dependencies=guard)
+    def list_deployments(
+        service: str = "",
+        target: str = "",
+        status: str = "",
+        limit: int = 0,
+    ) -> dict:
+        """Return the deployments of the agent, the newest first.
+
+        The history is read from the ledger, so it survives a restart of
+        the portal. The filters narrow it to one service, one path or one
+        state.
+        """
+        records = agent.ledger.list(
+            service=service.strip(),
+            target=target.strip(),
+            status=status.strip(),
+            limit=limit,
+        )
+        return {"deployments": [record.model_dump() for record in records]}
+
+    @app.get("/api/deployments/{deployment_id}", dependencies=guard)
+    def get_deployment(deployment_id: str) -> dict:
+        """Return one deployment of the history."""
+        record = agent.ledger.get(deployment_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="unknown deployment")
+        return record.model_dump()
+
+    @app.get("/api/services", dependencies=guard)
+    def list_services() -> dict:
+        """Return one entry per service, with its deployments and its issues.
+
+        The findings of the deployments of a service are grouped, so a
+        finding that repeats is a problem of the service and not of one
+        run.
+        """
+        return {"services": agent.ledger.services()}
+
+    @app.post("/api/plans/{plan_id}/environment", dependencies=guard)
+    def create_environment(plan_id: str, payload: EnvironmentPayload) -> dict:
+        """Build the plan of the environment of a branch.
+
+        The environment has its own namespace and its own address, so
+        the branch is tested without touching the production
+        environment. The deployment of the environment is a deployment of
+        its own and needs an approval of its own.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        if agent.change_target(plan) == "local":
+            # The branch lives only in the working copy of the machine,
+            # so the agent has no branch to build an environment from.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "the change of this deployment stays in the working copy,"
+                    " so it has no branch to build an environment from"
+                ),
+            )
+        try:
+            environment = agent.environment_plan(
+                plan, payload.branch, payload.repository_token
+            )
+        except ConfigurationError as error:
+            detail = error.message
+            if error.hint:
+                detail = f"{detail} {error.hint}"
+            raise HTTPException(status_code=400, detail=detail) from error
+        agent.register_plan(environment)
+        app.state.plans[environment.id] = environment
+        return environment.model_dump()
 
     @app.post("/api/jobs/{job_id}/observe", dependencies=guard)
     def observe_job(job_id: str) -> dict:

@@ -642,6 +642,62 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(prompt_add)
 
+    deployments = sub.add_parser(
+        "deployments",
+        help="show the deployments of the agent and the state of each one",
+    )
+    deployments.add_argument(
+        "--service", default="", help="only the deployments of this service"
+    )
+    deployments.add_argument(
+        "--target",
+        default="",
+        choices=["", "local", "cloud", "vm"],
+        help="only the deployments of this path",
+    )
+    deployments.add_argument(
+        "--status", default="", help="only the deployments in this state"
+    )
+    deployments.add_argument(
+        "--limit", type=int, default=0, help="how many deployments to show"
+    )
+    deployments.add_argument(
+        "--output", default="", help="write the deployments to this file"
+    )
+    _add_env_file_option(deployments)
+
+    deployment_show = sub.add_parser(
+        "deployment-show",
+        help="show one deployment of the history",
+    )
+    deployment_show.add_argument(
+        "--id", required=True, help="the identifier of the deployment"
+    )
+    deployment_show.add_argument(
+        "--output", default="", help="write the deployment to this file"
+    )
+    _add_env_file_option(deployment_show)
+
+    environment = sub.add_parser(
+        "environment",
+        help="build the plan of the environment of a branch",
+    )
+    environment.add_argument(
+        "--plan", required=True, help="plan file the environment is built from"
+    )
+    environment.add_argument(
+        "--branch", required=True, help="branch that holds the environment"
+    )
+    environment.add_argument(
+        "--token-env",
+        default="",
+        help="environment variable that holds the repository token",
+    )
+    environment.add_argument(
+        "--output", default="", help="write the plan of the environment to this file"
+    )
+    _add_env_file_option(environment)
+
     public = sub.add_parser(
         "public-url",
         help="print the public address of the local workload, when a tunnel carries it",
@@ -1808,6 +1864,80 @@ def _dispatch(
         for line in plan.request.extra_prompts:
             print(f"  - {line}")
         print("The plan file holds them.")
+        return 0
+
+    if args.command == "deployments":
+        records = agent.ledger.list(
+            service=args.service.strip(),
+            target=args.target.strip(),
+            status=args.status.strip(),
+            limit=args.limit,
+        )
+        if args.output:
+            _save_json(
+                args.output,
+                {"deployments": [record.model_dump() for record in records]},
+            )
+            print(f"The deployments were written to {args.output}")
+        if not records:
+            print("The agent has no deployment yet.")
+            return 0
+        print("The deployments of the agent:")
+        for record in records:
+            print(f"  {record.id}  {record.service}  {record.status}")
+            print(f"    path        : {record.target}")
+            print(f"    namespace   : {record.namespace}")
+            if record.environment:
+                print(f"    environment : {record.environment}")
+            if record.branch:
+                print(f"    branch      : {record.branch}")
+            if record.approver:
+                print(f"    approver    : {record.approver}")
+            print(f"    duration    : {record.duration_seconds:.1f}s")
+            if record.live_url:
+                state = "answers" if record.live_url_verified else "does not answer yet"
+                print(f"    address     : {record.live_url} ({state})")
+            if record.error:
+                print(f"    reason      : {record.error}")
+            print(f"    created     : {record.created_at}")
+        return 0
+
+    if args.command == "deployment-show":
+        record = agent.ledger.get(args.id)
+        if record is None:
+            print(f"error: the deployment {args.id} is unknown", file=sys.stderr)
+            return 2
+        if args.output:
+            _save_json(args.output, record.model_dump())
+            print(f"The deployment was written to {args.output}")
+        print(json.dumps(record.model_dump(), indent=2))
+        return 0
+
+    if args.command == "environment":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        provider = plan.request.repository.provider
+        try:
+            environment = agent.environment_plan(
+                plan, args.branch, token=_token_from(args.token_env, provider)
+            )
+        except ConfigurationError as error:
+            print(f"error: {error.message}", file=sys.stderr)
+            if error.hint:
+                print(f"hint: {error.hint}", file=sys.stderr)
+            return 2
+        if args.output:
+            _save_json(args.output, environment.model_dump())
+            print(f"The plan of the environment was written to {args.output}")
+        print("The environment of the branch:")
+        print(f"  environment : {environment.request.environment}")
+        print(f"  namespace   : {environment.request.namespace}")
+        print(f"  branch      : {environment.request.repository.branch}")
+        print(
+            "  address     : "
+            + (environment.request.live_url_host or "the address of the path")
+        )
         return 0
 
     if args.command == "repository-step":

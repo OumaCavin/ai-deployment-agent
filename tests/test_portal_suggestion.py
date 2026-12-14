@@ -9,13 +9,12 @@ cluster and nowhere else.
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
+from portal_harness import run_portal
 
 def _app(tmp_path):
     """An application that reads two values before it serves."""
@@ -50,160 +49,15 @@ PORTAL_SCRIPT = (
     / "app.js"
 )
 
-HARNESS = r"""
-const elements = {};
-function makeElement(tag) {
-  const element = {
-    tagName: tag,
-    value: "",
-    textContent: "",
-    className: "",
-    disabled: false,
-    files: [],
-    children: [],
-    elements: {},
-    attributes: {},
-    listeners: {},
-    addEventListener: function (name, handler) {
-      element.listeners[name] = element.listeners[name] || [];
-      element.listeners[name].push(handler);
-    },
-    appendChild: function (child) {
-      element.children.push(child);
-      return child;
-    },
-    querySelectorAll: function (selector) {
-      if (selector.indexOf("[") >= 0) {
-        // The groups of the fields of a path carry an attribute.
-        const attribute = selector.replace(/[\[\]]/g, "");
-        return element.children.filter(function (child) {
-          return child.getAttribute(attribute) !== null;
-        });
-      }
-      const name = selector.replace(".", "");
-      return element.children.filter(function (child) {
-        if (name === "input") {
-          return child.tagName === "input";
-        }
-        return child.className === name || child.className.indexOf(name) >= 0;
-      });
-    },
-    querySelector: function (selector) {
-      const name = selector.replace(".", "");
-      const found = element.children.find(function (child) {
-        return child.className === name || child.className.indexOf(name) >= 0;
-      });
-      return found || null;
-    },
-    setAttribute: function (name, value) {
-      element.attributes[name] = value;
-    },
-    getAttribute: function (name) {
-      return element.attributes[name] === undefined ? null : element.attributes[name];
-    },
-    focus: function () {},
-  };
-  return element;
-}
-globalThis.elements = elements;
-globalThis.document = {
-  getElementById: function (id) {
-    if (!elements[id]) {
-      elements[id] = makeElement("input");
-      elements[id].id = id;
-    }
-    if (id === "plan-form") {
-      if (!elements[id].elements.changeTarget) {
-        // The form carries the select that names where a change lands.
-        elements[id].elements.changeTarget = {
-          options: [
-            { value: "local", disabled: false },
-            { value: "remote", disabled: false },
-            { value: "both", disabled: false },
-          ],
-        };
-      }
-      if (!elements[id].elements.target) {
-        // The form carries the select that names the deployment path.
-        elements[id].elements.target = { value: "cloud" };
-      }
-      if (!elements[id].children.length) {
-        // The fields of the paths that are not chosen are hidden, so the
-        // form holds the two groups of them.
-        const local = makeElement("div");
-        local.setAttribute("data-paths", "local cloud");
-        const cloud = makeElement("div");
-        cloud.setAttribute("data-paths", "cloud");
-        elements[id].children = [local, cloud];
-      }
-    }
-    return elements[id];
-  },
-  createElement: function (tag) {
-    return makeElement(tag);
-  },
-};
-globalThis.stored = {};
-globalThis.window = {
-  localStorage: {
-    getItem: function (key) {
-      return globalThis.stored[key] === undefined ? null : globalThis.stored[key];
-    },
-    setItem: function (key, value) {
-      globalThis.stored[key] = value;
-    },
-  },
-};
-globalThis.document.documentElement = {
-  attributes: {},
-  setAttribute: function (name, value) { this.attributes[name] = value; },
-  getAttribute: function (name) {
-    return this.attributes[name] === undefined ? null : this.attributes[name];
-  },
-};
-globalThis.calls = [];
-globalThis.responses = {};
-globalThis.fetch = async function (url, options) {
-  globalThis.calls.push({
-    url: url,
-    method: (options && options.method) || "GET",
-    body: options && options.body ? JSON.parse(options.body) : null,
-  });
-  const response = globalThis.responses[url];
-  if (!response) {
-    return { ok: true, json: async function () { return {}; } };
-  }
-  return {
-    ok: response.ok !== false,
-    json: async function () { return response.body || {}; },
-  };
-};
-"""
+
 
 
 def _run(tmp_path, body):
     """Run the portal script with a document that answers it."""
-    node = shutil.which("node")
-    if node is None:
+    try:
+        return run_portal(tmp_path, body)
+    except RuntimeError:
         pytest.skip("node is not installed")
-    harness = tmp_path / "harness.js"
-    harness.write_text(
-        HARNESS
-        + "const portal = require(process.argv[2]);\n"
-        + "(async function () {\n"
-        + body
-        + "\n})().catch(function (error) { console.error(error); process.exit(1); });\n",
-        encoding="utf-8",
-    )
-
-    result = subprocess.run(
-        [node, str(harness), str(PORTAL_SCRIPT)],
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
 
 
 def test_the_theme_button_switches_the_theme(tmp_path):

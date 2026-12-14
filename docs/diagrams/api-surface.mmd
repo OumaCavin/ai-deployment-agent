@@ -15,6 +15,10 @@ flowchart LR
         observe["POST /api/jobs/{id}/observe"]
         remediation["GET /api/jobs/{id}/remediation"]
         remediate["POST /api/jobs/{id}/remediate"]
+        deployments["GET /api/deployments"]
+        deployment["GET /api/deployments/{id}"]
+        services["GET /api/services"]
+        environment["POST /api/plans/{id}/environment"]
     end
 
     subgraph commands["Command line commands"]
@@ -33,6 +37,9 @@ flowchart LR
         connectioncmd["service-connection-create, service-connection-list, service-connection-types"]
         doctorcmd["doctor"]
         servecmd["serve"]
+        deploymentscmd["deployments"]
+        deploymentcmd["deployment-show"]
+        environmentcmd["environment"]
     end
 
     portal --> health
@@ -44,6 +51,10 @@ flowchart LR
     portal --> observe
     portal --> remediation
     portal --> remediate
+    portal --> deployments
+    portal --> deployment
+    portal --> services
+    portal --> environment
     cli --> plan
     cli --> publishcmd
     cli --> executecmd
@@ -59,4 +70,7 @@ flowchart LR
     cli --> connectioncmd
     cli --> doctorcmd
     cli --> servecmd
+    cli --> deploymentscmd
+    cli --> deploymentcmd
+    cli --> environmentcmd
     plans --> publish

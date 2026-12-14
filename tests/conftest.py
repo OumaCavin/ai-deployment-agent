@@ -12,6 +12,19 @@ from deploy_agent.config import AzureDevOpsSettings, LocalSettings, Settings
 from deploy_agent.integrations.azure_devops import AzureDevOpsClient
 
 
+@pytest.fixture(autouse=True)
+def isolated_ledger(tmp_path_factory, monkeypatch):
+    """Keep the history of a test run out of the working tree.
+
+    The agent writes every deployment to the ledger, and the tests run
+    deployments of their own, so the ledger of a test run lives in a
+    temporary folder.
+    """
+    path = tmp_path_factory.mktemp("ledger") / "deployments.jsonl"
+    monkeypatch.setenv("DEPLOY_AGENT_DEPLOYMENT_LEDGER", str(path))
+    return path
+
+
 class FakeAzureDevOps:
     """Records the calls the orchestrator makes against Azure DevOps."""
 

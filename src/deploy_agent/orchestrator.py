@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlparse
@@ -52,6 +53,13 @@ from .generators import (
     render_vm_script,
     startup_secret_name,
 )
+from .deployments import DeploymentLedger
+from .environments import (
+    environment_host,
+    environment_namespace,
+    environment_pipeline_name,
+    environment_slug,
+)
 from .integrations import (
     AzureDevOpsClient,
     BitbucketClient,
@@ -81,6 +89,7 @@ from .prompts import (
 from .models import (
     DeploymentJob,
     DeploymentPlan,
+    DeploymentRecord,
     DeploymentRequest,
     is_generated_path,
     Finding,
@@ -121,6 +130,16 @@ def _format_guidance(result: dict[str, Any]) -> str:
         lines.append(f"{title}:")
         lines.extend(f"- {value}" for value in values)
     return "\n".join(lines)[:2000]
+
+
+def _duration_seconds(created: str, updated: str) -> float:
+    """Return how long a deployment took, in seconds."""
+    try:
+        start = datetime.fromisoformat(created)
+        end = datetime.fromisoformat(updated)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, round((end - start).total_seconds(), 3))
 
 
 def _without_namespace(arguments: Sequence[str]) -> list[str]:
@@ -250,6 +269,7 @@ class DeploymentAgent:
         kube: KubernetesClient | None = None,
         llm: LLMClient | None = None,
         audit: AuditLog | None = None,
+        ledger: DeploymentLedger | None = None,
     ) -> None:
         self._settings = settings
         self._ado = ado or (
@@ -261,6 +281,7 @@ class DeploymentAgent:
         self._kube = kube or KubernetesClient(settings.local.cluster_settings())
         self._llm = llm or LLMClient(settings.llm)
         self._audit = audit or AuditLog(path=Path("audit/agent.log"))
+        self._ledger = ledger or DeploymentLedger(settings.deployment_ledger)
         self._jobs: dict[str, DeploymentJob] = {}
         self._plans: dict[str, DeploymentPlan] = {}
 
@@ -273,6 +294,11 @@ class DeploymentAgent:
     def audit(self) -> AuditLog:
         """The trail of the actions of the agent."""
         return self._audit
+
+    @property
+    def ledger(self) -> DeploymentLedger:
+        """The history of the deployments of the agent."""
+        return self._ledger
 
     @property
     def llm_available(self) -> bool:
@@ -317,6 +343,7 @@ class DeploymentAgent:
             kube=self._kube,
             llm=self._llm,
             audit=self._audit,
+            ledger=self._ledger,
         )
 
     def bound_to(self, context: str = "", kubeconfig: str = "") -> "DeploymentAgent":
@@ -341,6 +368,7 @@ class DeploymentAgent:
             kube=KubernetesClient(cluster),
             llm=self._llm,
             audit=self._audit,
+            ledger=self._ledger,
         )
 
 
@@ -1301,7 +1329,7 @@ class DeploymentAgent:
                 "service": plan.request.service_name,
             },
         )
-        self._jobs[job.id] = job
+        self.record_job(job)
         self._audit.record(
             "job.approved",
             job_id=job.id,
@@ -1339,10 +1367,12 @@ class DeploymentAgent:
                     status=job.build_status,
                     result=job.build_result,
                 )
+                self.record_job(job)
                 return job
             time.sleep(interval)
         job.status = "failed"
         job.updated_at = utc_now()
+        self.record_job(job)
         return job
 
     def deploy_to_vm(
@@ -1383,6 +1413,10 @@ class DeploymentAgent:
                     " registry the machine pulls from."
                 ),
             )
+
+        # The plan is kept addressable, so the history of the deployment
+        # names the service, the namespace and the source it went to.
+        self.register_plan(plan)
 
         from .local import run_steps
         from .vm import compose_image, vm_steps
@@ -1514,6 +1548,10 @@ class DeploymentAgent:
                     " Regenerate the plan and try again."
                 ),
             )
+        # The plan is kept addressable, so the history of the deployment
+        # names the service, the namespace and the source it went to.
+        self.register_plan(plan)
+
         request = plan.request
         namespace = namespace or request.namespace or self._settings.local.namespace
         service = request.service_name
@@ -1893,6 +1931,7 @@ class DeploymentAgent:
             findings=[finding.signature for finding in findings],
             live_url=job.live_url,
         )
+        self.record_job(job)
         return job
 
     # -- remediation ------------------------------------------------------
@@ -1974,6 +2013,7 @@ class DeploymentAgent:
             approver=approver,
             output=output[:400],
         )
+        self.record_job(job)
         return job
 
     def _run_action(self, action: RemediationAction, namespace: str) -> str:
@@ -2613,9 +2653,142 @@ class DeploymentAgent:
         self._plans[plan.id] = plan
 
     def record_job(self, job: DeploymentJob) -> DeploymentJob:
-        """Keep a job addressable, for example after a local deployment."""
+        """Keep a job addressable and write it to the ledger.
+
+        The ledger is the history of the agent. It survives the process
+        that ran the deployment, so the portal shows what happened even
+        after a restart.
+        """
         self._jobs[job.id] = job
+        self._write_ledger(job)
         return job
+
+    def _write_ledger(self, job: DeploymentJob) -> None:
+        """Write the state of a deployment to the ledger.
+
+        The ledger is a convenience for the portal and the command line.
+        A disk that cannot be written must not stop a deployment, so the
+        failure is recorded in the audit trail and the deployment goes on.
+        """
+        try:
+            record = self._record_for(job)
+        except Exception:
+            # The history is not the deployment, so a row that cannot be
+            # built never stops the run that is being recorded.
+            return
+        try:
+            self._ledger.record(record)
+        except OSError as error:
+            self._audit.record(
+                "deployment.ledger_failed",
+                job_id=job.id,
+                reason=str(error)[:200],
+            )
+
+    def _record_for(self, job: DeploymentJob) -> DeploymentRecord:
+        """Return the ledger row of a deployment.
+
+        The row carries the state of the workload and the inputs of the
+        plan, and it carries no value of the application and no
+        credential.
+        """
+        plan = self._plans.get(job.plan_id)
+        request = plan.request if plan else None
+        extra = job.extra or {}
+        target = str(extra.get("target") or (request.target if request else "cloud"))
+        if target not in {"local", "cloud", "vm"}:
+            target = "cloud"
+        failures = extra.get("failures") or []
+        error = "; ".join(str(item) for item in failures)
+        if not error and job.status == "failed":
+            error = job.build_result or "the deployment failed"
+        live_url = job.live_url or str(extra.get("live_url_public") or "")
+        verified = bool(
+            extra.get("live_url_verified") or extra.get("live_url_public_verified")
+        )
+        inputs: dict[str, Any] = {}
+        if request is not None:
+            inputs = {
+                "service_name": request.service_name,
+                "namespace": request.namespace,
+                "target": request.target,
+                "container_port": request.container_port,
+                "image_repository": request.image_repository,
+                "image_registry": request.image_registry,
+                "live_url_host": request.live_url_host,
+                "repository": request.repository.url,
+                "provider": request.repository.provider,
+                "branch": request.repository.branch,
+                "environment": request.environment,
+                "repository_change_target": request.repository_change_target,
+                "extra_prompts": list(request.extra_prompts),
+                "workspace_path": request.workspace_path,
+                "workspace_repository": (
+                    request.workspace_repository.url if request.workspace_repository else ""
+                ),
+            }
+        return DeploymentRecord(
+            id=job.id,
+            plan_id=job.plan_id,
+            service=request.service_name if request else str(extra.get("service") or ""),
+            namespace=request.namespace if request else str(extra.get("namespace") or ""),
+            target=target,
+            status=job.status,
+            build_status=job.build_status,
+            build_result=job.build_result,
+            live_url=live_url,
+            live_url_verified=verified,
+            repository=request.repository.url if request else "",
+            provider=request.repository.provider if request else "",
+            branch=request.repository.branch if request else "",
+            environment=(
+                request.environment if request else str(extra.get("environment") or "")
+            ),
+            approver=job.approved_by,
+            image=str(extra.get("image") or ""),
+            error=error,
+            created_at=job.created_at,
+            updated_at=job.updated_at,
+            duration_seconds=_duration_seconds(job.created_at, job.updated_at),
+            events=list(job.events),
+            findings=[item.model_dump() for item in job.findings],
+            inputs=inputs,
+        )
+
+    def environment_plan(
+        self,
+        plan: DeploymentPlan,
+        branch: str,
+        token: str = "",
+    ) -> DeploymentPlan:
+        """Build the plan of the environment of a branch.
+
+        The environment has its own namespace, its own address and its
+        own pipeline, so the branch is tested without touching the
+        production environment. The deployment of the environment still
+        needs an approval of its own, and the approval of the change
+        stays separate from it.
+        """
+        if not (branch or "").strip():
+            raise ConfigurationError(
+                "an environment needs a branch",
+                hint=(
+                    "Publish the change to a branch of the repository first, then"
+                    " deploy that branch as its own environment."
+                ),
+            )
+        service = plan.request.service_name
+        slug = environment_slug(branch)
+        request = plan.request.model_copy(deep=True)
+        request.repository = plan.request.repository.model_copy(update={"branch": branch})
+        request.environment = slug
+        request.namespace = environment_namespace(service, branch)
+        request.live_url_host = environment_host(
+            service, branch, plan.request.live_url_host
+        )
+        request.pipeline_name = environment_pipeline_name(service, branch)
+        request.workspace_path = f"{service}-{slug}"
+        return self.plan(request, token)
 
     def _cleanup(self, workspace: Path | None) -> None:
         if workspace is None:

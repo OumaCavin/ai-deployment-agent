@@ -467,6 +467,9 @@ class Settings:
     dry_run: bool = False
     target_environment: str = "dev"
     portal_token: str = ""
+    # The file that holds the deployments of the agent. The history
+    # survives the process that ran the deployment.
+    deployment_ledger: str = "state/deployments.jsonl"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -580,4 +583,7 @@ class Settings:
                 first_value(env, "DEPLOY_AGENT_ENVIRONMENT", "ENVIRONMENT") or "dev"
             ),
             portal_token=read_value(env, "DEPLOY_AGENT_PORTAL_TOKEN"),
+            deployment_ledger=read_value(
+                env, "DEPLOY_AGENT_DEPLOYMENT_LEDGER", "state/deployments.jsonl"
+            ),
         )
