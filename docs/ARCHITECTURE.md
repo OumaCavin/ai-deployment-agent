@@ -519,6 +519,40 @@ flowchart LR
     pipeline -->|"push image and apply manifests"| cluster
 ```
 
+The portal adds two credentials of its own, and they sit on two different
+sides of the process. The portal token guards the API of the agent: it is
+the credential of the browser, every call carries it as a bearer header,
+and it is optional, because a portal that listens on the loopback
+interface needs none. The repository token guards the source: it travels
+with the request that checks the repository and with the clone, it
+reaches git through an askpass helper, and it is never written into a
+plan, a job record, the ledger or the audit log.
+
+```mermaid
+flowchart LR
+    subgraph operator["The operator"]
+        browser["The browser of the operator"]
+        field["The Repository token field of the form"]
+    end
+
+    subgraph agent["The agent"]
+        guard["The bearer check of the portal API"]
+        actions["Check, plan, job, observation, remediation"]
+        clone["The clone of the source"]
+    end
+
+    subgraph host["The source host"]
+        git[("Bitbucket Cloud or GitHub")]
+    end
+
+    browser -->|"the portal token, as a bearer header"| guard
+    browser -->|"the repository token, for one request"| field
+    guard --> actions
+    field --> actions
+    actions -->|"the credential reaches git through an askpass helper"| clone
+    clone -->|"clone and read the source"| git
+```
+
 ## Configuration precedence
 
 The agent reads its configuration from the process environment, from the
@@ -875,6 +909,7 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Observability loop | [observability-loop.mmd](docs/diagrams/observability-loop.mmd) |
 | Service connection matrix | [service-connection-matrix.mmd](docs/diagrams/service-connection-matrix.mmd) |
 | Credential flow | [credential-flow.mmd](docs/diagrams/credential-flow.mmd) |
+| The two tokens of the portal | [portal-credentials.mmd](docs/diagrams/portal-credentials.mmd) |
 | Failure taxonomy | [failure-taxonomy.mmd](docs/diagrams/failure-taxonomy.mmd) |
 | Security trust boundaries | [security-trust-boundaries.mmd](docs/diagrams/security-trust-boundaries.mmd) |
 | API surface | [api-surface.mmd](docs/diagrams/api-surface.mmd) |

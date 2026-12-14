@@ -809,6 +809,80 @@ returned and the record of the deployment:
 The image tag carries the time of the run, so every record differs there,
 and the image is named after the plan it belongs to.
 
+## The two credentials of the portal
+
+The page carries two credentials, and they guard two different doors. The
+**portal token** opens the API of the agent itself: it says who may drive
+the agent. The **repository token** opens the source host: it says whether
+the agent may read the code.
+
+| Credential | What it opens | Where it is read | Where it is kept |
+| --- | --- | --- | --- |
+| Portal token | the API of the portal: the plans, the jobs, the observation, the remediation | `DEPLOY_AGENT_PORTAL_TOKEN` in the environment file | in the browser, so the field is filled in once |
+| Repository token | the source of the application, when it is private | the Repository token field of the form, or `--token-env` on the command line | in the field of the form alone, and in no file |
+
+### The portal token
+
+Set it when the portal listens on more than the loopback interface:
+
+```bash
+DEPLOY_AGENT_PORTAL_TOKEN=your-token
+```
+
+Restart the portal after the change, then paste the same value into the
+**Portal token** field of the header of the page. The browser keeps it under
+`portal-token` and sends it as an `Authorization: Bearer` header on every
+call. The health endpoint stays open, so a probe still sees whether the
+portal answers.
+
+A call without the header is refused with 401, and the answer names the
+portal token as missing or wrong. Two values have to agree: the one in the
+environment file and the one in the browser. The browser keeps the value it
+had until the field is changed, so a rotated token is refused until the
+field is filled in again.
+
+```bash
+deploy-agent doctor
+```
+
+The report says `portal token : required by the portal` when the token is
+set and `portal token : not required` when it is not. It never prints the
+value.
+
+### The repository token
+
+The repository token reads the source of the application. It is needed for
+a private repository only; a public one is read without it.
+
+In the portal it is typed into the **Repository token** field of the form,
+next to the address. The browser does not keep it, so the credential is
+gone when the page is reloaded. It travels with the request that checks
+the repository and with the clone, and it never enters the plan, the job
+record, the ledger, the audit log or the arguments of a process.
+
+On the command line the token is never typed. `--token-env` names the
+variable that holds it:
+
+```bash
+export GITHUB_TOKEN=...
+deploy-agent plan --repo https://github.com/octocat/Hello-World \
+  --token-env GITHUB_TOKEN --target local --service hello-world
+```
+
+When the field of the form is empty, the credential of the environment file
+is used: `BITBUCKET_APP_PASSWORD` for a Bitbucket address and `GITHUB_TOKEN`
+for a GitHub one. A credential that travels with a request replaces the
+configured one for that request alone.
+
+A Bitbucket address accepts the Atlassian API token together with the
+static user `x-bitbucket-api-token-auth`, so the token of the environment
+file serves as the repository token as well.
+
+Rotate a credential when it expires: replace the value in the environment
+file for the command line, or type the new value into the field of the
+form. The portal token is rotated in the environment file and in the field
+of the header.
+
 ## The history of the deployments
 
 Every deployment is written to the ledger when it changes, so the history
@@ -1658,3 +1732,5 @@ The command exits with a non-zero code when a check fails.
 | The public address does not answer | the tunnel of ngrok or the port forward of the agent is gone | both have to run: the deployment holds the port and `./scripts/setup_ngrok.sh` carries it |
 | The browser shows the warning page of ngrok | the free plan asks for one click before it shows the application | click through once, or reserve a domain of the paid plan |
 | A page on another site cannot call the application | the CORS list of the application does not carry the public origin | add the origin to the list of the application, and remember that the free plan changes the origin on every start |
+| Every call of the portal is refused with 401 | the portal token is missing in the browser, or it does not match the value in the environment file | paste the value of `DEPLOY_AGENT_PORTAL_TOKEN` into the Portal token field of the header |
+| The check of the repository is refused | the repository token is empty, expired, or it lacks the read scope | type the credential into the Repository token field of the form, or name the variable that holds it with `--token-env` |

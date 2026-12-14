@@ -98,6 +98,7 @@ Key diagrams:
 - [Repository resolution](docs/diagrams/repository-resolution.mmd)
 - [Service connection matrix](docs/diagrams/service-connection-matrix.mmd)
 - [Credential flow](docs/diagrams/credential-flow.mmd)
+- [The two tokens of the portal](docs/diagrams/portal-credentials.mmd)
 - [Container architecture](docs/diagrams/container-architecture.mmd)
 - [Deployment sequence](docs/diagrams/deployment-sequence.mmd)
 - [Job state machine](docs/diagrams/job-state-machine.mmd)
@@ -257,10 +258,11 @@ the agent works out the rest:
   them. A module the manifest does not declare is named in the findings,
   because the container would exit at once and the deployment would wait for
   a rollout that never comes.
-- The credential of a private repository travels with the request. It is read  from a password field in the portal or from an environment variable on the
+- The credential of a private repository travels with the request. It is read from a password field in the portal or from an environment variable on the
   command line, it is used for the check and for the clone, and it never
   enters the plan, the job record, the audit log or the arguments of a
-  process.
+  process. It is not the credential of the portal itself: the two are
+  named in [the two tokens of the portal](#the-two-tokens-of-the-portal).
 
 Check an address before anything is generated:
 
@@ -823,6 +825,11 @@ theme and the light one. The choice is kept in the browser, so the page
 opens in the colours it was left in, and it is applied before the page is
 painted, so it never flashes in the colours of the other theme.
 
+The header carries the **Portal token** field. It is the credential of the
+browser itself, not a credential of the application: it opens the API of
+the agent and it has nothing to do with the repository. It stays empty
+while the portal listens on the loopback interface alone.
+
 The page opens on the history. Every deployment the agent made is a row with
 its state, who approved it, how long it took and whether the address
 answers. The history is read from the ledger, so it survives a restart of
@@ -842,7 +849,7 @@ stack the agent found and the findings that tell you what is still missing.
 | the repository | Repository URL | the address of the application repository | the agent clones it to read the stack, the start command and the health route of the application | `https://bitbucket.org/oumacavin/catalog-service` |
 | | Provider | leave it on "read from the address" | a Bitbucket address is read by the Bitbucket connector and a GitHub address by the GitHub connector | `bitbucket` |
 | | Branch | leave it empty and the branch the repository publishes is used | the plan describes that branch, so the image and the manifests match the code that is deployed | `main` |
-| | Repository token | only for a private repository, never stored in the plan | it reads the repository, and it is used for the check and the clone alone | empty, the credential of the environment file is used |
+| | Repository token | only for a private repository, never stored in the plan or in the browser | it reads the repository, and it is used for the check and the clone alone | empty, the credential of the environment file is used |
 | | Service name | the name of the workload, empty takes the name of the repository | Kubernetes names the deployment, the service and the image repository after it | empty, which is `catalog-service` for this repository |
 | the target cluster | Kubeconfig | the path of the kubeconfig of the cluster | kubectl needs it to reach the cluster; it is a path, never a credential | `/home/cavin/.kube/config` |
 | | Kubeconfig context | the context of that kubeconfig | a kubeconfig holds several clusters, and the context says which one is the target | `kind-kind-deploy-agent` |
@@ -1499,7 +1506,48 @@ plane, and it is never printed, never logged and never written anywhere. A
 store that cannot be reached is not an error: the agent carries on with the
 configuration it has.
 
-## The portal token
+## The two tokens of the portal
+
+The portal carries two credentials, and they guard two different doors. The
+**portal token** opens the API of the agent itself: it says who may drive
+the agent. The **repository token** opens the source host: it says whether
+the agent may read the code.
+
+| | Portal token | Repository token |
+| --- | --- | --- |
+| what it opens | the API of the portal: the plans, the jobs, the observation, the remediation | the source of the application, when it is private |
+| where it is read | `DEPLOY_AGENT_PORTAL_TOKEN` in the environment file | the Repository token field of the form, or `--token-env` on the command line |
+| how it travels | an `Authorization: Bearer` header on every call | with the request that checks the repository and with the clone |
+| where it is kept | in the browser, so the field is filled in once | nowhere: it stays in the field of the form and is sent with the request |
+| in an artifact | never | never |
+| when it is needed | when the portal is reachable from another machine | only for a private repository; a public one needs none |
+
+```mermaid
+flowchart LR
+    subgraph operator["The operator"]
+        browser["The browser of the operator"]
+        field["The Repository token field of the form"]
+    end
+
+    subgraph agent["The agent"]
+        guard["The bearer check of the portal API"]
+        actions["Check, plan, job, observation, remediation"]
+        clone["The clone of the source"]
+    end
+
+    subgraph host["The source host"]
+        git[("Bitbucket Cloud or GitHub")]
+    end
+
+    browser -->|"the portal token, as a bearer header"| guard
+    browser -->|"the repository token, for one request"| field
+    guard --> actions
+    field --> actions
+    actions -->|"the credential reaches git through an askpass helper"| clone
+    clone -->|"clone and read the source"| git
+```
+
+### The portal token
 
 The portal creates pipelines and applies remediations, so it can be
 protected with a token. The token is optional: without it the portal
@@ -1510,9 +1558,48 @@ on the loopback interface.
 DEPLOY_AGENT_PORTAL_TOKEN=your-token
 ```
 
-Every call to the portal then carries an Authorization header, and the form
-of the portal asks for the token and keeps it in the browser. The health
-endpoint stays open, so a probe can still see whether the portal answers.
+Every call to the portal then carries an Authorization header, and the
+header of the page asks for the token and keeps it in the browser, so the
+field is filled in once. The health endpoint stays open, so a probe can
+still see whether the portal answers. A call without the header, or with a
+wrong value, is refused with 401.
+
+### The repository token
+
+The repository token is the credential of the source host. It is needed for
+a private repository and for nothing else.
+
+In the portal it is typed into the Repository token field of the form. The
+browser does not keep it, so the credential lives as long as the operator
+needs it and no longer. It never enters the plan, the job record, the
+ledger, the audit log or the arguments of a process.
+
+On the command line it is never typed either. `--token-env` names the
+variable that holds it, so it reaches neither the history of the shell nor
+the list of processes:
+
+```bash
+export GITHUB_TOKEN=...
+deploy-agent plan --repo https://github.com/octocat/Hello-World \
+  --token-env GITHUB_TOKEN --target local --service hello-world
+```
+
+When the field of the form is empty, the credential of the environment file
+is used: `BITBUCKET_APP_PASSWORD` for a Bitbucket address and `GITHUB_TOKEN`
+for a GitHub one. A credential that travels with a request replaces the
+configured one for that request alone.
+
+### The other two credentials
+
+The Atlassian API token and the Azure DevOps personal access token are two
+more credentials, and neither of them is the one above. The Atlassian API
+token authorises the agent against the Bitbucket Cloud API, where the agent
+creates the workspace and the repositories, and it is the password of the
+git operations against Bitbucket as well, so the same value serves as the
+repository token of a Bitbucket address. The personal access token
+authorises the agent against Azure DevOps, where it creates the pipeline
+and runs it. Both live in the environment file, and neither of them is ever
+shown in the page.
 
 ## The target environment
 
