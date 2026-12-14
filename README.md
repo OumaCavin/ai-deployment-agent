@@ -880,12 +880,19 @@ with the actions that would fix them.
 
 ### The panels
 
+The page carries three panels: the history, the form of a new deployment
+and the deployment of the page. A tab appears when the panel behind it has
+content, and a panel appears when the thing it depends on exists, so the
+reader never meets an empty box.
+
 **Deployments** holds the history of the agent. Every deployment is a row:
 the service, the state, the branch, the approver, the duration and the
 address with the answer of the probe. A row opens into the build, the
 events of the cluster and the findings, and **Deploy again** puts the
 inputs of that deployment back in the form. The filters narrow the history
-to one service, one path or one state.
+to one service, one path or one state. The **Issues** tab of the same
+panel holds the findings of the services, and it appears when a service has
+one.
 
 **New deployment** holds the choices of the deployment. The **source** is
 the first one: a repository the agent connects to, a folder on this machine
@@ -908,14 +915,18 @@ step of that deployment. It travels with the plan, so the same
 repository and the same inputs generate the same advice, and it
 reaches the model wherever the model speaks about that deployment.
 
-**Plan** holds the reviewable record of what the agent intends to do: the
+The deployment of the page appears with its plan, and it names itself:
+the service, the path and the namespace. Its tabs are the views of that one
+deployment, and each one appears only when it has content.
+
+The **Plan** tab holds the reviewable record of what the agent intends to do: the
 identity of the plan (`59d5e4ecb169`), the path it belongs to (`local`), the
 stack it found (`dotnet`, `net9.0`, `dotnet CatalogService.dll`, the base
 image `mcr.microsoft.com/dotnet/sdk:9.0`) and the findings that still stand
 in the way. Every decision in it carries its evidence, so a reviewer can
 audit the plan without reading the code.
 
-**Recommended next step** holds the steps that would fix the open findings,
+The **Next step** tab holds the steps that would fix the open findings,
 ranked by the advisory model, the most confident one first. The agent builds
 the list and the model only reorders it, so a step the agent does not know is
 never carried. A click runs the step under the approval of the approver name:
@@ -925,7 +936,7 @@ startup values opens the panel that asks for them, and a step that changes
 the repository runs the command in a checkout of the source, under the
 approval of the approver of the change.
 
-**Changes in the repository** holds where a change of the source lands:
+The **Changes** tab holds where a change of the source lands:
 the working copy on this machine, a branch of the remote repository, or
 both. The panel names the target of the deployment, asks for the
 approver of the change, runs the command of a step in the checkout of the
@@ -934,7 +945,7 @@ cluster, and the tree of the operator is never touched: the agent works
 in a copy of the source under its own folder, and the image of the next
 deployment is built from that copy.
 
-**Values the application reads** holds the values the application reads before
+The **Values** tab holds the values the application reads before
 it serves, one field for each of them. The agent cannot invent a credential,
 so it names the values and the operator supplies them. They reach the cluster
 as a secret of the namespace and nowhere else: they are not written into the
@@ -942,7 +953,7 @@ plan, the job record, the audit log or the arguments of a process. The panel
 also reads a file of `KEY=value` lines in the browser, so an operator who
 already has an environment file does not type the values again.
 
-**Findings and remediation** holds the record of the job after a deployment,
+The **Findings** tab holds the record of the job after a deployment,
 and the findings of the workload after an observation: what failed, the lines
 that prove it, and the actions that would fix it. The agent may propose only
 six of them, and each one waits for an approval that names the person who
@@ -953,7 +964,7 @@ A job that deployed cleanly carries `deployed`, the live URL
 it; a job that failed carries the finding, its evidence and the action that
 would fix it.
 
-**Issues** holds the findings of the deployments of a service, grouped by
+The **Issues** tab holds the findings of the deployments of a service, grouped by
 the service. A finding that repeats is a problem of the service and not of
 one run, so the panel counts it and says where the change that fixes it
 lives: on the cluster or in the repository.

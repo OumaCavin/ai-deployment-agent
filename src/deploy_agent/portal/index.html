@@ -32,30 +32,42 @@
 </header>
 
 <main>
-  <section class="panel" id="deployments-panel">
+  <section class="panel" id="history-panel">
     <h2>Deployments</h2>
-    <p class="note">The history of the agent. Every deployment is kept, so a reader sees what was deployed, where it went, who approved it and whether the address answers.</p>
-    <div class="filters">
-      <label>Service<select id="deployment-service"></select></label>
-      <label>Path<select id="deployment-target">
-        <option value="">every path</option>
-        <option value="local">local</option>
-        <option value="cloud">cloud</option>
-        <option value="vm">machine</option>
-      </select></label>
-      <label>State<select id="deployment-status">
-        <option value="">every state</option>
-        <option value="deployed">deployed</option>
-        <option value="failed">failed</option>
-        <option value="remediated">remediated</option>
-        <option value="running">running</option>
-        <option value="pipeline_created">the pipeline runs</option>
-      </select></label>
+    <div class="tabs" id="history-tabs" role="tablist" hidden>
+      <button type="button" id="history-tab-deployments" class="tab selected"
+        role="tab" aria-selected="true" aria-controls="history-view-deployments">Deployments</button>
+      <button type="button" id="history-tab-issues" class="tab"
+        role="tab" aria-selected="false" aria-controls="history-view-issues">Issues</button>
     </div>
-    <div class="actions">
-      <button type="button" id="deployments-refresh">Refresh</button>
+    <div id="history-view-deployments" role="tabpanel" aria-labelledby="history-tab-deployments" data-ready="true">
+      <p class="note">The history of the agent. Every deployment is kept, so a reader sees what was deployed, where it went, who approved it and whether the address answers.</p>
+      <div class="filters">
+        <label>Service<select id="deployment-service"></select></label>
+        <label>Path<select id="deployment-target">
+          <option value="">every path</option>
+          <option value="local">local</option>
+          <option value="cloud">cloud</option>
+          <option value="vm">machine</option>
+        </select></label>
+        <label>State<select id="deployment-status">
+          <option value="">every state</option>
+          <option value="deployed">deployed</option>
+          <option value="failed">failed</option>
+          <option value="remediated">remediated</option>
+          <option value="running">running</option>
+          <option value="pipeline_created">the pipeline runs</option>
+        </select></label>
+      </div>
+      <div class="actions">
+        <button type="button" id="deployments-refresh">Refresh</button>
+      </div>
+      <div id="deployments-list" class="cards">No deployment yet.</div>
     </div>
-    <div id="deployments-list" class="cards">No deployment yet.</div>
+    <div id="history-view-issues" role="tabpanel" aria-labelledby="history-tab-issues" data-ready="false" hidden>
+      <p class="note">The findings of the deployments of a service, grouped. A finding that repeats is a problem of the service and not of one run.</p>
+      <div id="issues-list" class="cards">No issue yet.</div>
+    </div>
   </section>
 
   <section class="panel">
@@ -149,72 +161,73 @@
     </form>
   </section>
 
-  <section class="panel">
-    <h2>Plan</h2>
-    <div id="plan-output" class="output">No plan yet.</div>
+  <section class="panel" id="workbench" hidden>
+    <h2>The deployment</h2>
+    <p class="deployment-title" id="work-title"></p>
     <div class="actions">
       <input id="approver" placeholder="approver name" />
       <button id="execute-button" disabled>Deploy</button>
       <button id="observe-button" disabled>Observe cluster</button>
     </div>
     <div id="deploy-note" class="note"></div>
-  </section>
-
-  <section class="panel">
-    <h2>Recommended next step</h2>
-    <div class="note">The agent builds the steps it may take and the model ranks them, the most confident one first. A click runs the step under the approval of the approver above.</div>
-    <div class="actions">
-      <button type="button" id="suggestion-button" disabled>Ask for the recommendation</button>
+    <div class="tabs" id="work-tabs" role="tablist" hidden>
+      <button type="button" id="work-tab-plan" class="tab selected"
+        role="tab" aria-selected="true" aria-controls="work-view-plan">Plan</button>
+      <button type="button" id="work-tab-next" class="tab"
+        role="tab" aria-selected="false" aria-controls="work-view-next">Next step</button>
+      <button type="button" id="work-tab-values" class="tab"
+        role="tab" aria-selected="false" aria-controls="work-view-values">Values</button>
+      <button type="button" id="work-tab-findings" class="tab"
+        role="tab" aria-selected="false" aria-controls="work-view-findings">Findings</button>
+      <button type="button" id="work-tab-changes" class="tab"
+        role="tab" aria-selected="false" aria-controls="work-view-changes">Changes</button>
     </div>
-    <div id="suggestion-list" class="cards"></div>
-    <div id="suggestion-note" class="note">No recommendation yet.</div>
-  </section>
-
-  <section class="panel">
-    <h2>Changes in the repository</h2>
-    <div class="note">A step that changes the source runs in a checkout of the application on this machine, never in a cluster: the cluster runs the image, and the image is built from the source. The change waits for the approver of the change, and that approval is not the approval of the deployment.</div>
-    <label>Approver of the change<input id="change-approver" placeholder="approver name of the change" /></label>
-    <div id="change-modes" class="note"></div>
-    <div id="change-target" class="note"></div>
-    <div id="change-output" class="output">No change yet.</div>
-    <div class="actions">
-      <button type="button" id="publish-button" disabled>Publish the change</button>
+    <div id="work-view-plan" role="tabpanel" aria-labelledby="work-tab-plan" data-ready="false" hidden>
+      <div id="plan-output" class="output">No plan yet.</div>
     </div>
-    <div id="change-note" class="note"></div>
-    <div class="environment">
-      <div class="note">A branch can hold an environment of its own: its own namespace, its own address and its own image. The production environment stays untouched while the branch is tested, and the deployment of the environment is a deployment of its own.</div>
+    <div id="work-view-next" role="tabpanel" aria-labelledby="work-tab-next" data-ready="false" hidden>
+      <div class="note">The agent builds the steps it may take and the model ranks them, the most confident one first. A click runs the step under the approval of the approver above.</div>
       <div class="actions">
-        <button type="button" id="environment-button" disabled>Deploy the branch environment</button>
+        <button type="button" id="suggestion-button" disabled>Ask for the recommendation</button>
       </div>
-      <div id="environment-note" class="note"></div>
+      <div id="suggestion-list" class="cards"></div>
+      <div id="suggestion-note" class="note">No recommendation yet.</div>
     </div>
-  </section>
-
-  <section class="panel">
-    <h2>Values the application reads</h2>
-    <div class="note">The application reads these values before it serves. They reach the cluster as a secret and nowhere else: they are not written into the plan, the job record, the ledger or the log.</div>
-    <div id="secret-fields" class="fields"></div>
-    <form id="secret-form">
-      <label>Read the values from a file<input id="secret-file" type="file" accept=".env,.txt,text/plain" /></label>
-      <label>Approver<input id="secret-approver" placeholder="approver name" /></label>
+    <div id="work-view-values" role="tabpanel" aria-labelledby="work-tab-values" data-ready="false" hidden>
+      <div class="note">The application reads these values before it serves. They reach the cluster as a secret and nowhere else: they are not written into the plan, the job record, the ledger or the log.</div>
+      <div id="secret-fields" class="fields"></div>
+      <form id="secret-form">
+        <label>Read the values from a file<input id="secret-file" type="file" accept=".env,.txt,text/plain" /></label>
+        <label>Approver<input id="secret-approver" placeholder="approver name" /></label>
+        <div class="actions">
+          <button type="button" id="secret-add-button">Add a value</button>
+          <button type="submit" id="secret-button" disabled>Create the secret</button>
+        </div>
+      </form>
+      <div id="secret-note" class="note">No plan yet.</div>
+    </div>
+    <div id="work-view-findings" role="tabpanel" aria-labelledby="work-tab-findings" data-ready="false" hidden>
+      <div id="findings-output" class="output">No findings yet.</div>
+      <div id="remediation-output" class="output"></div>
+    </div>
+    <div id="work-view-changes" role="tabpanel" aria-labelledby="work-tab-changes" data-ready="false" hidden>
+      <div class="note">A step that changes the source runs in a checkout of the application on this machine, never in a cluster: the cluster runs the image, and the image is built from the source. The change waits for the approver of the change, and that approval is not the approval of the deployment.</div>
+      <label>Approver of the change<input id="change-approver" placeholder="approver name of the change" /></label>
+      <div id="change-modes" class="note"></div>
+      <div id="change-target" class="note"></div>
+      <div id="change-output" class="output">No change yet.</div>
       <div class="actions">
-        <button type="button" id="secret-add-button">Add a value</button>
-        <button type="submit" id="secret-button" disabled>Create the secret</button>
+        <button type="button" id="publish-button" disabled>Publish the change</button>
       </div>
-    </form>
-    <div id="secret-note" class="note">No plan yet.</div>
-  </section>
-
-  <section class="panel">
-    <h2>Findings and remediation</h2>
-    <div id="findings-output" class="output">No findings yet.</div>
-    <div id="remediation-output" class="output"></div>
-  </section>
-
-  <section class="panel">
-    <h2>Issues</h2>
-    <div class="note">The findings of the deployments of a service, grouped. A finding that repeats is a problem of the service and not of one run.</div>
-    <div id="issues-list" class="cards">No issue yet.</div>
+      <div id="change-note" class="note"></div>
+      <div class="environment">
+        <div class="note">A branch can hold an environment of its own: its own namespace, its own address and its own image. The production environment stays untouched while the branch is tested, and the deployment of the environment is a deployment of its own.</div>
+        <div class="actions">
+          <button type="button" id="environment-button" disabled>Deploy the branch environment</button>
+        </div>
+        <div id="environment-note" class="note"></div>
+      </div>
+    </div>
   </section>
 
 </main>

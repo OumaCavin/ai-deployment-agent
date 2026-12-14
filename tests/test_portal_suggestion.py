@@ -207,7 +207,7 @@ def test_the_form_offers_only_the_targets_the_agent_can_act_on(tmp_path):
     assert "working copy" in result["modes"]
 
 
-def test_the_page_carries_the_two_panels(tmp_path):
+def test_the_page_carries_the_tabs_of_the_deployment(tmp_path):
     """The portal asks for the values and offers the recommendation."""
     app = create_app()
     client = TestClient(app)
@@ -215,8 +215,9 @@ def test_the_page_carries_the_two_panels(tmp_path):
     page = client.get("/")
 
     assert page.status_code == 200
-    assert "Recommended next step" in page.text
-    assert "Values the application reads" in page.text
+    assert 'id="work-tabs"' in page.text
+    assert 'id="work-tab-next"' in page.text
+    assert 'id="work-tab-values"' in page.text
     assert 'id="secret-form"' in page.text
     assert 'id="suggestion-list"' in page.text
     assert 'type="password"' in page.text

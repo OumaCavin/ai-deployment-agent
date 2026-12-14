@@ -16,6 +16,13 @@ const state = {
   deployments: [],
   // The branch of the published change, when there is one.
   branch: "",
+  // The request of the plan of the page, so the header of the
+  // deployment names it.
+  planRequest: null,
+  // The findings the plan of the page carries.
+  planFindings: 0,
+  // The tab that is open in each group of tabs.
+  tabs: { history: "", work: "" },
 };
 
 const planForm = document.getElementById("plan-form");
@@ -67,6 +74,8 @@ const previousNote = document.getElementById("previous-note");
 const environmentButton = document.getElementById("environment-button");
 const environmentNote = document.getElementById("environment-note");
 const issuesList = document.getElementById("issues-list");
+const workbench = document.getElementById("workbench");
+const workTitle = document.getElementById("work-title");
 
 tokenInput.value = window.localStorage.getItem("portal-token") || "";
 tokenInput.addEventListener("change", () => {
@@ -240,6 +249,132 @@ function applySource() {
     sourceNote.textContent = SOURCE_NOTES[source] || "";
   }
   return source;
+}
+
+// The tabs of the page. A tab appears when the panel behind it has
+// content, so the reader never meets an empty slot, and a tab bar with a
+// single tab is not shown at all.
+const TAB_GROUPS = {
+  history: [
+    { tab: "history-tab-deployments", view: "history-view-deployments" },
+    { tab: "history-tab-issues", view: "history-view-issues" },
+  ],
+  work: [
+    { tab: "work-tab-plan", view: "work-view-plan" },
+    { tab: "work-tab-next", view: "work-view-next" },
+    { tab: "work-tab-values", view: "work-view-values" },
+    { tab: "work-tab-findings", view: "work-view-findings" },
+    { tab: "work-tab-changes", view: "work-view-changes" },
+  ],
+};
+
+function viewReady(viewId) {
+  const view = document.getElementById(viewId);
+  if (!view || !view.getAttribute) {
+    return false;
+  }
+  return view.getAttribute("data-ready") === "true";
+}
+
+function markReady(viewId, ready) {
+  const view = document.getElementById(viewId);
+  if (view && view.setAttribute) {
+    view.setAttribute("data-ready", ready ? "true" : "false");
+  }
+  return ready;
+}
+
+function selectTab(group, chosen) {
+  const entries = TAB_GROUPS[group] || [];
+  const ready = entries.filter((entry) => viewReady(entry.view));
+  let target = chosen || "";
+  if (!ready.some((entry) => entry.tab === target)) {
+    target = ready.length ? ready[0].tab : "";
+  }
+  entries.forEach((entry) => {
+    const tab = document.getElementById(entry.tab);
+    const view = document.getElementById(entry.view);
+    const has = viewReady(entry.view);
+    if (tab) {
+      tab.hidden = !has;
+      tab.className = entry.tab === target ? "tab selected" : "tab";
+      if (tab.setAttribute) {
+        tab.setAttribute(
+          "aria-selected",
+          has && entry.tab === target ? "true" : "false"
+        );
+      }
+    }
+    if (view) {
+      view.hidden = !has || entry.tab !== target;
+    }
+  });
+  const bar = document.getElementById(group + "-tabs");
+  if (bar) {
+    bar.hidden = ready.length < 2;
+  }
+  state.tabs[group] = target;
+  return target;
+}
+
+function bindTabs(group) {
+  const entries = TAB_GROUPS[group] || [];
+  entries.forEach((entry) => {
+    const tab = document.getElementById(entry.tab);
+    if (!tab) {
+      return;
+    }
+    tab.addEventListener("click", () => {
+      selectTab(group, entry.tab);
+    });
+    tab.addEventListener("keydown", (event) => {
+      const key = event.key;
+      if (key !== "ArrowRight" && key !== "ArrowLeft") {
+        return;
+      }
+      const shown = entries.filter((item) => {
+        const element = document.getElementById(item.tab);
+        return element && element.hidden === false;
+      });
+      const index = shown.findIndex((item) => item.tab === entry.tab);
+      if (index < 0 || !shown.length) {
+        return;
+      }
+      const step = key === "ArrowRight" ? 1 : shown.length - 1;
+      const next = shown[(index + step) % shown.length];
+      selectTab(group, next.tab);
+      const element = document.getElementById(next.tab);
+      if (element && element.focus) {
+        element.focus();
+      }
+    });
+  });
+}
+
+function showWorkbench() {
+  // The deployment of the page appears with its plan, and it names
+  // itself, so the reader knows which deployment the tabs belong to.
+  if (!workbench) {
+    return;
+  }
+  workbench.hidden = !state.planId;
+  if (workTitle && state.planRequest) {
+    const request = state.planRequest;
+    const parts = [];
+    if (request.service_name) {
+      parts.push(request.service_name);
+    }
+    if (request.target) {
+      parts.push(request.target);
+    }
+    if (request.namespace) {
+      parts.push(request.namespace);
+    }
+    if (request.environment) {
+      parts.push(request.environment);
+    }
+    workTitle.textContent = parts.join(" \u00b7 ");
+  }
 }
 
 function setValue(name, text) {
@@ -568,6 +703,14 @@ function renderIssues(services) {
     empty.textContent = "no service has an open finding";
     issuesList.appendChild(empty);
   }
+  // The issues are a view of the history, and they appear when a
+  // service has a finding.
+  markReady("history-view-issues", shown > 0);
+  const tab = document.getElementById("history-tab-issues");
+  if (tab) {
+    tab.textContent = shown ? "Issues (" + shown + ")" : "Issues";
+  }
+  selectTab("history", state.tabs.history);
 }
 
 async function loadIssues() {
@@ -937,6 +1080,10 @@ async function refreshSuggestions() {
   try {
     const result = await post(url, {});
     renderSuggestions(result.suggestions || []);
+    // The recommendation is a view of the deployment, and it appears
+    // when the agent has a step to offer.
+    markReady("work-view-next", state.suggestions.length > 0);
+    selectTab("work", state.tabs.work);
     suggestionNote.textContent = state.suggestions.length
       ? "the most confident step is first. A click runs it under the approval."
       : "the agent sees no step that would fix the open findings.";
@@ -1154,6 +1301,10 @@ async function loadSecret(keys) {
     const result = await get("/api/plans/" + state.planId + "/secret");
     state.secret = result;
     renderSecretFields(result);
+    // The values are a view of the deployment, and they appear when the
+    // application reads one.
+    markReady("work-view-values", ((result.required || []).length) > 0);
+    selectTab("work", state.tabs.work);
   } catch (error) {
     secretNote.textContent =
       "the values could not be read: " + error.message;
@@ -1382,6 +1533,17 @@ planForm.addEventListener("submit", async (event) => {
     executeButton.textContent = label.button;
     deployNote.textContent = label.note;
     planOutput.textContent = describePlan(plan);
+    // The deployment of the page appears with its plan, and the tabs
+    // that have content are the ones the reader may open.
+    state.planRequest = plan.request || {};
+    state.planFindings = (plan.findings || []).length;
+    markReady("work-view-plan", true);
+    markReady("work-view-next", false);
+    markReady("work-view-values", false);
+    markReady("work-view-findings", false);
+    markReady("work-view-changes", true);
+    showWorkbench();
+    selectTab("work", "work-tab-plan");
     suggestionButton.disabled = false;
     state.changeTarget = value(planForm, "changeTarget") || "local";
     state.changeApplied = false;
@@ -1416,6 +1578,9 @@ executeButton.addEventListener("click", async () => {
     state.jobId = job.id;
     observeButton.disabled = false;
     findingsOutput.textContent = describeJob(job);
+    // The record of the workload appears once the deployment ran.
+    markReady("work-view-findings", true);
+    selectTab("work", "work-tab-findings");
     await refreshSuggestions();
   } catch (error) {
     findingsOutput.textContent = "Execution failed: " + error.message;
@@ -1631,6 +1796,9 @@ if (environmentButton) {
 
 // The prompts are read after every element is bound, so the token field
 // is defined when the request carries the header.
+bindTabs("history");
+bindTabs("work");
+selectTab("history", "history-tab-deployments");
 loadPrompts();
 loadSettings();
 loadDeployments();
@@ -1675,6 +1843,10 @@ if (typeof module !== "undefined" && module.exports) {
     renderIssues: renderIssues,
     loadIssues: loadIssues,
     deployEnvironment: deployEnvironment,
+    selectTab: selectTab,
+    markReady: markReady,
+    bindTabs: bindTabs,
+    showWorkbench: showWorkbench,
     state: state,
   };
 }

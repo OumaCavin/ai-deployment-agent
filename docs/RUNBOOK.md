@@ -348,23 +348,27 @@ path and the cloud path. Deploy a plan of the machine path with
 
 ### The panels of the page
 
-The portal shows eight things: the history of the deployments, the choices
-of a new deployment, the plan it produced, the recommended next step, the
-changes in the repository, the values the application reads, the findings
-and the remediations of the workload, and the issues of the services. The
-prompts of the agent are part of the settings, because they are a choice of
-the deployment. Each field below says what it is, why the agent needs it,
+The page carries three panels: the history of the deployments, the form of
+a new deployment, and the deployment of the page. The deployment appears
+with its plan, and its tabs are the views of that one deployment. A tab
+appears when the panel behind it has content, and a panel appears when the
+thing it depends on exists, so the reader never meets an empty box.
+
+The prompts of the agent are part of the settings, because they are a choice
+of the deployment. Each field below says what it is, why the agent needs it,
 and what a filled field looks like. The samples come from the catalogue
 service on the local path.
 
-#### Deployment settings
+#### New deployment
 
-The settings of the deployment. The **Deployment path** is the first
-choice, and it decides which fields the form carries: a machine holds
-no pipeline and no kubeconfig, and a kind cluster needs no service
-connection. The fields of the other paths are hidden when the path is
-made, and they are not sent, so a plan carries the coordinates of its
-own path and none of the others.
+The choices of a new deployment. The **source** is the first one: a
+repository the agent connects to, a folder on this machine, or a deployment
+the agent already made, and the form carries the fields of that source
+alone. Then the **Deployment path** decides which fields the rest of the
+form carries: a machine holds no pipeline and no kubeconfig, and a kind
+cluster needs no service connection. The fields of the other paths are
+hidden when the path is made, and they are not sent, so a plan carries the
+coordinates of its own path and none of the others.
 
 | Field | What it is | Why the agent needs it | Sample |
 | --- | --- | --- | --- |
@@ -613,7 +617,7 @@ the tunnel of the first is still open cannot open a tunnel of its own, so
 the agent names that reason and hands over no address, instead of the
 address of the deployment that holds the port.
 
-#### Recommended next step
+#### The Next step tab
 
 The panel holds the steps that would fix the open findings, ranked by the
 advisory model, the most confident one first. The agent builds the list and
@@ -640,7 +644,7 @@ A step of the repository that carries no command shows the advice alone, and
 no button: there is no command to run, because the change is in the source of
 the application and the agent never makes it.
 
-#### Changes in the repository
+#### The Changes tab
 
 A change of the source is a change of the repository, and the panel says
 where it lands.
@@ -662,7 +666,7 @@ The same door from the command line:
 deploy-agent repository-step --plan plan.json --step declare:helmet --approver cavin.otieno
 ```
 
-#### Values the application reads
+#### The Values tab
 
 The panel holds one field for each value the application reads before it
 serves. The agent cannot invent a credential, so it names the values and the
@@ -696,7 +700,7 @@ deploy-agent secret-show --plan plan.json
 deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
 ```
 
-#### Findings and remediation
+#### The Findings tab
 
 After a deployment the panel holds the record of the job and, after an
 observation, the findings of the workload. A finding carries the lines that

@@ -27,6 +27,7 @@ function makeElement(tag) {
     textContent: "",
     className: "",
     disabled: false,
+    hidden: false,
     files: [],
     children: [],
     elements: {},

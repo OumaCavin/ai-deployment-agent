@@ -74,6 +74,9 @@ button.theme {
 button.theme:hover { border-color: var(--accent); }
 
 main {
+  /* A panel ends where its content ends, so a short panel does not leave
+     an empty box under it. */
+  align-items: start;
   display: grid;
   gap: 20px;
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -344,4 +347,46 @@ button.source.chosen {
   border-top: 1px solid var(--border);
   margin-top: 14px;
   padding-top: 12px;
+}
+/* The tabs of a panel. A tab appears when the panel behind it has
+   content, and a bar with a single tab is not shown at all. */
+.tabs {
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.tabs[hidden] { display: none; }
+
+button.tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  padding: 8px 10px;
+  text-transform: uppercase;
+}
+
+button.tab:hover { color: var(--text); }
+
+button.tab.selected {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+button.tab[hidden] { display: none; }
+
+/* The deployment of the page names itself above its tabs. */
+.deployment-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin: 0 0 2px;
 }
