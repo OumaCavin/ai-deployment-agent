@@ -10,9 +10,11 @@ from pathlib import Path
 
 import hashlib
 import hmac
+import logging
+import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,14 +24,33 @@ from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .generators import startup_secret_name
 from .integrations.kubernetes import KubernetesError
-from .models import DeploymentRequest
+from .models import DeploymentJob, DeploymentRequest, utc_now
 from .orchestrator import DeploymentAgent
 from . import prompts
 from .repositories import parse_repository_url, service_name_from_url
 from .secrets import values_template
+from .security import credential_values, redact
 from .validation import check_namespace, check_service_name
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
+
+
+LOGGER = logging.getLogger("deploy_agent.portal")
+
+
+def readable_failure(error: BaseException, action: str = "the request") -> str:
+    """Return a reason the operator can act on.
+
+    An unexpected failure is still a reason, and the operator has to read
+    it to fix it. The name of the failure is kept, so its kind is known,
+    and the text is redacted, so a credential never reaches the browser.
+    """
+    text = str(error).strip() or "the failure carried no message."
+    reason = redact(text, credential_values())
+    return (
+        f"{action} failed: {type(error).__name__}: {reason} "
+        "The detail is in the log of the portal."
+    )
 
 
 class ApprovalPayload(BaseModel):
@@ -165,6 +186,20 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
     app.state.settings = settings
     app.state.agent = agent
     app.state.plans = {}
+
+    @app.exception_handler(Exception)
+    async def unhandled_failure(request: Request, error: Exception) -> JSONResponse:
+        """Answer an unexpected failure in words.
+
+        The default answer of the framework is a bare "Internal Server
+        Error", and nobody can fix what nobody can read. The reason is
+        redacted, so a credential never reaches the browser.
+        """
+        LOGGER.exception("the portal failed on %s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": readable_failure(error, "the request")},
+        )
 
     token = settings.portal_token
 
@@ -588,6 +623,15 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             raise HTTPException(status_code=400, detail=str(error)) from error
         except RuntimeError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        except Exception as error:
+            # The failure names what happened, and the values the
+            # operator supplied are taken out of it, so a value never
+            # reaches the browser through an error.
+            LOGGER.exception("the secret of the plan %s was not created", plan.id)
+            detail = redact(
+                readable_failure(error, "the secret"), list(payload.values.values())
+            )
+            raise HTTPException(status_code=500, detail=detail) from error
         return {
             "plan_id": plan.id,
             "secret": result["secret"],
@@ -648,6 +692,36 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             if error.hint:
                 detail = f"{detail} {error.hint}"
             raise HTTPException(status_code=400, detail=detail) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            # A failure the agent did not expect is still a reason, and
+            # the operator has to read it to fix it. The reason is
+            # redacted, and the trail keeps the attempt.
+            LOGGER.exception("the deployment of the plan %s failed", plan.id)
+            detail = readable_failure(error, "the deployment")
+            agent.audit.record(
+                "deployment.failed",
+                plan_id=plan.id,
+                approver=payload.approver,
+                target=plan.request.target,
+                reason=detail,
+            )
+            # The history keeps the attempt, so the reader sees that the
+            # deployment failed and why, without running it again.
+            agent.record_job(
+                DeploymentJob(
+                    id=uuid.uuid4().hex[:12],
+                    plan_id=plan.id,
+                    status="failed",
+                    build_status="failed",
+                    build_result=detail,
+                    approved_by=payload.approver,
+                    approved_at=utc_now(),
+                    extra={"target": plan.request.target, "mode": plan.request.target},
+                )
+            )
+            raise HTTPException(status_code=500, detail=detail) from error
         return job.model_dump()
 
     @app.get("/api/jobs/{job_id}", dependencies=guard)

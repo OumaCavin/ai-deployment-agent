@@ -1325,6 +1325,9 @@ function secretRow(key, readonly) {
   name.className = "field-key";
   name.value = key || "";
   name.placeholder = "the name of the value";
+  // The row carries the name of the value beside it, so a file that
+  // names it finds the field it belongs to.
+  name.setAttribute("data-key", key || "");
   if (readonly) {
     name.readOnly = true;
   }
@@ -1339,6 +1342,10 @@ function secretRow(key, readonly) {
 }
 
 function renderSecretFields(result) {
+  // The panel is redrawn when the agent reads the values again, and the
+  // values the operator wrote stay in the fields: a recommendation must
+  // not take away what the operator has already typed.
+  const written = collectValues();
   secretFields.textContent = "";
   const required = result.required || [];
   if (!required.length) {
@@ -1349,7 +1356,12 @@ function renderSecretFields(result) {
   }
   secretButton.disabled = false;
   required.forEach((key) => {
-    secretFields.appendChild(secretRow(key, true));
+    const row = secretRow(key, true);
+    const value = row.querySelector(".field-value");
+    if (value && written[key]) {
+      value.value = written[key];
+    }
+    secretFields.appendChild(row);
   });
   const absent = result.absent || [];
   if (result.reachable === false) {
@@ -1438,6 +1450,51 @@ function clearValues() {
       value.value = "";
     }
   });
+}
+
+function applyValuesFromFile(values) {
+  // The file fills the fields of the panel. A field the file names is
+  // updated, a name the panel does not carry becomes a field of its
+  // own, and the report names what the file did not bring.
+  const filled = [];
+  const empty = [];
+  const known = {};
+  secretRows().forEach((row) => {
+    const name = row.querySelector(".field-key");
+    const value = row.querySelector(".field-value");
+    const key = name ? (name.value || "").trim() : "";
+    if (!key) {
+      // A field without a name is a field the operator has not named
+      // yet, so a file cannot fill it.
+      return;
+    }
+    known[key] = true;
+    const text = values[key];
+    if (text === undefined || text === "") {
+      empty.push(key);
+      return;
+    }
+    if (value) {
+      value.value = text;
+    }
+    filled.push(key);
+  });
+  const added = [];
+  Object.keys(values).forEach((key) => {
+    if (known[key] || !values[key]) {
+      return;
+    }
+    // The application reads a value the detector could not see, and the
+    // file names it, so the panel gains a field for it.
+    const row = secretRow(key, false);
+    const value = row.querySelector(".field-value");
+    if (value) {
+      value.value = values[key];
+    }
+    secretFields.appendChild(row);
+    added.push(key);
+  });
+  return { filled: filled, empty: empty, added: added };
 }
 
 async function loadSettings() {
@@ -1685,8 +1742,12 @@ executeButton.addEventListener("click", async () => {
     resetObservation();
     await refreshSuggestions();
   } catch (error) {
-    jobOutput.textContent = "Execution failed: " + error.message;
+    // The agent answers a failure with the reason of it, and the reason
+    // is what the operator has to fix, so it is shown as it came.
+    jobOutput.textContent = error.message || "the deployment failed";
     executeButton.disabled = false;
+    // The attempt is in the history, so the reader sees it there too.
+    await loadDeployments();
   }
 });
 
@@ -1823,16 +1884,42 @@ secretFile.addEventListener("change", async () => {
   }
   const text = await file.text();
   const values = parseValues(text);
-  const inputs = secretFields.querySelectorAll("input");
-  Array.prototype.forEach.call(inputs, (input) => {
-    const key = input.getAttribute("data-key");
-    if (key && values[key] !== undefined) {
-      input.value = values[key];
-    }
-  });
+  const report = applyValuesFromFile(values);
+  const parts = [];
+  if (report.filled.length) {
+    parts.push(
+      "the file filled " +
+        report.filled.length +
+        " of the fields: " +
+        report.filled.join(", ") +
+        "."
+    );
+  }
+  if (report.added.length) {
+    parts.push(
+      "it added " +
+        report.added.length +
+        " field(s) the panel did not name: " +
+        report.added.join(", ") +
+        "."
+    );
+  }
+  if (report.empty.length) {
+    parts.push(
+      "the file did not carry " +
+        report.empty.length +
+        " of them: " +
+        report.empty.join(", ") +
+        "."
+    );
+  }
+  if (!parts.length) {
+    parts.push("the file carried no value, so no field was filled.");
+  }
   secretNote.textContent =
-    "the file was read in the browser. The values are sent when the secret" +
-    " is created.";
+    parts.join(" ") +
+    " The file was read in the browser, and the values are sent when the" +
+    " secret is created.";
 });
 
 promptButton.addEventListener("click", async () => {

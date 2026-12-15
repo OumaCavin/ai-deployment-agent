@@ -24,7 +24,6 @@ function makeElement(tag) {
   const element = {
     tagName: tag,
     value: "",
-    textContent: "",
     className: "",
     disabled: false,
     hidden: false,
@@ -72,6 +71,27 @@ function makeElement(tag) {
     },
     focus: function () {},
   };
+  // The DOM removes the children of an element when its text is set, and
+  // the harness has to answer the same way. A panel that the page has
+  // already replaced must not leave its old rows behind, or a test
+  // would read rows that are no longer on the page.
+  element._text = "";
+  Object.defineProperty(element, "textContent", {
+    get: function () {
+      if (element.children.length) {
+        return element.children
+          .map(function (child) {
+            return child.textContent || "";
+          })
+          .join("");
+      }
+      return element._text;
+    },
+    set: function (value) {
+      element._text = String(value);
+      element.children.length = 0;
+    },
+  });
   return element;
 }
 globalThis.elements = elements;

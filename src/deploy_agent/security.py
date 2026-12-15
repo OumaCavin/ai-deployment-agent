@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 # Remediation actions the agent may execute on a cluster after approval.
 # Anything that mutates application source or cluster-wide resources is
@@ -58,6 +59,33 @@ class AuditLog:
     def actions(self) -> list[dict[str, Any]]:
         """Return recorded remediation actions."""
         return [entry for entry in self.entries if entry.get("event") == "remediation.applied"]
+
+
+# The environment variables that hold a credential of the agent. A reason
+# that names one of them is redacted before it leaves the agent, so a
+# failure never hands a credential to a browser or to a log.
+CREDENTIAL_KEYS = (
+    "AZURE_DEVOPS_PAT",
+    "BITBUCKET_APP_PASSWORD",
+    "BITBUCKET_AUTH",
+    "AZURE_CONTAINER_REGISTRY_USERNAME",
+    "AZURE_CONTAINER_REGISTRY_PASSWORD",
+    "LLM_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "CHAT_KEY",
+    "DEPLOY_AGENT_PORTAL_TOKEN",
+    "NGROK_AUTHTOKEN",
+)
+
+
+def credential_values(env: Mapping[str, str] | None = None) -> list[str]:
+    """Return the credential values the process holds.
+
+    The values are read from the environment, so a reason that names one
+    of them can be redacted before it is shown or written down.
+    """
+    source = env if env is not None else os.environ
+    return [str(source.get(key, "") or "") for key in CREDENTIAL_KEYS]
 
 
 def redact(text: str, secrets: Iterable[str]) -> str:

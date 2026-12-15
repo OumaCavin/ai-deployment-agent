@@ -1091,6 +1091,15 @@ The values are asked for with a hidden input, or read from a file that holds
 deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
 ```
 
+In the portal the same file fills the fields of the panel of the values.
+Choosing the file is the whole of the upload: the file is read in the
+browser, it never leaves it, and it fills the field of every value it names.
+The panel says what the file filled and what it did not carry, and a name the
+plan does not carry becomes a field of its own, because the application may
+read a value the detector could not see. Nothing is sent yet: the values
+reach the cluster when the secret is created, under the approver of the
+panel.
+
 The input is hidden, so a value never appears on the screen of the operator
 and never in the arguments of a process. The values reach the namespace of
 the deployment and nowhere else: the plan, the job record and the audit log
@@ -1162,7 +1171,10 @@ plan, a deployment and an observation.
 
 A step of the cluster is applied to the cluster the deployment went to, not to
 the cluster kubectl selects by default. A step of the secret opens the panel
-that asks for the values. A step of the repository runs the command in a
+that asks for the values, and it opens it without taking away what the
+operator has already written: the values stay in their fields while the
+recommendation is read, and they are cleared only when the secret is
+created, because they are used once. A step of the repository runs the command in a
 checkout of the source, under the approval of the approver of the change, and
 a step that has no command to run shows the advice alone.
 
@@ -1364,6 +1376,11 @@ missing_module
   it, so the agent proposes none.
 ```
 
+A failure the agent did not expect reaches the operator in words. The reason
+is shown under the buttons that started the deployment, the history keeps the
+attempt with the reason of it, and the detail is in the log of the portal.
+The reason carries no credential: it is redacted before it leaves the agent.
+
 ## The verification of a deployment
 
 A deployment is not finished when the pods are running. It is finished when
@@ -1414,12 +1431,23 @@ developer sees how the agent is told to answer before the agent answers.
 The provider of the model is a choice, and every provider speaks its own
 protocol, so the agent implements the request of each one it names:
 
-| Provider | What it is | What it needs |,| --- | --- | --- |,| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |,| `openai` | OpenAI and every service that speaks its protocol | the key and the model |,| `anthropic` | Claude, through the Messages API | the key and the model |,| `gemini` | Google Gemini, through the generateContent API | the key and the model |,| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |,| `disabled` | no model at all | nothing |
+| Provider | What it is | What it needs |
+| --- | --- | --- |
+| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |
+| `openai` | OpenAI and every service that speaks its protocol | the key and the model |
+| `anthropic` | Claude, through the Messages API | the key and the model |
+| `gemini` | Google Gemini, through the generateContent API | the key and the model |
+| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |
+| `disabled` | no model at all | nothing |
 
-The portal names the provider that is configured, and the command line
-reports whether it can be called:
+The provider is chosen in the environment file of the agent, and nowhere
+else: `LLM_PROVIDER` names it, and the portal has no control over it, the
+same way it has no control over the cluster or over a credential. The portal
+names the provider that is configured, and the command line reports whether
+it can be called:
 
 ```bash
+deploy-agent doctor
 deploy-agent model-check
 ```
 

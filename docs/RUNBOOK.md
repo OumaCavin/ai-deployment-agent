@@ -683,6 +683,17 @@ record, the audit log and the arguments of a process never carry them.
 | Download the template | the file to fill in | it names every value the application reads and holds no value, so it can be handed to whoever fills it in | `tour-values.env` |
 | Approver | the name of the person who accepted the change | the secret is a change of the cluster, and it waits for an approval | `cavin.otieno` |
 
+Choosing the file is the whole of the upload: the file is read in the browser
+and it fills the field of every value it names, and nothing is sent until the
+secret is created. The panel says what the file filled and what it did not
+carry, and a name the plan does not carry becomes a field of its own, because
+the application may read a value the detector could not see.
+
+**Ask for the recommendation** opens this panel when the agent names the
+values as the next step, and it opens it without taking away what the operator
+has already written. The fields are cleared once the secret is created,
+because the values are used once.
+
 A value that is still absent is named in the panel, and the secret is
 updated by a second run. The workload is restarted as part of the same
 approved change, because a container reads the values of a secret when it
@@ -1155,7 +1166,19 @@ the ones the reviewed code produced.
 The provider is a choice, and every provider speaks its own protocol, so the
 agent implements the request of each one it names:
 
-| Provider | What it is | What it needs |,| --- | --- | --- |,| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |,| `openai` | OpenAI and every service that speaks its protocol | the key and the model |,| `anthropic` | Claude, through the Messages API | the key and the model |,| `gemini` | Google Gemini, through the generateContent API | the key and the model |,| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |,| `disabled` | no model at all | nothing |
+| Provider | What it is | What it needs |
+| --- | --- | --- |
+| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |
+| `openai` | OpenAI and every service that speaks its protocol | the key and the model |
+| `anthropic` | Claude, through the Messages API | the key and the model |
+| `gemini` | Google Gemini, through the generateContent API | the key and the model |
+| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |
+| `disabled` | no model at all | nothing |
+
+The provider is chosen in the environment file of the agent, and nowhere
+else: `LLM_PROVIDER` names it, and the portal has no control over it, the
+same way it has no control over the cluster or over a credential. The portal
+names the provider that is configured and nothing more.
 
 A provider the agent does not implement is refused when it starts, and the
 answer names the providers it knows. The provider is detected from the
@@ -1751,6 +1774,9 @@ The command exits with a non-zero code when a check fails.
 | --- | --- | --- |
 | The agent reports that the Bitbucket client is not configured | no credential was found in the shell or in the environment file | add `BITBUCKET_APP_PASSWORD` to `.env` and run `deploy-agent doctor` |
 | The advisory model stays disabled although the four values are in the environment file | the environment file still carries `LLM_PROVIDER=disabled`, which switches the model off on purpose | remove that line or set it to `azure`, then run `deploy-agent model-check` |
+| The portal names a model the operator did not choose | the provider comes from the environment file and from nowhere else | set `LLM_PROVIDER` in the environment file and restart the portal; the portal names the provider, it never changes it |
+| The result of the deployment says that the deployment failed, with the reason in one line | the agent met a failure it did not expect | read the reason, fix what it names and run the deployment again; the attempt stays in the history with the same reason, and the full detail is in the log of the portal |
+| The fields of the values stay empty although a file was chosen | the file holds no line of the form `KEY=value` | open the file: a line holds the name of a value, a sign and the value, and a line that starts with a hash is a comment |
 | `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |
 | `project-list` is refused with 404 | the organization name does not match the address | the name is the part after `dev.azure.com/` in the browser address |
 | `project-list` prints nothing | the organization has no project yet | create one with `deploy-agent project-create --name <project>` |
