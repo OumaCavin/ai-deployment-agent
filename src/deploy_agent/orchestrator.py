@@ -763,7 +763,10 @@ class DeploymentAgent:
                 "a change of the source needs the name of the person who accepted it"
             )
         target = self.change_target(plan)
-        if target in {"local", "both"} and not self._settings.repository.local_enabled:
+        if not self._settings.repository.local_enabled:
+            # The command of the step runs in the working copy of the
+            # machine, whatever the target is, so a working copy that is
+            # not available means the change has nowhere to be made.
             raise ConfigurationError(
                 "the change would land nowhere",
                 hint=(
@@ -841,6 +844,18 @@ class DeploymentAgent:
                 hint=(
                     "Choose the target remote or both for the repository changes of"
                     " this deployment."
+                ),
+            )
+        if not self._settings.repository.remote_enabled:
+            # The plan may name a target the configuration does not, and
+            # the modes still decide where a change may land.
+            raise ConfigurationError(
+                "the change would land nowhere",
+                hint=(
+                    "A branch of the remote repository is not available for the"
+                    " changes of this deployment. Set"
+                    " DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED to true, or choose"
+                    " the target local."
                 ),
             )
         if not self._settings.repository.remote_enabled:

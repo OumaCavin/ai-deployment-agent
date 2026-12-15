@@ -1216,6 +1216,13 @@ starts, so a change never lands nowhere and never lands where nobody
 asked for it. A mode that is not enabled is refused when the change
 needs it, and the answer names the setting to change.
 
+The two modes are needed for two different things. The command of a step
+runs in the working copy of the machine, so the local mode is needed
+whatever the target is. A branch of the remote repository is needed to
+publish a change, so the remote mode is needed for the targets `remote`
+and `both`. A plan may name a target the configuration does not, and the
+modes still decide where the change lands.
+
 The approval of a change is not the approval of a deployment. A change
 needs the name of the person who accepted it, and that name is written
 to the audit trail with the command that ran.
@@ -1844,6 +1851,12 @@ python3 scripts/check_repo_hygiene.py
 
 The suite covers detection, generation, failure classification, the Azure
 DevOps payload contract, the approval gates and the HTTP portal.
+
+It also covers the matrix of the options: every path (local, cloud,
+machine), every source (a repository, a folder on this machine, a
+deployment the agent already made) and every target of a change (local,
+remote, both) with the modes that allow it. A plan of one path is never
+deployed by the command of another path.
 
 ## Documentation
 

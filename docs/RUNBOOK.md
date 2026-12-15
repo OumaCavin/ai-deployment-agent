@@ -1282,6 +1282,15 @@ folder per plan, and the folder of the checkout is named by
 `DEPLOY_AGENT_REPOSITORY_SOURCE_DIR`. The approval of a change cannot be
 turned off: `DEPLOY_AGENT_REPOSITORY_REQUIRE_APPROVAL=false` is refused.
 
+The two modes are needed for two different things. The command of a step
+runs in the working copy of the machine, so
+`DEPLOY_AGENT_REPOSITORY_LOCAL_ENABLED` is needed whatever the target is.
+A branch of the remote repository is needed to publish a change, so
+`DEPLOY_AGENT_REPOSITORY_REMOTE_ENABLED` is needed for the targets
+`remote` and `both`. A plan may name a target the configuration does not,
+and the modes still decide where the change lands: the agent refuses the
+change and names the setting to change.
+
 
 ## Azure DevOps setup
 
