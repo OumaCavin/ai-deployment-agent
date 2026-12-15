@@ -101,8 +101,8 @@ def test_the_plan_opens_the_deployment(tmp_path):
     assert report["bar"] is False
 
 
-def test_the_findings_appear_after_the_deployment(tmp_path):
-    """The record of the workload is a view that follows the job."""
+def test_the_findings_appear_after_the_observation(tmp_path):
+    """The findings are a view that follows the observation of the job."""
     output = _run(
         tmp_path,
         """
@@ -111,8 +111,13 @@ def test_the_findings_appear_after_the_deployment(tmp_path):
         globalThis.responses["/api/jobs"] = {
           body: { id: "job1", status: "deployed", live_url: "http://localhost:8080" },
         };
+        globalThis.responses["/api/jobs/job1/observe"] = {
+          body: { id: "job1", status: "deployed", findings: [] },
+        };
+        globalThis.responses["/api/jobs/job1/remediation"] = { body: { actions: [] } };
         globalThis.responses["/api/jobs/job1/suggestion"] = { body: { suggestions: [] } };
         await globalThis.elements["execute-button"].listeners.click[0]();
+        await globalThis.elements["observe-button"].listeners.click[0]();
         console.log(JSON.stringify({
           findings: globalThis.elements["work-tab-findings"].hidden,
           selected: globalThis.elements["work-tab-findings"].className,

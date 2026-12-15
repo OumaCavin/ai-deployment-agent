@@ -883,7 +883,8 @@ button follows the path of the plan: **Deploy to the local cluster** builds the 
 pushes it to the registry and applies the manifests on the machine that runs
 the portal, and **Execute pipeline** creates the pipeline of the cloud path
 and runs it. **Observe cluster** reads the workload and lists the findings
-with the actions that would fix them.
+with the actions that would fix them, in the **Findings** tab of the same
+panel, without touching the result of the deployment.
 
 ### The panels
 
@@ -960,9 +961,13 @@ plan, the job record, the audit log or the arguments of a process. The panel
 also reads a file of `KEY=value` lines in the browser, so an operator who
 already has an environment file does not type the values again.
 
-The **Findings** tab holds the record of the job after a deployment,
-and the findings of the workload after an observation: what failed, the lines
-that prove it, and the actions that would fix it. The agent may propose only
+The result of the deployment sits in the panel that holds the button that
+started it, under the title of the deployment, and the record of the job is
+one click away. The **Findings** tab is the other reading of the same
+workload: it holds the observation, what failed, the lines that prove it,
+and the actions that would fix it. The tab appears when the operator has
+asked for the observation, and neither reading takes the place of the other.
+The agent may propose only
 six of them, and each one waits for an approval that names the person who
 accepted it: roll the deployment back, restart its pods, raise the replicas,
 raise the memory limit, relax the readiness probe, recreate the pull secret.

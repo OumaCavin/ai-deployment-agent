@@ -170,6 +170,12 @@
       <button id="observe-button" disabled>Observe cluster</button>
     </div>
     <div id="deploy-note" class="note"></div>
+    <h3>The result of the deployment</h3>
+    <div id="job-output" class="output">No deployment yet.</div>
+    <details class="prompts">
+      <summary>The record of the job</summary>
+      <div id="job-record" class="output"></div>
+    </details>
     <div class="tabs" id="work-tabs" role="tablist" hidden>
       <button type="button" id="work-tab-plan" class="tab selected"
         role="tab" aria-selected="true" aria-controls="work-view-plan">Plan</button>
@@ -207,8 +213,11 @@
       <div id="secret-note" class="note">No plan yet.</div>
     </div>
     <div id="work-view-findings" role="tabpanel" aria-labelledby="work-tab-findings" data-ready="false" hidden>
-      <div id="findings-output" class="output">No findings yet.</div>
-      <div id="remediation-output" class="output"></div>
+      <p class="note">The observation reads the workload the agent deployed: it names what is wrong and what would fix it. It is a reading of its own, so it never takes the place of the result of the deployment.</p>
+      <h3>The observation</h3>
+      <div id="findings-output" class="output">The workload was not observed yet.</div>
+      <h3>The actions that would fix it</h3>
+      <div id="remediation-output" class="output">The agent proposes no action until the workload is observed.</div>
     </div>
     <div id="work-view-changes" role="tabpanel" aria-labelledby="work-tab-changes" data-ready="false" hidden>
       <div class="note">A step that changes the source runs in a checkout of the application on this machine, never in a cluster: the cluster runs the image, and the image is built from the source. The change waits for the approver of the change, and that approval is not the approval of the deployment.</div>

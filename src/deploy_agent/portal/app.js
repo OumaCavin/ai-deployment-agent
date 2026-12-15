@@ -27,6 +27,8 @@ const state = {
 
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
+const jobOutput = document.getElementById("job-output");
+const jobRecord = document.getElementById("job-record");
 const findingsOutput = document.getElementById("findings-output");
 const remediationOutput = document.getElementById("remediation-output");
 const approverInput = document.getElementById("approver");
@@ -757,7 +759,8 @@ async function deployEnvironment() {
     });
     state.jobId = job.id;
     observeButton.disabled = false;
-    findingsOutput.textContent = describeJob(job);
+    showJob(job);
+    resetObservation();
     if (environmentNote) {
       environmentNote.textContent =
         "the environment " + plan.request.environment +
@@ -861,8 +864,75 @@ function describeJob(job) {
     }
     lines.push("");
   }
-  lines.push(JSON.stringify(job, null, 2));
   return lines.join("\n");
+}
+
+function describeFindings(findings) {
+  // A finding is read as a finding, not as a line of JSON. The list is
+  // empty when the workload behaves as it should, and an empty list is
+  // said so instead of being printed.
+  const items = findings || [];
+  if (!items.length) {
+    return "The observation found no finding: the workload behaves as it should.";
+  }
+  const lines = [];
+  items.forEach((finding, index) => {
+    lines.push((index + 1) + ". " + finding.signature + " (" + finding.severity + ")");
+    lines.push("   " + finding.summary);
+    (finding.evidence || []).forEach((line) => {
+      lines.push("   evidence: " + line);
+    });
+    (finding.proposed_actions || []).forEach((action) => {
+      lines.push("   action: " + action);
+    });
+    if (finding.fix_scope === "repository") {
+      lines.push(
+        "   the fix lives in the repository, so no change on the cluster fixes it"
+      );
+    }
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+function describeActions(actions) {
+  // The actions are read as actions, so the reader sees what the agent
+  // would do and waits for the approval that carries it out.
+  const items = actions || [];
+  if (!items.length) {
+    return "The agent proposes no action: there is nothing to fix.";
+  }
+  const lines = [];
+  items.forEach((action, index) => {
+    lines.push(
+      (index + 1) + ". " + action.kind + " (" + action.risk + "): " + action.description
+    );
+    lines.push("   " + action.command);
+  });
+  return lines.join("\n");
+}
+
+function showJob(job) {
+  // The result of the deployment belongs to the panel that holds the
+  // button that started it, so it stays there.
+  jobOutput.textContent = describeJob(job);
+  jobRecord.textContent = JSON.stringify(job, null, 2);
+}
+
+function resetObservation() {
+  // The observation is a reading of its own. It waits for the operator,
+  // and it never takes the place of the result of the deployment.
+  findingsOutput.textContent =
+    "The workload was not observed yet. Press Observe cluster to read it.";
+  remediationOutput.textContent =
+    "The agent proposes no action until the workload is observed.";
+  markReady("work-view-findings", false);
+  const tab = document.getElementById("work-tab-findings");
+  if (tab) {
+    tab.textContent = "Findings";
+  }
+  // The tab of the observation closes with the observation.
+  selectTab("work", state.tabs.work);
 }
 
 function describePlan(plan) {
@@ -1540,8 +1610,8 @@ planForm.addEventListener("submit", async (event) => {
     markReady("work-view-plan", true);
     markReady("work-view-next", false);
     markReady("work-view-values", false);
-    markReady("work-view-findings", false);
     markReady("work-view-changes", true);
+    resetObservation();
     showWorkbench();
     selectTab("work", "work-tab-plan");
     suggestionButton.disabled = false;
@@ -1568,22 +1638,23 @@ executeButton.addEventListener("click", async () => {
   }
   const approver = approverInput.value.trim();
   if (!approver) {
-    findingsOutput.textContent =
+    jobOutput.textContent =
       "the approver name is required: it names the person who approved the change";
     return;
   }
   executeButton.disabled = true;
+  jobOutput.textContent = "The deployment is running...";
   try {
     const job = await post("/api/jobs", { approver: approver });
     state.jobId = job.id;
     observeButton.disabled = false;
-    findingsOutput.textContent = describeJob(job);
-    // The record of the workload appears once the deployment ran.
-    markReady("work-view-findings", true);
-    selectTab("work", "work-tab-findings");
+    showJob(job);
+    // The observation is a reading of its own, and it waits for the
+    // operator.
+    resetObservation();
     await refreshSuggestions();
   } catch (error) {
-    findingsOutput.textContent = "Execution failed: " + error.message;
+    jobOutput.textContent = "Execution failed: " + error.message;
     executeButton.disabled = false;
   }
 });
@@ -1594,11 +1665,20 @@ observeButton.addEventListener("click", async () => {
   }
   try {
     const job = await post("/api/jobs/" + state.jobId + "/observe", {});
-    findingsOutput.textContent = JSON.stringify(job.findings, null, 2);
+    findingsOutput.textContent = describeFindings(job.findings);
     const remediation = await get("/api/jobs/" + state.jobId + "/remediation");
     remediationOutput.textContent =
       noteAboutRepositoryFixes(job.findings || []) +
-      JSON.stringify(remediation.actions, null, 2);
+      describeActions(remediation.actions);
+    // The observation is a view of its own, and it appears when the
+    // operator has asked for it.
+    markReady("work-view-findings", true);
+    const count = (job.findings || []).length;
+    const tab = document.getElementById("work-tab-findings");
+    if (tab) {
+      tab.textContent = count ? "Findings (" + count + ")" : "Findings";
+    }
+    selectTab("work", "work-tab-findings");
     await refreshSuggestions();
   } catch (error) {
     findingsOutput.textContent = "Observation failed: " + error.message;

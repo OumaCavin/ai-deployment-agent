@@ -327,7 +327,9 @@ record of who accepted the change. The button follows the path of the plan: **De
 local cluster** builds the image, pushes it to the registry and applies the
 manifests on the machine that runs the portal, and **Execute pipeline**
 creates the pipeline of the cloud path and runs it. **Observe cluster** reads
-the workload and lists the findings with the actions that would fix them.
+the workload and lists the findings with the actions that would fix them, in
+the **Findings** tab of the same panel, without touching the result of the
+deployment.
 
 The local path runs on the machine that holds the portal, so the browser
 deploys against the kind cluster of that machine. The same deployment from
@@ -702,9 +704,12 @@ deploy-agent secret-set --plan plan.json --values-file values.env --approver cav
 
 #### The Findings tab
 
-After a deployment the panel holds the record of the job and, after an
-observation, the findings of the workload. A finding carries the lines that
-prove it and the actions that would fix it.
+The result of the deployment sits in the panel of the deployment, under the
+buttons that started it, and the record of the job is one click away. This
+tab is the other reading of the same workload: after an observation it holds
+the findings of the workload, the lines that prove them and the actions that
+would fix them. The tab appears when the operator asks for the observation,
+and the observation never takes the place of the result of the deployment.
 
 | Field | What it is | Why the agent needs it | Sample |
 | --- | --- | --- | --- |
