@@ -55,6 +55,8 @@ const secretApprover = document.getElementById("secret-approver");
 const secretButton = document.getElementById("secret-button");
 const addValueButton = document.getElementById("secret-add-button");
 const secretNote = document.getElementById("secret-note");
+const secretTemplateButton = document.getElementById("secret-template-button");
+const secretTemplateLink = document.getElementById("secret-template-link");
 const pathNote = document.getElementById("path-note");
 const themeButton = document.getElementById("theme-button");
 const promptText = document.getElementById("prompt-text");
@@ -1767,6 +1769,33 @@ secretForm.addEventListener("submit", async (event) => {
     secretNote.textContent = "the secret was not created: " + error.message;
   } finally {
     secretButton.disabled = false;
+  }
+});
+
+secretTemplateButton.addEventListener("click", async () => {
+  if (!state.planId) {
+    secretNote.textContent =
+      "generate the plan first: the template names the values the" +
+      " application reads.";
+    return;
+  }
+  try {
+    const result = await get("/api/plans/" + state.planId + "/secret/template");
+    // The template holds no value, so it travels in the page as text
+    // and the browser writes it to the disk of the operator.
+    secretTemplateLink.href =
+      "data:text/plain;charset=utf-8," + encodeURIComponent(result.content);
+    secretTemplateLink.download = result.filename || "values.env";
+    secretTemplateLink.hidden = false;
+    if (typeof secretTemplateLink.click === "function") {
+      secretTemplateLink.click();
+    }
+    secretNote.textContent =
+      "the template holds the names of " +
+      (result.keys || []).length +
+      " values and no value at all. Fill it in, then read it back here.";
+  } catch (error) {
+    secretNote.textContent = "the template could not be read: " + error.message;
   }
 });
 

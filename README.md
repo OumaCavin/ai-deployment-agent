@@ -963,6 +963,15 @@ plan, the job record, the audit log or the arguments of a process. The panel
 also reads a file of `KEY=value` lines in the browser, so an operator who
 already has an environment file does not type the values again.
 
+**Download the template** writes that file for the operator. The template
+names every value the application reads, holds no value at all, and says
+what the rules of the file are, so it can be handed to whoever fills it in
+without handing out a credential. The command line writes the same file:
+
+```bash
+deploy-agent secret-template --plan plan.json --output values.env
+```
+
 The result of the deployment sits in the panel that holds the button that
 started it, under the title of the deployment, and the record of the job is
 one click away. The **Findings** tab is the other reading of the same

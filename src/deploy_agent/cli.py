@@ -42,7 +42,7 @@ from .repositories import (
     parse_repository_url,
     service_name_from_url,
 )
-from .secrets import missing_keys, read_values_file
+from .secrets import missing_keys, read_values_file, values_template
 from .orchestrator import DeploymentAgent
 from .validation import check_namespace, check_service_name
 
@@ -556,6 +556,14 @@ def build_parser() -> argparse.ArgumentParser:
     secret_show.add_argument("--plan", required=True, help="plan file produced by the plan command")
     secret_show.add_argument("--output", default="", help="write the report to this file")
     _add_env_file_option(secret_show)
+
+    secret_template = sub.add_parser(
+        "secret-template",
+        help="write a file with the names of the values the application reads",
+    )
+    secret_template.add_argument("--plan", required=True, help="plan file produced by the plan command")
+    secret_template.add_argument("--output", default="", help="write the template to this file")
+    _add_env_file_option(secret_template)
 
     secret_set = sub.add_parser(
         "secret-set",
@@ -2081,6 +2089,31 @@ def _dispatch(
                     "keys": keys,
                 },
             )
+        return 0
+
+    if args.command == "secret-template":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        keys = list(plan.stack.startup_values)
+        if not keys:
+            print("The application reads no value, so it needs no secret.")
+            return 0
+        content = values_template(
+            keys, plan.request.service_name, plan.request.namespace
+        )
+        if args.output:
+            path = Path(args.output)
+            path.write_text(content, encoding="utf-8")
+            # The file will hold the values of the application, so only
+            # the owner of the machine may read it.
+            os.chmod(path, 0o600)
+            print(f"The template was written to {path}")
+            print("It holds the names of the values and no value at all.")
+            print("Fill it in, then give it back to the portal or to the")
+            print("secret-set command.")
+            return 0
+        print(content, end="")
         return 0
 
     if args.command == "secret-set":

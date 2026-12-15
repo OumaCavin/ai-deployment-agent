@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
@@ -28,6 +30,51 @@ def test_a_plan_without_a_service_name_names_the_workload_after_the_repository(
 
     assert response.status_code == 200
     assert response.json()["request"]["service_name"] == "hello-world"
+
+
+def test_the_template_of_the_values_names_them_and_holds_none(tmp_path):
+    """The file the operator fills in is handed out without a value."""
+    application = tmp_path / "tour"
+    application.mkdir()
+    (application / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "tour",
+                "version": "1.0.0",
+                "scripts": {"start": "node server.js"},
+                "dependencies": {"express": "^4.18.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (application / "server.js").write_text(
+        "const express = require('express');\n"
+        "const supabase = process.env.SUPABASE_URL;\n"
+        "const stripe = process.env.STRIPE_SECRET_KEY;\n"
+        "app.listen(process.env.PORT || 3000);\n",
+        encoding="utf-8",
+    )
+    app = create_app()
+    client = TestClient(app)
+
+    plan = client.post(
+        "/api/plans",
+        json={
+            "repository": {"provider": "local", "url": str(application), "branch": "main"},
+            "service_name": "tour",
+            "namespace": "apps",
+        },
+    ).json()
+
+    response = client.get(f"/api/plans/{plan['id']}/secret/template")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "tour-values.env"
+    assert "SUPABASE_URL" in body["keys"]
+    assert "SUPABASE_URL=" in body["content"]
+    # The template holds no value, so it can be handed to anyone.
+    assert "https://" not in body["content"]
 
 
 def test_a_plan_refuses_a_service_name_the_cluster_would_not_accept(

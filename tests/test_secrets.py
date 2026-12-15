@@ -14,9 +14,30 @@ from deploy_agent.secrets import (
     create_arguments,
     missing_keys,
     read_values_file,
+    values_template,
     write_manifest_file,
     write_values_file,
 )
+
+
+def test_the_template_names_the_values_and_holds_none():
+    """The file the operator fills in carries no value."""
+    content = values_template(["SUPABASE_URL", "STRIPE_SECRET_KEY"], "tour", "apps")
+
+    assert "SUPABASE_URL=" in content
+    assert "STRIPE_SECRET_KEY=" in content
+    assert "the service tour in the namespace apps" in content
+    assert "SUPABASE_URL=\n" in content
+    # The template holds no value, so it can be handed to anyone.
+    assert "https://" not in content
+
+
+def test_a_template_of_an_application_without_values_is_still_readable():
+    """The file names the rules even when the application reads nothing."""
+    content = values_template([])
+
+    assert "The values the application reads" in content
+    assert "KEY=value" in content
 
 
 def test_an_environment_file_is_read_into_values(tmp_path):

@@ -680,6 +680,7 @@ record, the audit log and the arguments of a process never carry them.
 | --- | --- | --- | --- |
 | one field per value | the value the application reads | the workload reads it from the secret of the namespace | `SUPABASE_URL` |
 | Read the values from a file | a file of `KEY=value` lines | the file is read in the browser, so an operator who already has an environment file does not type the values again | `values.env` |
+| Download the template | the file to fill in | it names every value the application reads and holds no value, so it can be handed to whoever fills it in | `tour-values.env` |
 | Approver | the name of the person who accepted the change | the secret is a change of the cluster, and it waits for an approval | `cavin.otieno` |
 
 A value that is still absent is named in the panel, and the secret is
@@ -695,11 +696,31 @@ holds it, the workload reads it and the same repository with the same inputs
 generates the same artifacts. The panel says what changed, and the deployment
 runs again to pick the value up.
 
-The command line does the same:
+The command line does the same, and it writes the template of the file:
 
 ```bash
 deploy-agent secret-show --plan plan.json
+deploy-agent secret-template --plan plan.json --output values.env
 deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
+```
+
+The template holds the names of the values and no value at all:
+
+```text
+# The values the application reads before it serves.
+# They belong to the service tour in the namespace apps-tour.
+#
+# Fill in every line and hand the file back to the portal, or run:
+#   deploy-agent secret-set --plan plan.json \
+#     --values-file values.env --approver <name>
+#
+# The file holds KEY=value lines. A line that starts with a hash is
+# a comment, an empty line is ignored, and a line without a sign is
+# not a value. The values reach the cluster as a secret and nowhere
+# else.
+
+SUPABASE_URL=
+STRIPE_SECRET_KEY=
 ```
 
 #### The Findings tab

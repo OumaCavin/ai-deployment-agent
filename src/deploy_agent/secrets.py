@@ -39,6 +39,39 @@ def read_values_file(path: Path) -> dict[str, str]:
     return values
 
 
+def values_template(
+    keys: Sequence[str], service: str = "", namespace: str = ""
+) -> str:
+    """Return a file the operator fills in with the values of the application.
+
+    The template names the values the application reads and nothing else.
+    It holds no value, so it can be handed to whoever fills it in without
+    handing out a credential.
+    """
+    lines = ["# The values the application reads before it serves."]
+    if service:
+        where = "the service " + service
+        if namespace:
+            where += " in the namespace " + namespace
+        lines.append("# They belong to " + where + ".")
+    lines.extend(
+        [
+            "#",
+            "# Fill in every line and hand the file back to the portal, or run:",
+            "#   deploy-agent secret-set --plan plan.json \\",
+            "#     --values-file values.env --approver <name>",
+            "#",
+            "# The file holds KEY=value lines. A line that starts with a hash is",
+            "# a comment, an empty line is ignored, and a line without a sign is",
+            "# not a value. The values reach the cluster as a secret and nowhere",
+            "# else.",
+            "",
+        ]
+    )
+    lines.extend(f"{key}=" for key in keys)
+    return "\n".join(lines) + "\n"
+
+
 def missing_keys(keys: Sequence[str], values: Mapping[str, str]) -> list[str]:
     """Return the keys the values do not carry."""
     return [key for key in keys if not (values.get(key) or "").strip()]

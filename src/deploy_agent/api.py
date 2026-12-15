@@ -26,6 +26,7 @@ from .models import DeploymentRequest
 from .orchestrator import DeploymentAgent
 from . import prompts
 from .repositories import parse_repository_url, service_name_from_url
+from .secrets import values_template
 from .validation import check_namespace, check_service_name
 
 PORTAL_DIR = Path(__file__).resolve().parent / "portal"
@@ -433,6 +434,25 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "present": present,
             "absent": absent,
             "reachable": reachable,
+        }
+
+    @app.get("/api/plans/{plan_id}/secret/template", dependencies=guard)
+    def plan_secret_template(plan_id: str) -> dict:
+        """Return a file the operator fills in with the values.
+
+        The template names the values the application reads and holds no
+        value, so it can be downloaded and handed to whoever fills it in.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        keys = list(plan.stack.startup_values)
+        service = plan.request.service_name
+        return {
+            "plan_id": plan.id,
+            "filename": (service or "application") + "-values.env",
+            "keys": keys,
+            "content": values_template(keys, service, plan.request.namespace),
         }
 
     @app.get("/api/plans/{plan_id}/repository-change", dependencies=guard)

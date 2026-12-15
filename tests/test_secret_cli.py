@@ -8,6 +8,7 @@ output of the command, not the plan and not the log.
 from __future__ import annotations
 
 import json
+import stat
 
 from deploy_agent.cli import main
 
@@ -111,6 +112,25 @@ def test_the_command_of_a_plan_without_values(monkeypatch, tmp_path, capsys):
     output = capsys.readouterr().out
     assert exit_code == 0
     assert "reads no value" in output
+
+
+def test_the_template_is_written_for_the_operator(monkeypatch, tmp_path, capsys):
+    """The command writes a file with the names of the values."""
+    plan_path = _plan_file(monkeypatch, tmp_path)
+    output_path = tmp_path / "values.env"
+
+    exit_code = main(
+        ["secret-template", "--plan", str(plan_path), "--output", str(output_path)]
+    )
+
+    output = capsys.readouterr().out
+    content = output_path.read_text(encoding="utf-8")
+    assert exit_code == 0
+    assert "SUPABASE_URL=" in content
+    assert "STRIPE_SECRET_KEY=" in content
+    # The file will hold the values of the application.
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o600
+    assert "no value at all" in output
 
 
 def test_the_dry_run_touches_no_cluster(monkeypatch, tmp_path, capsys):
