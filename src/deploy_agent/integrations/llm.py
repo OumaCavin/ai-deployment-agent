@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from ..config import LLMSettings
+from ..config import LLM_PROVIDERS, LLMSettings
 
 
 class LLMUnavailable(RuntimeError):
@@ -59,19 +59,24 @@ class LLMClient:
     def available(self) -> bool:
         """Whether the provider can be called.
 
-        Azure OpenAI needs the deployment in the path of the request, so
-        an endpoint without one cannot be used.
+        Every provider needs what its protocol needs: Azure OpenAI needs
+        the deployment in the path of the request, Gemini needs the name
+        of the model in the path, and a model that runs on the machine of
+        the operator needs no key at all.
         """
-        if self._settings.provider not in {"anthropic", "openai", "azure"}:
+        provider = self._settings.provider
+        if provider not in LLM_PROVIDERS or provider == "disabled":
             return False
-        if not self._settings.api_key:
-            return False
-        if self._settings.provider == "azure":
+        if provider == "ollama":
+            return bool(self._settings.model)
+        if provider == "azure":
             return bool(
                 self._settings.base_url
                 and (self._settings.deployment or self._settings.model)
             )
-        return True
+        if provider == "gemini":
+            return bool(self._settings.api_key and self._settings.model)
+        return bool(self._settings.api_key)
 
     def unavailable_reason(self) -> str:
         """Return why the provider cannot answer.
@@ -80,13 +85,22 @@ class LLMClient:
         silent, switched off or misconfigured, so the reason travels
         with the record instead of an empty answer.
         """
-        if self._settings.provider not in {"anthropic", "openai", "azure"}:
+        if self._settings.provider not in LLM_PROVIDERS or (
+            self._settings.provider == "disabled"
+        ):
             return (
                 f"the provider is {self._settings.provider or 'unset'}; set"
-                " LLM_PROVIDER to azure, openai or anthropic in the environment"
-                " file"
+                " LLM_PROVIDER to one of "
+                + ", ".join(name for name in LLM_PROVIDERS if name != "disabled")
+                + " in the environment file"
             )
-        if not self._settings.api_key:
+        if self._settings.provider == "ollama":
+            if not self._settings.model:
+                return (
+                    "the name of the local model is missing; set LLM_MODEL to the"
+                    " model the machine runs"
+                )
+        elif not self._settings.api_key:
             return (
                 "no key was found; set LLM_API_KEY or AZURE_OPENAI_API_KEY in the"
                 " environment file"
@@ -120,6 +134,10 @@ class LLMClient:
             text = self._call_anthropic(system, user_message)
         elif self._settings.provider == "azure":
             text = self._call_azure(system, user_message)
+        elif self._settings.provider == "gemini":
+            text = self._call_gemini(system, user_message)
+        elif self._settings.provider == "ollama":
+            text = self._call_ollama(system, user_message)
         else:
             text = self._call_openai(system, user_message)
 
@@ -128,7 +146,13 @@ class LLMClient:
         return parse_json_object(text)
 
     def _call_anthropic(self, system: str, user_message: str) -> str:
-        url = "https://api.anthropic.com/v1/messages"
+        """Call the Messages API of Anthropic.
+
+        The key travels in the x-api-key header, the version of the API
+        travels in its own header, and the system prompt is a field of the
+        body instead of a message.
+        """
+        url = self._anthropic_endpoint()
         headers = {
             "x-api-key": self._settings.api_key,
             "anthropic-version": "2023-06-01",
@@ -150,6 +174,94 @@ class LLMClient:
             if block.get("type") == "text":
                 return block.get("text", "")
         return ""
+
+    def _anthropic_endpoint(self) -> str:
+        """Return the address of the Messages API.
+
+        The address of the provider is the default, and an endpoint that
+        is set is used as it is, so a gateway in front of the provider
+        works as well.
+        """
+        base = (self._settings.base_url or "https://api.anthropic.com").rstrip("/")
+        if base.endswith("/messages"):
+            return base
+        if base.endswith("/v1"):
+            return base + "/messages"
+        return base + "/v1/messages"
+
+    def _call_gemini(self, system: str, user_message: str) -> str:
+        """Call the generateContent API of Google Gemini.
+
+        Gemini names the model in the path of the request, the key
+        travels in the x-goog-api-key header, and the system prompt is a
+        field of the body instead of a message.
+        """
+        url = self._gemini_endpoint()
+        if not url:
+            self.last_error = "the Gemini endpoint is not configured"
+            return ""
+        headers = {
+            "x-goog-api-key": self._settings.api_key,
+            "Content-Type": "application/json",
+        }
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user_message}]}],
+            "generationConfig": {"temperature": 0},
+        }
+        response = self._client.post(url, headers=headers, json=body)
+        if response.status_code >= 400:
+            self._remember_error(response)
+            return ""
+        data = response.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return ""
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        for part in parts:
+            if part.get("text"):
+                return part.get("text", "")
+        return ""
+
+    def _gemini_endpoint(self) -> str:
+        """Return the address of the generateContent operation."""
+        model = self._settings.model
+        if not model:
+            return ""
+        base = (
+            self._settings.base_url
+            or "https://generativelanguage.googleapis.com"
+        ).rstrip("/")
+        if ":generatecontent" in base.lower():
+            return base
+        if base.endswith("/v1beta") or base.endswith("/v1"):
+            return f"{base}/models/{model}:generateContent"
+        return f"{base}/v1beta/models/{model}:generateContent"
+
+    def _call_ollama(self, system: str, user_message: str) -> str:
+        """Call the chat API of a model that runs on the machine.
+
+        A local model needs no key, so the request carries the name of the
+        model and the messages, and the answer is read from the message of
+        the reply.
+        """
+        base = (self._settings.base_url or "http://localhost:11434").rstrip("/")
+        url = f"{base}/api/chat"
+        body = {
+            "model": self._settings.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user_message},
+            ],
+            "stream": False,
+            "options": {"temperature": 0},
+        }
+        response = self._client.post(url, json=body)
+        if response.status_code >= 400:
+            self._remember_error(response)
+            return ""
+        data = response.json()
+        return (data.get("message") or {}).get("content", "")
 
     def _call_azure(self, system: str, user_message: str) -> str:
         """Call an Azure OpenAI deployment.

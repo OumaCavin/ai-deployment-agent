@@ -750,7 +750,7 @@ def _llm_detail(settings: Settings, agent: DeploymentAgent) -> str:
     if agent.llm_available:
         detail += ", ready"
     else:
-        detail += ", not usable: a key and an endpoint are required"
+        detail += ", not usable: " + agent.llm.unavailable_reason()
     return detail
 
 
@@ -767,14 +767,13 @@ def _model_check(settings: Settings, agent: DeploymentAgent) -> int:
         print("  language model   : disabled")
         print(
             "  the advisory step is off: set the endpoint and the key in the"
-            " environment file, or set LLM_PROVIDER=azure"
+            " environment file, or set LLM_PROVIDER to one of azure, openai,"
+            " anthropic, gemini or ollama"
         )
         return 1
     if not agent.llm_available:
-        print(
-            f"  language model   : {llm.provider}, not usable: a key and an"
-            " endpoint are required"
-        )
+        print(f"  language model   : {llm.provider}, not usable")
+        print(f"  {agent.llm.unavailable_reason()}")
         return 1
     print(
         f"  language model   : {llm.provider}, deployment"

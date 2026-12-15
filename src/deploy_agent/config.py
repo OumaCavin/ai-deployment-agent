@@ -151,13 +151,8 @@ def llm_settings(env: Mapping[str, str]) -> LLMSettings:
 
     provider = read_value(env, "LLM_PROVIDER", "").lower()
     if not provider:
-        if base_url and "azure" in base_url.lower():
-            provider = "azure"
-        elif api_key:
-            provider = "openai"
-        else:
-            provider = "disabled"
-    return LLMSettings(
+        provider = _detect_llm_provider(base_url, api_key)
+    settings = LLMSettings(
         provider=provider,
         api_key=api_key,
         model=model,
@@ -165,6 +160,30 @@ def llm_settings(env: Mapping[str, str]) -> LLMSettings:
         api_version=api_version,
         deployment=deployment,
     )
+    settings.validate()
+    return settings
+
+
+def _detect_llm_provider(base_url: str, api_key: str) -> str:
+    """Return the provider the endpoint describes.
+
+    Every provider speaks its own protocol, so an operator who sets only
+    the endpoint and the key gets the right one. An endpoint that names no
+    provider and a key that reads like an OpenAI key is an OpenAI
+    endpoint, and a machine with neither has the model switched off.
+    """
+    address = (base_url or "").lower()
+    if "azure" in address:
+        return "azure"
+    if "anthropic" in address:
+        return "anthropic"
+    if "generativelanguage.googleapis.com" in address or "gemini" in address:
+        return "gemini"
+    if "ollama" in address or "11434" in address:
+        return "ollama"
+    if api_key:
+        return "openai"
+    return "disabled"
 
 
 def _port_value(env: Mapping[str, str], key: str = "", default: int = 8080) -> int:
@@ -310,6 +329,12 @@ class CloudSettings:
         )
 
 
+# The language model providers the agent can call. Each one speaks its own
+# protocol, so the agent implements the request of every name in this list
+# and refuses a name it does not know.
+LLM_PROVIDERS = ("azure", "openai", "anthropic", "gemini", "ollama", "disabled")
+
+
 @dataclass(frozen=True)
 class LLMSettings:
     """Optional language-model provider used for advisory steps only."""
@@ -320,6 +345,24 @@ class LLMSettings:
     base_url: str = ""
     api_version: str = ""
     deployment: str = ""
+
+    def validate(self) -> None:
+        """Refuse a provider the agent cannot call.
+
+        Every provider speaks its own protocol, so a name the agent does
+        not implement is a configuration nobody can act on.
+        """
+        from .errors import ConfigurationError
+
+        if self.provider not in LLM_PROVIDERS:
+            raise ConfigurationError(
+                f"the language model provider is {self.provider!r}",
+                hint=(
+                    "Set LLM_PROVIDER to one of: "
+                    + ", ".join(LLM_PROVIDERS)
+                    + "."
+                ),
+            )
 
 
 @dataclass(frozen=True)

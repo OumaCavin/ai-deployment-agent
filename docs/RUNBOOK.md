@@ -1152,6 +1152,16 @@ the agent before the deployment runs, and it explains a failure after it.
 Both steps are advisory: the artifacts, the findings and the cluster are
 the ones the reviewed code produced.
 
+The provider is a choice, and every provider speaks its own protocol, so the
+agent implements the request of each one it names:
+
+| Provider | What it is | What it needs |,| --- | --- | --- |,| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |,| `openai` | OpenAI and every service that speaks its protocol | the key and the model |,| `anthropic` | Claude, through the Messages API | the key and the model |,| `gemini` | Google Gemini, through the generateContent API | the key and the model |,| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |,| `disabled` | no model at all | nothing |
+
+A provider the agent does not implement is refused when it starts, and the
+answer names the providers it knows. The provider is detected from the
+endpoint when LLM_PROVIDER is not set, so an Azure, an Anthropic, a Gemini
+or an Ollama endpoint is read as the provider of that endpoint.
+
 To use Azure OpenAI, put these four values in the environment file:
 
 ```bash
@@ -1164,8 +1174,7 @@ AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4.1
 
 The CHAT_ENDPOINT, CHAT_KEY, CHAT_DEPLOYMENT, CHAT_VERSION and CHAT_MODEL
 names are read as well, so an environment that already describes the
-resource needs no extra variables. The provider is detected from the
-endpoint when LLM_PROVIDER is not set.
+resource needs no extra variables.
 
 Check what the agent found:
 

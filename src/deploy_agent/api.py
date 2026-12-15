@@ -254,6 +254,13 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 "source_dir": repository.source_dir,
             },
             "dry_run": settings.dry_run,
+            # The advisory model is named, and never its key.
+            "model": {
+                "provider": settings.llm.provider,
+                "model": settings.llm.model,
+                "deployment": settings.llm.deployment,
+                "available": agent.llm_available,
+            },
         }
 
     @app.get("/api/prompts", dependencies=guard)

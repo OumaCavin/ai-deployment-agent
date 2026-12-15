@@ -60,6 +60,7 @@ const secretTemplateLink = document.getElementById("secret-template-link");
 const pathNote = document.getElementById("path-note");
 const themeButton = document.getElementById("theme-button");
 const promptText = document.getElementById("prompt-text");
+const modelNote = document.getElementById("model-note");
 const promptButton = document.getElementById("prompt-button");
 const promptNote = document.getElementById("prompt-note");
 const promptList = document.getElementById("prompt-list");
@@ -1464,6 +1465,22 @@ async function loadSettings() {
       changeModes.textContent =
         "the change may stay in the working copy, go to a branch of the remote" +
         " repository, or both.";
+    }
+    const model = result.model || {};
+    if (modelNote) {
+      // The model is advisory, so the panel says which one is called and
+      // whether it can be called at all.
+      if (!model.provider || model.provider === "disabled") {
+        modelNote.textContent =
+          "the advisory model is switched off, so nothing is explained and no" +
+          " step is ranked.";
+      } else {
+        modelNote.textContent =
+          "the advisory model: " +
+          model.provider +
+          (model.model ? " with " + model.model : "") +
+          (model.available ? "" : ", and it cannot be called yet");
+      }
     }
   } catch (error) {
     // The portal works without the answer: the agent refuses a target

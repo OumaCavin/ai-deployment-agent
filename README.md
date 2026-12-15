@@ -1411,6 +1411,18 @@ The prompts of the agent are reviewed code in `src/deploy_agent/prompts.py`,
 and the portal shows them in the panel of the deployment settings, so a
 developer sees how the agent is told to answer before the agent answers.
 
+The provider of the model is a choice, and every provider speaks its own
+protocol, so the agent implements the request of each one it names:
+
+| Provider | What it is | What it needs |,| --- | --- | --- |,| `azure` | Azure OpenAI, with the deployment in the path of the request | the key, the endpoint, the deployment and the api version |,| `openai` | OpenAI and every service that speaks its protocol | the key and the model |,| `anthropic` | Claude, through the Messages API | the key and the model |,| `gemini` | Google Gemini, through the generateContent API | the key and the model |,| `ollama` | a model that runs on the machine of the operator | the model; it needs no key |,| `disabled` | no model at all | nothing |
+
+The portal names the provider that is configured, and the command line
+reports whether it can be called:
+
+```bash
+deploy-agent model-check
+```
+
 ### An instruction of your own
 
 The predefined prompts never change, and a deployment may carry an
