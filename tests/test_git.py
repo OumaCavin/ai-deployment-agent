@@ -33,6 +33,35 @@ def test_a_checkout_without_a_branch_reports_nothing():
     assert git.branch_of(Path("/tmp/checkout"), runner=fake_run) == ""
 
 
+def test_the_commit_of_a_checkout_is_read_from_the_checkout():
+    """The hash and the subject say which code went out."""
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if "rev-parse" in command:
+            return subprocess.CompletedProcess(command, 0, "a1b2c3d\n", "")
+        return subprocess.CompletedProcess(command, 0, "feat(app): the login fix\n", "")
+
+    commit = git.head_commit(Path("/tmp/checkout"), runner=fake_run)
+
+    assert commit["sha"] == "a1b2c3d"
+    assert commit["subject"] == "feat(app): the login fix"
+    assert len(calls) == 2
+
+
+def test_a_folder_without_a_commit_reports_none():
+    """A folder that is not a checkout holds no commit."""
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 128, "", "not a git repository")
+
+    assert git.head_commit(Path("/tmp/folder"), runner=fake_run) == {
+        "sha": "",
+        "subject": "",
+    }
+
+
 def test_a_clone_that_names_no_branch_follows_the_remote():
     captured = {}
 

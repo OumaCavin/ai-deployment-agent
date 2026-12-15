@@ -32,6 +32,8 @@ RECORD = {
     "environment": "",
     "approver": "cavin",
     "image": "helloworld:20260101-abc123",
+    "commit_sha": "a1b2c3d",
+    "commit_subject": "feat(app): the login fix",
     "error": "",
     "created_at": "2026-01-01T00:00:00+00:00",
     "updated_at": "2026-01-01T00:00:12+00:00",
@@ -104,6 +106,25 @@ def test_the_history_is_shown_as_a_row_per_deployment(tmp_path):
     assert report["badge"] == "deployed"
     assert "approved by: cavin" in report["facts"]
     assert "address answers: http://localhost:8080" in report["facts"]
+
+
+def test_the_row_names_the_commit_that_went_out(tmp_path):
+    """A branch name does not say which code went out."""
+    output = _run(
+        tmp_path,
+        """
+        portal.renderDeployments([globalThis.record]);
+        const card = globalThis.elements["deployments-list"].children[0];
+        console.log(JSON.stringify({
+          facts: card.children[1].textContent,
+          details: card.children[3].textContent,
+        }));
+        """
+    )
+
+    report = json.loads(output)
+    assert "commit: a1b2c3d feat(app): the login fix" in report["facts"]
+    assert "commit     : a1b2c3d feat(app): the login fix" in report["details"]
 
 
 def test_a_failed_deployment_says_why(tmp_path):

@@ -412,7 +412,7 @@ class DeploymentAgent:
         never carries a credential.
         """
         request = self._with_default_branch(request, token)
-        repository_files, contents, workspace, branch = self._load_repository(
+        repository_files, contents, workspace, branch, commit = self._load_repository(
             request, token
         )
         if branch and branch != request.repository.branch:
@@ -453,6 +453,8 @@ class DeploymentAgent:
             artifacts=artifacts,
             findings=findings,
             image_tag=image_tag,
+            commit_sha=commit["sha"],
+            commit_subject=commit["subject"],
         )
         self._audit.record(
             "plan.created",
@@ -2231,7 +2233,7 @@ class DeploymentAgent:
 
     def _load_repository(
         self, request: DeploymentRequest, token: str = ""
-    ) -> tuple[list[str], dict[str, str], Path | None, str]:
+    ) -> tuple[list[str], dict[str, str], Path | None, str, dict[str, str]]:
         workspace: Path | None = None
         if request.repository.provider == "local":
             root = Path(request.repository.url)
@@ -2241,7 +2243,7 @@ class DeploymentAgent:
                 if path.is_file() and ".git" not in path.parts
             ]
             contents = self._read_contents(root, files, candidate_roots(files))
-            return files, contents, None, ""
+            return files, contents, None, "", git.head_commit(root)
 
         workspace = Path(tempfile.mkdtemp(prefix="deploy-agent-"))
         root = self.checkout_source(request, workspace / "source", token)
@@ -2256,7 +2258,8 @@ class DeploymentAgent:
             # The clone followed the default branch of the remote, so the
             # branch it landed on is the branch the plan carries.
             branch = git.branch_of(root)
-        return files, contents, workspace, branch
+        # The commit of the checkout says which code the deployment builds.
+        return files, contents, workspace, branch, git.head_commit(root)
 
     def _read_contents(
         self,
@@ -2746,6 +2749,8 @@ class DeploymentAgent:
             ),
             approver=job.approved_by,
             image=str(extra.get("image") or ""),
+            commit_sha=plan.commit_sha if plan else "",
+            commit_subject=plan.commit_subject if plan else "",
             error=error,
             created_at=job.created_at,
             updated_at=job.updated_at,

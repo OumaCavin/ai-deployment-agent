@@ -1891,6 +1891,9 @@ def _dispatch(
                 print(f"    environment : {record.environment}")
             if record.branch:
                 print(f"    branch      : {record.branch}")
+            if record.commit_sha:
+                subject = record.commit_subject or ""
+                print(f"    commit      : {record.commit_sha} {subject}".rstrip())
             if record.approver:
                 print(f"    approver    : {record.approver}")
             print(f"    duration    : {record.duration_seconds:.1f}s")

@@ -156,6 +156,32 @@ def branch_of(destination: Path, runner: Runner | None = None) -> str:
     return branch
 
 
+def head_commit(destination: Path, runner: Runner | None = None) -> dict[str, str]:
+    """Return the commit a checkout holds.
+
+    A branch name alone does not say which code went out, so the short
+    hash and the subject of the commit are read from the checkout. A folder
+    that is not a checkout holds no commit, and the answer is empty then.
+    """
+    runner = runner or subprocess.run
+    result = runner(
+        ["git", "-C", str(destination), "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    sha = (result.stdout or "").strip()
+    if not sha:
+        return {"sha": "", "subject": ""}
+    subject = runner(
+        ["git", "-C", str(destination), "log", "-1", "--pretty=%s"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {"sha": sha, "subject": (subject.stdout or "").strip()}
+
+
 def remote_url(destination: Path, name: str = "origin", runner: Runner | None = None) -> str:
     """Return the address of a remote of a checkout.
 

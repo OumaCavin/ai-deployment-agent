@@ -437,6 +437,12 @@ function describeDeployment(record) {
   if (record.image) {
     lines.push("image      : " + record.image);
   }
+  if (record.commit_sha) {
+    lines.push(
+      "commit     : " + record.commit_sha +
+        (record.commit_subject ? " " + record.commit_subject : "")
+    );
+  }
   lines.push("created    : " + record.created_at);
   lines.push("updated    : " + record.updated_at);
   if ((record.events || []).length) {
@@ -481,6 +487,12 @@ function deploymentCard(record) {
   }
   if (record.branch) {
     lines.push("branch: " + record.branch);
+  }
+  if (record.commit_sha) {
+    lines.push(
+      "commit: " + record.commit_sha +
+        (record.commit_subject ? " " + record.commit_subject : "")
+    );
   }
   if (record.approver) {
     lines.push("approved by: " + record.approver);

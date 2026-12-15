@@ -894,8 +894,10 @@ content, and a panel appears when the thing it depends on exists, so the
 reader never meets an empty box.
 
 **Deployments** holds the history of the agent. Every deployment is a row:
-the service, the state, the branch, the approver, the duration and the
-address with the answer of the probe. A row opens into the build, the
+the service, the state, the branch, the commit, the approver, the duration
+and the address with the answer of the probe. The commit is the hash and the
+subject of the commit the agent deployed, so the row says which code went
+out and not only which branch it came from. A row opens into the build, the
 events of the cluster and the findings, and **Deploy again** puts the
 inputs of that deployment back in the form. The filters narrow the history
 to one service, one path or one state. The **Issues** tab of the same

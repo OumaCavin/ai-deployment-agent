@@ -65,6 +65,22 @@ def test_the_ledger_keeps_the_newest_state_of_a_deployment(tmp_path):
     assert entries[0].status == "deployed"
 
 
+def test_the_history_keeps_the_commit_of_the_deployment(tmp_path):
+    """The row says which code went out."""
+    ledger = DeploymentLedger(tmp_path / "deployments.jsonl")
+    ledger.record(
+        _record(
+            commit_sha="a1b2c3d",
+            commit_subject="feat(app): the login fix",
+        )
+    )
+
+    entry = ledger.list()[0]
+
+    assert entry.commit_sha == "a1b2c3d"
+    assert entry.commit_subject == "feat(app): the login fix"
+
+
 def test_the_ledger_survives_a_restart(tmp_path):
     """The history is on disk, so another process reads it."""
     path = tmp_path / "deployments.jsonl"

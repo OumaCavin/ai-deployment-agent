@@ -191,6 +191,10 @@ class DeploymentPlan(BaseModel):
     # artifacts can be rendered again without changing the image that was
     # pushed.
     image_tag: str = ""
+    # The commit the plan was built from. A branch name does not say which
+    # code went out, so the hash and the subject of the commit are kept.
+    commit_sha: str = ""
+    commit_subject: str = ""
 
 
 class Finding(BaseModel):
@@ -293,6 +297,8 @@ class DeploymentRecord(BaseModel):
     environment: str = ""
     approver: str = ""
     image: str = ""
+    commit_sha: str = ""
+    commit_subject: str = ""
     error: str = ""
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)

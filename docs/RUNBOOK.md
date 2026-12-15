@@ -906,7 +906,13 @@ The file is `state/deployments.jsonl` next to the command, and
 same file, so the page and the command line tell the same story.
 
 A deployment that failed keeps its reason, and a deployment that succeeded
-keeps the address with the answer of the probe. The findings of the
+keeps the address with the answer of the probe. Every row also keeps the
+commit the agent deployed: the short hash and the subject of the commit of
+the checkout, read when the source is read. A branch name does not say
+which code went out, so the commit says it. A source that is a folder
+without a checkout holds no commit, and the row carries none.
+
+The findings of the
 deployments of a service are grouped, and a finding that repeats is a
 problem of the service rather than of one run.
 
