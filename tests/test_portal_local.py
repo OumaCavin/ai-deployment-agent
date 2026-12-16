@@ -50,6 +50,15 @@ class FakeCluster:
         context="",
     ):
         return 4321, ""
+    def secret_keys(self, namespace, name):
+        # The cluster cannot be read, so the agent stays silent about the
+        # values the workload did not receive.
+        return None
+
+    def secret_sync_times(self, namespace, selector=None):
+        # The driver says nothing, so the agent has no time to report.
+        return []
+
     def pod_states(self, namespace, selector=None):
         return []
 

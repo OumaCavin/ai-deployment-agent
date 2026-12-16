@@ -1259,6 +1259,42 @@ names the identity it reads the vault with. The values that do not come
 from the vault keep their own secret, and the panel of the values asks for
 those alone.
 
+The agent does not install the driver, so the plan checks it and says what
+it found:
+
+```text
+the cluster carries the Key Vault CSI driver, so the values of the vault
+are synced into the namespace
+```
+
+or, when the cluster carries no SecretProviderClass:
+
+```text
+the cluster carries no SecretProviderClass, so the Key Vault CSI driver is
+missing and the values of the vault will not arrive
+```
+
+The observation reads the secrets of the namespace and names every value
+the workload did not receive. A value of the operator that the secret does
+not carry is named as missing, and a value of the vault that the driver did
+not sync is named with the secret and the version of the vault it came
+from. The evidence carries the time of the last sync of the driver, so a
+reader sees whether the vault was read at all.
+
+Rotation has two owners. A value of the operator is rotated by running the
+secret command again:
+
+```bash
+deploy-agent secret-set --plan plan.json --values-file values.env --approver cavin.otieno
+```
+
+The secret is rendered and applied, so a secret that is already there is
+updated and never refused, and the workload is restarted by the same
+approved change. A value of the vault is refreshed by the driver, which
+polls the vault on the schedule of its installation; the agent reads the
+time of the last sync out of the status of the pod and never schedules a
+rotation of its own.
+
 The reference belongs to the cloud path. The local and machine paths carry
 no driver, so a reference there is refused while the plan is written:
 
@@ -1895,6 +1931,8 @@ The command exits with a non-zero code when a check fails.
 | The result of the deployment says that the deployment failed, with the reason in one line | the agent met a failure it did not expect | read the reason, fix what it names and run the deployment again; the attempt stays in the history with the same reason, and the full detail is in the log of the portal |
 | The plan was refused and the reason is under the form | the agent could not read the repository, or the configuration is missing | read **What to do** in the card: it names the address, the branch or the credential to fix, and the raw output is behind **The detail** |
 | The workload starts without the value that comes from the vault | the cluster carries no Key Vault CSI driver, or the workload has no identity to read the vault with | install the driver on the cluster and give the namespace a workload identity; the plan names the identity of every reference |
+| The observation names a value of the vault that the driver did not sync | the secret does not exist in the vault, or the version of it does not, or the identity of the namespace may not read it | read the secret of the vault and the version of the reference, and the permission of the identity of the namespace |
+| The observation names a value the secret of the operator does not carry | the secret was never created, or it was created before the value was declared | run the secret command again with the value in the file of the values |
 | The terminal shows a stack trace and the portal shows nothing | the failure happened before the portal could answer | the failure is in the log of the portal, and the package of it is under the form that asked for the plan |
 | The fields of the values stay empty although a file was chosen | the file holds no line of the form `KEY=value` | open the file: a line holds the name of a value, a sign and the value, and a line that starts with a hash is a comment |
 | `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |

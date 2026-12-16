@@ -29,6 +29,10 @@ class FakeCluster:
     def secret_keys(self, namespace, name):
         return []
 
+    def secret_sync_times(self, namespace, selector=None):
+        # The driver says nothing, so the agent has no time to report.
+        return []
+
     def run_admin(self, args, namespace=None):
         self.executed.append(list(args))
         return "ok"

@@ -49,6 +49,17 @@ class FakeKubernetes:
         context="",
     ):
         return 4321, ""
+    def probe(self, args, context: str = "", namespace: str | None = None):
+        return 0, ""
+
+    def secret_keys(self, namespace, name):
+        # The cluster cannot be read, so the agent stays silent about the
+        # values the workload did not receive.
+        return None
+
+    def secret_sync_times(self, namespace, selector=None):
+        return []
+
     def pod_states(self, namespace, selector=None):
         return list(self.states)
 

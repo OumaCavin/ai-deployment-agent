@@ -188,6 +188,22 @@ class KubernetesClient:
             )
         return states
 
+    def secret_sync_times(self, namespace: str, selector: str | None = None) -> list[str]:
+        """Return when the driver synced the secrets of the pods.
+
+        The driver writes the time of its last sync into the status of the
+        pod it serves, so a reader sees when the values of the vault were
+        fetched. Nothing is returned when the driver says nothing.
+        """
+        stamps: list[str] = []
+        for pod in self.get_pods(namespace, selector):
+            status = pod.get("status", {}) or {}
+            provider = status.get("secretProviderClassPodStatus") or {}
+            stamp = provider.get("lastUpdatedRotationTime")
+            if stamp:
+                stamps.append(str(stamp))
+        return stamps
+
     def logs(self, namespace: str, pod: str, previous: bool = False, tail: int = 200) -> str:
         """Read container logs, optionally from the previous crashed instance."""
         args = ["logs", pod, f"--tail={tail}"]

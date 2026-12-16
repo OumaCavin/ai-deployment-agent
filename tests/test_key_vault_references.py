@@ -19,6 +19,7 @@ from deploy_agent.config import Settings
 from deploy_agent.deployments import DeploymentLedger
 from deploy_agent.errors import ConfigurationError
 from deploy_agent.models import (
+    DeploymentJob,
     DeploymentRequest,
     KeyVaultReference,
     RepositoryRef,
@@ -29,11 +30,11 @@ from deploy_agent.security import AuditLog
 from conftest import FakeKubernetes
 
 
-def _agent(tmp_path) -> DeploymentAgent:
+def _agent(tmp_path, kube=None) -> DeploymentAgent:
     settings = Settings.from_env()
     return DeploymentAgent(
         settings,
-        kube=FakeKubernetes(),
+        kube=kube or FakeKubernetes(),
         audit=AuditLog(path=tmp_path / "audit" / "agent.log"),
         ledger=DeploymentLedger(str(tmp_path / "state" / "deployments.jsonl")),
     )
@@ -332,3 +333,69 @@ def test_the_form_sends_the_references_of_the_vault(tmp_path):
     assert references[0]["secret_name"] == "stripe-secret"
     assert references[0]["version"] == "abc123"
     assert "1 vault reference" in report["plan"]
+
+
+def test_the_plan_says_that_the_cluster_carries_the_driver(tmp_path, tour_app):
+    """The driver is not the agent's to install, so the plan checks it."""
+    agent = _agent(tmp_path)
+
+    plan = agent.plan(_request(tour_app))
+
+    assert any(
+        "the cluster carries the Key Vault CSI driver" in finding
+        for finding in plan.findings
+    )
+
+
+def test_the_plan_says_that_the_driver_is_missing(tmp_path, tour_app):
+    """A cluster without the driver never syncs the values of the vault."""
+    cluster = FakeKubernetes()
+    cluster.probe = lambda args, context="", namespace=None: (1, "not found")
+    agent = _agent(tmp_path, cluster)
+
+    plan = agent.plan(_request(tour_app))
+
+    assert any(
+        "the cluster carries no SecretProviderClass" in finding
+        for finding in plan.findings
+    )
+
+
+def test_the_observation_names_the_value_the_driver_did_not_sync(tmp_path, tour_app):
+    """A value the vault never delivered is named by the observation."""
+    agent = _agent(tmp_path)
+    plan = agent.plan(_request(tour_app))
+    agent.register_plan(plan)
+    cluster = FakeKubernetes(secret_keys={"tour-values": ["SUPABASE_URL"]})
+    agent = _agent(tmp_path, cluster)
+    agent.register_plan(plan)
+    job = DeploymentJob(id="job1", plan_id=plan.id, status="deployed")
+
+    result = agent.observe(job)
+
+    signatures = [finding.signature for finding in result.findings]
+    assert "vault_value_missing" in signatures
+    finding = next(
+        item for item in result.findings if item.signature == "vault_value_missing"
+    )
+    assert "STRIPE_SECRET_KEY" in finding.summary
+    assert "stripe-secret" in finding.summary
+
+
+def test_the_observation_names_the_value_the_secret_does_not_carry(tmp_path, tour_app):
+    """A value of the operator that the secret does not carry is named."""
+    agent = _agent(tmp_path)
+    plan = agent.plan(_request(tour_app))
+    agent.register_plan(plan)
+    cluster = FakeKubernetes(secret_keys={"tour-values": []})
+    agent = _agent(tmp_path, cluster)
+    agent.register_plan(plan)
+    job = DeploymentJob(id="job1", plan_id=plan.id, status="deployed")
+
+    result = agent.observe(job)
+
+    findings = [
+        item for item in result.findings if item.signature == "missing_secret_value"
+    ]
+    assert findings, "the value the secret does not carry was not named"
+    assert "SUPABASE_URL" in findings[0].summary

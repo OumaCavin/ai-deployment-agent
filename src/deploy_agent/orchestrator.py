@@ -44,6 +44,7 @@ from .ngrok import public_url
 from .generators import (
     NGINX_CONFIG,
     PLATFORM_FILES,
+    key_vault_secret_name,
     render_dockerfile,
     render_dockerignore,
     render_manifests,
@@ -446,6 +447,7 @@ class DeploymentAgent:
         )
         findings = self._validate(artifacts, request, stack)
         findings.extend(self._context_findings(repository_files))
+        findings.extend(self._key_vault_findings(request))
 
         plan = DeploymentPlan(
             id=plan_id,
@@ -470,6 +472,144 @@ class DeploymentAgent:
         )
         self._cleanup(workspace)
         return plan
+
+    def _secret_findings(self, plan: DeploymentPlan, selector: str) -> list[Finding]:
+        """Name the values the workload did not receive.
+
+        A value of the operator belongs to the secret of the namespace, and
+        a secret that does not carry it means the secret was never created
+        or never updated. A value that lives in Azure Key Vault is synced by
+        the driver, and a secret that does not carry it means the driver
+        could not read the vault, or the secret does not exist there. The
+        agent names the value either way, so the reader knows what to fix.
+        """
+        findings: list[Finding] = []
+        namespace = plan.request.namespace
+        service = plan.request.service_name
+        referenced = {
+            reference.name: reference for reference in plan.key_vault_references
+        }
+        synced = self._kube.secret_sync_times(namespace, selector)
+
+        plain = [key for key in plan.stack.startup_values if key not in referenced]
+        if plain:
+            secret = startup_secret_name(service)
+            keys = self._kube.secret_keys(namespace, secret)
+            if keys is not None:
+                missing = [key for key in plain if key not in keys]
+                if missing:
+                    findings.append(
+                        Finding(
+                            id=finding_id("missing_secret_value", ", ".join(missing)),
+                            signature="missing_secret_value",
+                            severity="error",
+                            summary=(
+                                "The secret of the namespace does not carry "
+                                + ", ".join(missing)
+                                + ", so the workload starts without it. The secret is"
+                                " created by the operator, and running the secret"
+                                " command again updates it."
+                            ),
+                            evidence=[
+                                f"the secret {secret} holds: "
+                                + (", ".join(keys) or "nothing")
+                            ],
+                            proposed_actions=[],
+                            status="open",
+                            fix_scope="cluster",
+                        )
+                    )
+
+        for reference in plan.key_vault_references:
+            alias = reference.alias()
+            secret = key_vault_secret_name(service, alias)
+            keys = self._kube.secret_keys(namespace, secret)
+            if keys is None:
+                findings.append(
+                    Finding(
+                        id=finding_id("vault_secret_unreadable", reference.name),
+                        signature="vault_secret_unreadable",
+                        severity="warning",
+                        summary=(
+                            "The secret the driver syncs for "
+                            + reference.name
+                            + " could not be read, so the value that lives in Azure"
+                            " Key Vault is not known. The driver reads the vault as"
+                            " the workload, so the identity of the namespace and the"
+                            " permission of the vault are what to check."
+                        ),
+                        evidence=[f"the secret {secret} of the namespace"],
+                        proposed_actions=[],
+                        status="open",
+                        fix_scope="cluster",
+                    )
+                )
+                continue
+            if alias not in keys:
+                findings.append(
+                    Finding(
+                        id=finding_id("vault_value_missing", reference.name),
+                        signature="vault_value_missing",
+                        severity="error",
+                        summary=(
+                            "The driver did not sync "
+                            + reference.name
+                            + " into the namespace, so the workload starts without"
+                            " it. The secret "
+                            + reference.secret_name
+                            + " in the vault "
+                            + reference.vault_name()
+                            + " was not read, or the version of it does not exist."
+                        ),
+                        evidence=[
+                            f"the secret {secret} holds: "
+                            + (", ".join(keys) or "nothing")
+                        ]
+                        + [f"the driver synced at {stamp}" for stamp in synced],
+                        proposed_actions=[],
+                        status="open",
+                        fix_scope="cluster",
+                    )
+                )
+        return findings
+
+    def _key_vault_findings(self, request: DeploymentRequest) -> list[str]:
+        """Say whether the cluster can sync the references of the vault.
+
+        The driver is not the agent's to install, so the agent checks it
+        and reports what it finds. A cluster it cannot reach leaves the
+        question open, and the plan says so.
+        """
+        if not request.key_vault_references:
+            return []
+        findings: list[str] = []
+        try:
+            bound = self.bound_to(
+                context=request.context, kubeconfig=request.kubeconfig
+            )
+        except RuntimeError:
+            findings.append(
+                "the cluster of the path could not be reached, so the Key Vault"
+                " CSI driver could not be checked; without the driver the"
+                " values of the vault never reach the namespace"
+            )
+            return findings
+        context = bound.kubernetes.current_context()
+        code, _ = bound.kubernetes.probe(
+            ["get", "crd", "secretprovidersclasses.secrets-store.csi.x-k8s.io"],
+            context=context,
+        )
+        if code != 0:
+            findings.append(
+                "the cluster carries no SecretProviderClass, so the Key Vault CSI"
+                " driver is missing and the values of the vault will not arrive"
+            )
+        else:
+            findings.append(
+                "the cluster carries the Key Vault CSI driver, so the values of"
+                " the vault are synced into the namespace"
+            )
+        return findings
 
     def _check_key_vault_references(self, request: DeploymentRequest) -> None:
         """Refuse a reference that the path of the plan cannot honour.
@@ -1948,6 +2088,7 @@ class DeploymentAgent:
         findings = classify(states, events, logs)
         for finding in findings:
             finding.evidence.extend(extract_error_lines(logs))
+        findings.extend(self._secret_findings(plan, selector))
 
         sections = self._code_sections(plan, logs, token)
         if sections:

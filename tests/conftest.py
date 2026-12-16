@@ -55,13 +55,41 @@ class FakeKubernetes:
     """Returns canned cluster signals."""
 
     def __init__(
-        self, states=None, event_messages=None, log_lines=None, host="app.example.com"
+        self,
+        states=None,
+        event_messages=None,
+        log_lines=None,
+        host="app.example.com",
+        secret_keys=None,
+        sync_times=None,
     ) -> None:
         self.states = states if states is not None else []
         self.event_messages = event_messages if event_messages is not None else []
         self.log_lines = log_lines if log_lines is not None else []
         self.host = host
         self.executed: list[list[str]] = []
+        # The names of the keys a secret holds, per secret. None means
+        # the cluster cannot be read, and the agent stays silent.
+        self.keys = secret_keys
+        # The times the driver synced the secrets of the pods.
+        self.sync_times = sync_times if sync_times is not None else []
+
+    def probe(self, args, context: str = "", namespace: str | None = None):
+        return 0, ""
+
+    def contexts(self):
+        return ["kind-deploy-agent"]
+
+    def current_context(self) -> str:
+        return "kind-deploy-agent"
+
+    def secret_keys(self, namespace, name):
+        if self.keys is None:
+            return None
+        return list(self.keys.get(name, []))
+
+    def secret_sync_times(self, namespace, selector=None):
+        return list(self.sync_times)
 
     def pod_states(self, namespace, selector=None):
         return list(self.states)

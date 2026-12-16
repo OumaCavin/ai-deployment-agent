@@ -1206,6 +1206,21 @@ no driver, so a reference there is refused while the plan is written. The
 cluster needs the Key Vault CSI driver and a workload identity, and the
 plan says so when the identity of a reference is not named.
 
+The plan checks the driver, because the agent does not install it: the
+plan says that the cluster carries it, or that it carries no
+SecretProviderClass and the values of the vault will not arrive. The
+observation reads the secrets of the namespace, and it names every value
+the workload did not receive: a value of the operator that the secret does
+not carry, and a value of the vault that the driver did not sync.
+
+Rotation has two owners. A value of the operator is rotated by running the
+secret command again: the secret is rendered and applied, so it is updated
+and never refused, and the workload is restarted by the same approved
+change. A value of the vault is refreshed by the driver, which polls the
+vault on the schedule of its installation; the agent reads the time of the
+last sync out of the status of the pod and reports it, and it never
+schedules a rotation of its own.
+
 ## The recommended next step
 
 When a plan or a deployment carries an open finding, the agent builds the
