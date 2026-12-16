@@ -64,6 +64,7 @@ def check_content(root: Path) -> list[str]:
 # it, and it would travel to GitHub with the next push.
 CREDENTIAL_VARIABLES = (
     "AZURE_DEVOPS_PAT",
+    "AZURE_CLIENT_SECRET",
     "BITBUCKET_APP_PASSWORD",
     "AZURE_CONTAINER_REGISTRY_PASSWORD",
     "LLM_API_KEY",

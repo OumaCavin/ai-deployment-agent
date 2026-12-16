@@ -19,6 +19,10 @@ const state = {
   // The request of the plan of the page, so the header of the
   // deployment names it.
   planRequest: null,
+  // The Azure identity of the workload, when it has been prepared.
+  identity: null,
+  // The values of the plan that live in Azure Key Vault.
+  references: [],
   // The findings the plan of the page carries.
   planFindings: 0,
   // The tab that is open in each group of tabs.
@@ -61,6 +65,10 @@ const addValueButton = document.getElementById("secret-add-button");
 const secretNote = document.getElementById("secret-note");
 const secretTemplateButton = document.getElementById("secret-template-button");
 const secretTemplateLink = document.getElementById("secret-template-link");
+const identityBox = document.getElementById("identity-box");
+const identityApprover = document.getElementById("identity-approver");
+const identityButton = document.getElementById("identity-button");
+const identityNote = document.getElementById("identity-note");
 const pathNote = document.getElementById("path-note");
 const themeButton = document.getElementById("theme-button");
 const promptText = document.getElementById("prompt-text");
@@ -1418,6 +1426,9 @@ function planCard(plan) {
       decision: "info",
     });
   }
+  if (state.identity || plan.workload_identity) {
+    decisions.push({ text: "the identity is ready", decision: "ok" });
+  }
   decisions.push({
     text: findings.length ? findings.length + " findings" : "no finding",
     decision: findings.length ? "warn" : "ok",
@@ -1858,6 +1869,42 @@ function secretRow(key, readonly) {
   return label;
 }
 
+function showIdentity() {
+  // The identity exists to read the vault, so the panel appears when the
+  // plan names a value that lives in it, and not before.
+  const references = state.references || [];
+  if (!identityBox) {
+    return;
+  }
+  identityBox.hidden = references.length === 0;
+  if (!references.length) {
+    identityNote.textContent = "";
+    return;
+  }
+  identityButton.disabled = false;
+  const identity = state.identity;
+  if (identity) {
+    identityNote.textContent =
+      "the identity " +
+      identity.identity_name +
+      " reads the vault, and the service account " +
+      identity.service_account +
+      " runs as it. The manifests were rendered again: publish the" +
+      " artifacts and deploy, so the pod runs as that service account.";
+    identityButton.textContent = "Create the Azure identity again";
+    return;
+  }
+  identityButton.textContent = "Create the Azure identity";
+  const count = references.length;
+  identityNote.textContent =
+    (count === 1
+      ? "the plan names 1 value that lives in the vault."
+      : "the plan names " + count + " values that live in the vault.") +
+    " The identity is what lets the cluster read" +
+    (count === 1 ? " it" : " them") +
+    ", and it is created once and can be created again.";
+}
+
 function renderSecretFields(result) {
   // The panel is redrawn when the agent reads the values again, and the
   // values the operator wrote stay in the fields: a recommendation must
@@ -1865,10 +1912,12 @@ function renderSecretFields(result) {
   const written = collectValues();
   secretFields.textContent = "";
   const required = result.required || [];
+  const referenced = result.referenced || [];
   if (!required.length) {
     secretButton.disabled = true;
-    secretNote.textContent =
-      "the application reads no value, so it needs no secret.";
+    secretNote.textContent = referenced.length
+      ? "the application reads no value of its own: the values it reads live in Azure Key Vault and the cluster syncs them."
+      : "the application reads no value, so it needs no secret.";
     return;
   }
   secretButton.disabled = false;
@@ -1881,7 +1930,6 @@ function renderSecretFields(result) {
     secretFields.appendChild(row);
   });
   const absent = result.absent || [];
-  const referenced = result.referenced || [];
   const inVault = referenced.length
     ? " These values live in Azure Key Vault and the cluster syncs them: " +
       referenced.join(", ") +
@@ -1924,7 +1972,10 @@ async function loadSecret(keys) {
     renderSecretFields(result);
     // The values are a view of the deployment, and they appear when the
     // application reads one.
-    markReady("work-view-values", ((result.required || []).length) > 0);
+    markReady(
+      "work-view-values",
+      ((result.required || []).length) > 0 || ((result.referenced || []).length) > 0
+    );
     selectTab("work", state.tabs.work);
   } catch (error) {
     secretNote.textContent =
@@ -2298,6 +2349,9 @@ planForm.addEventListener("submit", async (event) => {
     executeButton.textContent = label.button;
     deployNote.textContent = label.note;
     renderPlan(planOutput, plan);
+    state.identity = plan.workload_identity || null;
+    state.references = plan.key_vault_references || [];
+    showIdentity();
     // A plan that was built leaves no failure behind.
     planError.textContent = "";
     // The deployment of the page appears with its plan, and the tabs
@@ -2465,6 +2519,42 @@ secretForm.addEventListener("submit", async (event) => {
     secretNote.textContent = "the secret was not created: " + error.message;
   } finally {
     secretButton.disabled = false;
+  }
+});
+
+identityButton.addEventListener("click", async () => {
+  if (!state.planId) {
+    identityNote.textContent = "generate a plan first";
+    return;
+  }
+  const approver = identityApprover.value.trim();
+  if (!approver) {
+    identityNote.textContent =
+      "the approver name is required: it names the person who approved the change";
+    return;
+  }
+  identityButton.disabled = true;
+  identityNote.textContent = "The identity is being created...";
+  try {
+    const result = await post("/api/plans/" + state.planId + "/azure-identity", {
+      approver: approver,
+    });
+    state.identity = {
+      identity_name: result.identity_name,
+      client_id: result.client_id,
+      service_account: result.service_account,
+      namespace: result.namespace,
+      subject: result.subject,
+      issuer: result.issuer,
+      vaults: result.vaults || [],
+    };
+    identityButton.disabled = false;
+    showIdentity();
+  } catch (error) {
+    // The failure is shown where the identity would have been, so the
+    // reader finds it without looking for it.
+    identityButton.disabled = false;
+    showFailure(identityNote, error, "The Azure identity was not created");
   }
 });
 

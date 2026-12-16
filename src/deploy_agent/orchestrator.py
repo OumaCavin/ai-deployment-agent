@@ -52,6 +52,7 @@ from .generators import (
     render_pipeline,
     render_vm_compose,
     render_vm_script,
+    service_account_name,
     startup_secret_name,
 )
 from .deployments import DeploymentLedger
@@ -68,6 +69,7 @@ from .integrations import (
     KubernetesClient,
     LLMClient,
 )
+from .integrations.azure_identity import AzureIdentityClient, AzureIdentityError
 from .integrations import git
 from .integrations.kubernetes import KubernetesError
 from .live import wait_for_url
@@ -96,6 +98,7 @@ from .models import (
     Finding,
     RemediationAction,
     Suggestion,
+    WorkloadIdentity,
     utc_now,
 )
 from .secrets import (
@@ -271,6 +274,7 @@ class DeploymentAgent:
         llm: LLMClient | None = None,
         audit: AuditLog | None = None,
         ledger: DeploymentLedger | None = None,
+        identity: AzureIdentityClient | None = None,
     ) -> None:
         self._settings = settings
         self._ado = ado or (
@@ -283,6 +287,11 @@ class DeploymentAgent:
         self._llm = llm or LLMClient(settings.llm)
         self._audit = audit or AuditLog(path=Path("audit/agent.log"))
         self._ledger = ledger or DeploymentLedger(settings.deployment_ledger)
+        self._identity = identity or (
+            AzureIdentityClient(settings.azure_identity)
+            if settings.azure_identity
+            else None
+        )
         self._jobs: dict[str, DeploymentJob] = {}
         self._plans: dict[str, DeploymentPlan] = {}
 
@@ -331,6 +340,11 @@ class DeploymentAgent:
         """Whether Azure DevOps credentials are available."""
         return self._ado is not None
 
+    @property
+    def azure_identity_configured(self) -> bool:
+        """Whether the credential of Azure Resource Manager is available."""
+        return self._identity is not None
+
     def bound_to_machine(self, machine: VMSettings) -> "DeploymentAgent":
         """Return an agent that deploys to the given machine.
 
@@ -345,6 +359,7 @@ class DeploymentAgent:
             llm=self._llm,
             audit=self._audit,
             ledger=self._ledger,
+            identity=self._identity,
         )
 
     def bound_to(self, context: str = "", kubeconfig: str = "") -> "DeploymentAgent":
@@ -370,6 +385,7 @@ class DeploymentAgent:
             llm=self._llm,
             audit=self._audit,
             ledger=self._ledger,
+            identity=self._identity,
         )
 
 
@@ -800,6 +816,228 @@ class DeploymentAgent:
             service=request.service_name,
         )
         return declared
+
+    # -- the identity of the workload --------------------------------------
+
+    def identity_preview(self, plan: DeploymentPlan) -> dict[str, Any]:
+        """Say what the identity of the workload would be, without creating it.
+
+        A dry run names the objects and touches nothing. The names come
+        from the plan, so the reader sees the names the step would use.
+        """
+        references = list(
+            plan.key_vault_references or plan.request.key_vault_references
+        )
+        service = plan.request.service_name
+        namespace = plan.request.namespace
+        identity_name = f"{service}-identity"
+        resource_group = ""
+        cluster_name = ""
+        if self._identity is not None:
+            settings = self._identity.settings
+            identity_name = settings.identity_name.strip() or identity_name
+            resource_group = settings.resource_group
+            cluster_name = settings.cluster_name
+        account = service_account_name(service)
+        return {
+            "identity_name": identity_name,
+            "service_account": account,
+            "namespace": namespace,
+            "subject": f"system:serviceaccount:{namespace}:{account}",
+            "resource_group": resource_group,
+            "cluster_name": cluster_name,
+            "vaults": list(
+                dict.fromkeys(reference.vault_name() for reference in references)
+            ),
+            "references": [reference.name for reference in references],
+            "configured": self._identity is not None,
+        }
+
+    def prepare_workload_identity(
+        self, plan: DeploymentPlan, approver: str
+    ) -> dict[str, Any]:
+        """Create the Azure identity the workload reads the vault with.
+
+        Three objects are written: the managed identity, the federated
+        credential that makes the identity trust the cluster, and the
+        role that lets the identity read the vault. Every one of them is
+        written with a call that creates or reads, so the step can run
+        again without changing what is already there.
+
+        The step is not part of the deployment. It waits for its own
+        approval, and the plan it changes is rendered again, so the
+        manifests name the identity the pod runs as.
+        """
+        if not (approver or "").strip():
+            raise PermissionError(
+                "the Azure identity needs the name of the person who approved it"
+            )
+        if plan.request.target != "cloud":
+            raise ConfigurationError(
+                "the Azure identity belongs to the cloud path: the Key Vault CSI"
+                " driver of the cluster syncs the values with it",
+                hint=(
+                    "Build the plan with --target cloud, or supply the value in"
+                    " the panel of the values instead."
+                ),
+            )
+        references = list(
+            plan.key_vault_references or plan.request.key_vault_references
+        )
+        if not references:
+            raise ValueError(
+                "the plan names no value that lives in Azure Key Vault, so it needs"
+                " no identity to read one"
+            )
+        if self._identity is None:
+            raise ConfigurationError(
+                "the credential of Azure Resource Manager is not configured",
+                hint=(
+                    "Set AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,"
+                    " AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP and"
+                    " AZURE_CLUSTER_NAME in the environment file next to the"
+                    " command, and run 'deploy-agent doctor' to see what the agent"
+                    " found."
+                ),
+            )
+        settings = self._identity.settings
+
+        preview = self.identity_preview(plan)
+        identity_name = preview["identity_name"]
+        namespace = plan.request.namespace
+        account = preview["service_account"]
+        subject = preview["subject"]
+
+        # The cluster signs the token of a pod only when its issuer is on,
+        # and an identity that trusts a cluster that signs nothing is of
+        # no use, so the issuer is read before the identity is written.
+        issuer = self._identity.oidc_issuer()
+        location = self._identity.cluster_location()
+        identity = self._identity.ensure_managed_identity(identity_name, location)
+        properties = identity.get("properties") or {}
+        client_id = str(properties.get("clientId") or "")
+        principal_id = str(properties.get("principalId") or "")
+        resource_id = str(identity.get("id") or "")
+        if not client_id or not principal_id:
+            raise AzureIdentityError(
+                "the identity was written, but Azure named no client id and no"
+                " principal for it, so the role cannot be given to it"
+            )
+        credential_name = f"{identity_name}-{namespace}"
+        self._identity.ensure_federated_credential(
+            resource_id, credential_name, issuer, subject
+        )
+
+        vaults: list[str] = []
+        for reference in references:
+            vault_name = reference.vault_name()
+            if vault_name in vaults:
+                continue
+            # The role is given on the vault and on nothing else, so the
+            # identity reads the secrets of that vault and no other
+            # resource of the subscription.
+            scope = self._identity.vault_resource_id(vault_name)
+            self._identity.ensure_role_assignment(principal_id, scope)
+            vaults.append(vault_name)
+
+        # A reference names a value the application reads, so the
+        # workload reads it. A value the detector did not see is added to
+        # the values of the plan, and the evidence of the plan says so.
+        named = [reference.name for reference in references]
+        missing = [name for name in named if name not in plan.stack.startup_values]
+        stack = plan.stack
+        if missing:
+            stack = plan.stack.model_copy(
+                update={
+                    "startup_values": sorted(
+                        set(plan.stack.startup_values) | set(missing)
+                    )
+                }
+            )
+            evidence = [
+                line
+                for line in stack.evidence
+                if not line.startswith("the values that live in Azure Key Vault:")
+            ]
+            evidence.append(
+                "the values that live in Azure Key Vault: " + ", ".join(missing)
+            )
+            stack = stack.model_copy(update={"evidence": evidence})
+
+        # The findings of the plan are read again, so the ones this step
+        # answers do not stand in the way any more.
+        answered = self._validate(plan.artifacts, plan.request, plan.stack)
+
+        # The pod names the identity it runs as, so the references carry
+        # the client id of it and the manifests are rendered again.
+        updated = [
+            reference.model_copy(
+                update={"client_id": client_id, "tenant_id": settings.tenant_id}
+            )
+            for reference in references
+        ]
+        request = plan.request.model_copy(update={"key_vault_references": updated})
+        image_repository = request.image_repository or request.service_name
+        artifacts = self._artifacts_for(
+            request,
+            stack,
+            image_repository,
+            plan.image_tag or self._image_tag(plan.id),
+        )
+        plan.request = request
+        plan.stack = stack
+        plan.artifacts = artifacts
+        plan.key_vault_references = updated
+        findings = [
+            finding for finding in plan.findings if finding not in answered
+        ]
+        for finding in self._validate(artifacts, request, stack):
+            if finding not in findings:
+                findings.append(finding)
+        plan.findings = findings
+
+        plan.workload_identity = WorkloadIdentity(
+            identity_name=identity_name,
+            client_id=client_id,
+            tenant_id=settings.tenant_id,
+            principal_id=principal_id,
+            resource_id=resource_id,
+            service_account=account,
+            namespace=namespace,
+            issuer=issuer,
+            subject=subject,
+            federated_credential=credential_name,
+            vaults=vaults,
+        )
+        self._audit.record(
+            "identity.prepared",
+            plan_id=plan.id,
+            identity=identity_name,
+            client_id=client_id,
+            service_account=account,
+            namespace=namespace,
+            issuer=issuer,
+            subject=subject,
+            federated_credential=credential_name,
+            vaults=vaults,
+            approver=approver,
+        )
+        return {
+            "plan_id": plan.id,
+            "identity_name": identity_name,
+            "client_id": client_id,
+            "tenant_id": settings.tenant_id,
+            "service_account": account,
+            "namespace": namespace,
+            "issuer": issuer,
+            "subject": subject,
+            "federated_credential": credential_name,
+            "vaults": vaults,
+            "role": "Key Vault Secrets User",
+            "values": named,
+            "approver": approver,
+            "service_account_manifest": "k8s/service-account.yaml",
+        }
 
     # -- changes in the repository -----------------------------------------
 

@@ -10,6 +10,7 @@ from .dockerignore import (
 from .kubernetes import (
     key_vault_secret_name,
     render_manifests,
+    service_account_name,
     startup_secret_name,
 )
 from .pipeline import render_pipeline
@@ -26,5 +27,6 @@ __all__ = [
     "render_vm_compose",
     "render_vm_script",
     "key_vault_secret_name",
+    "service_account_name",
     "startup_secret_name",
 ]

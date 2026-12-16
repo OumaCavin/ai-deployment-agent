@@ -66,6 +66,7 @@ class AuditLog:
 # failure never hands a credential to a browser or to a log.
 CREDENTIAL_KEYS = (
     "AZURE_DEVOPS_PAT",
+    "AZURE_CLIENT_SECRET",
     "BITBUCKET_APP_PASSWORD",
     "BITBUCKET_AUTH",
     "AZURE_CONTAINER_REGISTRY_USERNAME",

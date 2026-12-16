@@ -96,7 +96,7 @@ def test_the_manifest_carries_the_reference_and_no_value(tmp_path, tour_app):
     document = yaml.safe_load(plan.artifacts.manifests["k8s/key-vault.yaml"])
     assert document["kind"] == "SecretProviderClass"
     assert document["spec"]["provider"] == "azure"
-    assert document["spec"]["parameters"]["vaultName"] == "tour-vault.vault.azure.net"
+    assert document["spec"]["parameters"]["vaultName"] == "tour-vault"
     assert document["spec"]["parameters"]["objectName"] == "stripe-secret"
     assert document["spec"]["parameters"]["objectVersion"] == "abc123"
     secret = document["spec"]["secretObjects"][0]

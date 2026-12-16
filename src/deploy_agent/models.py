@@ -115,10 +115,60 @@ class KeyVaultReference(BaseModel):
         return self.object_alias or self.name
 
     def vault_name(self) -> str:
-        """Return the name of the vault, without the address around it."""
-        return self.vault_uri.rstrip("/").removeprefix("https://").removeprefix(
-            "http://"
+        """Return the name of the vault, without the address around it.
+
+        The driver and the resource manager both name the vault by its
+        name and not by its address, so the domain of the address is
+        taken off.
+        """
+        host = (
+            self.vault_uri.rstrip("/")
+            .removeprefix("https://")
+            .removeprefix("http://")
         )
+        for suffix in (
+            ".vault.azure.net",
+            ".vault.azure.cn",
+            ".vault.usgovcloudapi.net",
+        ):
+            if host.endswith(suffix):
+                return host[: -len(suffix)]
+        return host
+
+
+class WorkloadIdentity(BaseModel):
+    """The Azure identity the workload uses to read the vault.
+
+    The identity is a name and a set of identifiers. It carries no
+    secret: the credential of the agent stays in the environment and
+    never reaches the plan, the audit trail or a log.
+    """
+
+    # The name of the user-assigned managed identity.
+    identity_name: str = ""
+    # The client id the pod names to the workload identity webhook.
+    client_id: str = ""
+    # The tenant of that identity.
+    tenant_id: str = ""
+    # The object id of the identity, the principal of the role.
+    principal_id: str = ""
+    # The full identifier of the identity in Azure.
+    resource_id: str = ""
+    # The service account of the namespace the pod runs as. The token
+    # of the pod carries its name, and the federated credential accepts
+    # that name and nothing else.
+    service_account: str = ""
+    namespace: str = ""
+    # The issuer of the cluster the identity trusts.
+    issuer: str = ""
+    # The subject the token of the pod carries.
+    subject: str = ""
+    # The name of the federated credential.
+    federated_credential: str = ""
+    # The vaults the identity may read.
+    vaults: list[str] = Field(default_factory=list)
+    # When the identity was prepared.
+    prepared_at: str = Field(default_factory=utc_now)
 
 
 class DeploymentRequest(BaseModel):
@@ -235,6 +285,10 @@ class DeploymentPlan(BaseModel):
     # The values that live in Azure Key Vault. They are named, never held,
     # and the manifests carry the reference to them.
     key_vault_references: list[KeyVaultReference] = Field(default_factory=list)
+    # The Azure identity the workload reads the vault with. It is empty
+    # until the step that prepares it has run, and it names the objects
+    # that the step created.
+    workload_identity: WorkloadIdentity | None = None
 
 
 class Finding(BaseModel):

@@ -24,6 +24,7 @@ from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .generators import startup_secret_name
+from .integrations.azure_identity import AzureIdentityError
 from .integrations.kubernetes import KubernetesError
 from .models import DeploymentJob, DeploymentRequest, utc_now
 from .orchestrator import DeploymentAgent
@@ -184,6 +185,16 @@ class SecretPayload(BaseModel):
     """
 
     values: dict[str, str] = Field(default_factory=dict)
+    approver: str
+
+
+class AzureIdentityPayload(BaseModel):
+    """The approver of the Azure identity of the workload.
+
+    The approval of the identity is not the approval of the deployment,
+    so it carries its own name.
+    """
+
     approver: str
 
 
@@ -349,6 +360,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "status": "ok",
             "dry_run": settings.dry_run,
             "azure_devops_configured": agent.azure_devops_configured,
+            "azure_identity_configured": agent.azure_identity_configured,
             "bitbucket_configured": agent.bitbucket_configured,
             "llm_available": agent.llm_available,
         }
@@ -531,6 +543,62 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         agent.register_plan(plan)
         app.state.plans[plan.id] = plan
         return plan.model_dump()
+
+    @app.post("/api/plans/{plan_id}/azure-identity", dependencies=guard)
+    def prepare_plan_identity(plan_id: str, payload: AzureIdentityPayload) -> dict:
+        """Create the Azure identity the workload reads the vault with.
+
+        The managed identity, the federated credential that trusts the
+        cluster and the role that lets the identity read the vault are
+        written under the approval of the payload. The plan is rendered
+        again, so the manifests name the identity.
+        """
+        plan = app.state.plans.get(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="unknown plan")
+        try:
+            result = agent.prepare_workload_identity(plan, payload.approver)
+        except PermissionError as error:
+            raise AgentFailure(
+                "approval",
+                "The change was not approved",
+                str(error),
+                hint="Name the approver of the identity and try again.",
+                status_code=403,
+            ) from error
+        except ConfigurationError as error:
+            raise AgentFailure(
+                "configuration",
+                "The agent is not configured for this",
+                error.message,
+                hint=error.hint,
+                detail=error.message,
+            ) from error
+        except ValueError as error:
+            raise AgentFailure(
+                "validation",
+                "The identity was refused",
+                str(error),
+                hint=(
+                    "Name the values that live in the vault in the fieldset of"
+                    " the Key Vault, and generate the plan again."
+                ),
+                detail=str(error),
+            ) from error
+        except AzureIdentityError as error:
+            raise AgentFailure(
+                "azure",
+                "Azure refused the request",
+                str(error),
+                hint=(
+                    "Read the answer of Azure: it names the object it refused"
+                    " and the reason. The step can run again, because every"
+                    " object is written with a call that creates or reads."
+                ),
+                detail=str(error),
+            ) from error
+        app.state.plans[plan_id] = plan
+        return result
 
     @app.post("/api/plans/{plan_id}/publish", dependencies=guard)
     def publish_plan(plan_id: str, payload: PublishPayload) -> dict:

@@ -19,6 +19,7 @@ from .config import Settings
 from .envfile import find_env_file, load_env_file, sanitize_environment
 from .errors import ConfigurationError
 from .integrations.azure_devops import AzureDevOpsError
+from .integrations.azure_identity import AzureIdentityError
 from .integrations.bitbucket import parse_repository_reference
 from .integrations.github import GitHubClient
 from .integrations.kubernetes import KubernetesError
@@ -624,6 +625,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_env_file_option(repository_step)
 
+    azure_identity = sub.add_parser(
+        "azure-identity",
+        help="create the Azure identity, the federated credential and the role of the workload",
+    )
+    azure_identity.add_argument(
+        "--plan", required=True, help="plan file produced by the plan command"
+    )
+    azure_identity.add_argument(
+        "--approver", default="", help="name of the person who approved it"
+    )
+    azure_identity.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print what would happen without doing it",
+    )
+    _add_env_file_option(azure_identity)
+
     doctor = sub.add_parser("doctor", help="report which integrations are configured")
     _add_env_file_option(doctor)
 
@@ -1062,6 +1080,33 @@ def _machine_ready(settings: Settings) -> str:
     return "yes"
 
 
+def _identity_preview(agent: DeploymentAgent, plan) -> int:
+    """Say what the Azure identity step would do, without doing it.
+
+    The names come from the plan, so the reader sees the names the step
+    would use. Nothing is written to Azure.
+    """
+    preview = agent.identity_preview(plan)
+    lines = ["The Azure identity of the workload would be:", ""]
+    lines.append(f"  managed identity  : {preview['identity_name']}")
+    lines.append(f"  service account   : {preview['service_account']}")
+    lines.append(f"  namespace         : {preview['namespace']}")
+    lines.append(f"  subject           : {preview['subject']}")
+    lines.append(
+        f"  resource group    : {preview['resource_group'] or 'not configured'}"
+    )
+    lines.append(f"  cluster           : {preview['cluster_name'] or 'not configured'}")
+    lines.append(f"  vaults            : {', '.join(preview['vaults']) or 'none'}")
+    if not preview["configured"]:
+        lines.append("")
+        lines.append(
+            "The credential of Azure Resource Manager is not configured, so the"
+        )
+        lines.append("step cannot run yet.")
+    print("\n".join(lines))
+    return 0
+
+
 def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -> int:
     """Report the configuration state of the agent.
 
@@ -1101,6 +1146,28 @@ def _doctor(settings: Settings, agent: DeploymentAgent, env_file: Path | None) -
         lines.append(f"  azure devops     : configured ({detail})")
     else:
         lines.append("  azure devops     : not configured")
+    identity = settings.azure_identity
+    if identity:
+        detail = f"subscription {identity.subscription_id}"
+        if identity.resource_group:
+            detail += f", resource group {identity.resource_group}"
+        if identity.cluster_name:
+            detail += f", cluster {identity.cluster_name}"
+        detail += ", secret present" if identity.client_secret else ", no secret"
+        lines.append(f"  azure identity    : configured ({detail})")
+    else:
+        missing = [
+            name
+            for name in (
+                "AZURE_TENANT_ID",
+                "AZURE_CLIENT_ID",
+                "AZURE_CLIENT_SECRET",
+                "AZURE_SUBSCRIPTION_ID",
+            )
+            if not os.environ.get(name, "").strip()
+        ]
+        detail = ", ".join(missing) if missing else "no credential"
+        lines.append(f"  azure identity    : not configured ({detail})")
     lines.append("")
     lines.append(f"  local path       : {_local_detail(settings, agent)}")
     lines.append(f"    ready to deploy locally: {_local_ready(settings, agent)}")
@@ -2262,6 +2329,55 @@ def _dispatch(
 
     if args.command == "model-check":
         return _model_check(settings, agent)
+
+    if args.command == "azure-identity":
+        from .models import DeploymentPlan
+
+        plan = DeploymentPlan.model_validate(_load_json(args.plan))
+        if args.dry_run:
+            return _identity_preview(agent, plan)
+        try:
+            result = agent.prepare_workload_identity(plan, args.approver)
+        except PermissionError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except ConfigurationError as error:
+            print(f"error: {error.message}", file=sys.stderr)
+            if error.hint:
+                print(f"hint: {error.hint}", file=sys.stderr)
+            return 2
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        except AzureIdentityError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        # The plan carries the identity now, so the file of the plan is
+        # written again and the manifests it names are the ones the
+        # deployment will apply.
+        _save_json(args.plan, plan.model_dump())
+        print(
+            f"The identity {result['identity_name']} reads the vault of the"
+            f" workload, in the resource group of the environment."
+        )
+        print(f"  client id         : {result['client_id']}")
+        print(f"  tenant id         : {result['tenant_id']}")
+        print(f"  service account   : {result['service_account']}")
+        print(f"  namespace         : {result['namespace']}")
+        print(f"  federated credential: {result['federated_credential']}")
+        print(f"  subject           : {result['subject']}")
+        print(f"  issuer            : {result['issuer']}")
+        print(f"  role              : {result['role']}")
+        print(f"  vaults            : {', '.join(result['vaults'])}")
+        print(
+            "The plan was rendered again, so the manifests name the identity"
+            " and the service account."
+        )
+        print(
+            "Publish the artifacts and deploy, so the pod runs as the"
+            " service account of the identity."
+        )
+        return 0
 
     if args.command == "doctor":
         return _doctor(settings, agent, env_file)

@@ -963,6 +963,13 @@ plan, the job record, the audit log or the arguments of a process. The panel
 also reads a file of `KEY=value` lines in the browser, so an operator who
 already has an environment file does not type the values again.
 
+The panel also carries the identity of the workload when the plan names a
+value that lives in Azure Key Vault. **Create the Azure identity** writes
+the managed identity, the federated credential that makes it trust the
+cluster and the role that lets it read the vault, under the approver of
+the identity. The panel appears with the plan that needs it and not
+before, and the identity is created once and can be created again.
+
 **Download the template** writes that file for the operator. The template
 names every value the application reads, holds no value at all, and says
 what the rules of the file are, so it can be handed to whoever fills it in
@@ -1220,6 +1227,57 @@ change. A value of the vault is refreshed by the driver, which polls the
 vault on the schedule of its installation; the agent reads the time of the
 last sync out of the status of the pod and reports it, and it never
 schedules a rotation of its own.
+
+### The identity that reads the vault
+
+A value that lives in the vault needs an identity that the cluster trusts.
+The agent creates the objects that make it work, under an approval of its
+own:
+
+```bash
+# the dry run names the objects and writes nothing
+deploy-agent azure-identity --plan plan.json --dry-run
+
+# the step itself
+deploy-agent azure-identity --plan plan.json --approver "Cavin Otieno"
+```
+
+The step writes three objects in Azure Resource Manager:
+
+- the user-assigned managed identity, named after the service;
+- the federated identity credential, which makes that identity trust the
+  issuer of the AKS for one subject only:
+  `system:serviceaccount:<namespace>:<service>-identity`;
+- the role assignment that gives the identity the Key Vault Secrets User
+  role on the vault, and on nothing else.
+
+Every one of them is written with a call that creates or reads, so the step
+runs again without changing what is already there and without a second role
+assignment. The name of the assignment is derived from the principal, the
+role and the scope, so it is the same name on every run.
+
+The plan is rendered again afterwards. The manifests carry the service
+account of the workload, the pod runs as it and names the client id of the
+identity, and the driver reads the vault with that identity. Publish the
+artifacts and deploy, and the pod runs as the service account.
+
+The step is not part of the deployment. It has its own approval, and the
+portal asks for the name of the person who accepted it in the panel of the
+values, next to the values the application reads.
+
+The credential of the agent is read from the environment: AZURE_TENANT_ID,
+AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_SUBSCRIPTION_ID,
+AZURE_RESOURCE_GROUP and AZURE_CLUSTER_NAME. It never reaches the plan,
+the artifacts, the job record, the ledger or the audit log, and its secret
+travels in the body of the token request and never in the address of one.
+
+The cluster needs its OIDC issuer on, because a cluster that signs no token
+cannot be trusted by an identity. The agent says so instead of creating an
+identity that could never be used:
+
+```bash
+az aks update --resource-group <group> --name <cluster> --enable-oidc-issuer
+```
 
 ## The recommended next step
 

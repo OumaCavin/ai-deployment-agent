@@ -228,6 +228,14 @@
         </div>
       </form>
       <div id="secret-note" class="note">No plan yet.</div>
+      <div class="environment" id="identity-box" hidden>
+        <div class="note">The identity the workload reads the vault with. The agent creates the managed identity, the federated credential that makes it trust the cluster and the role that lets it read the vault. The step waits for the approver below, and that approval is not the approval of the deployment.</div>
+        <label>Approver of the identity<input id="identity-approver" placeholder="approver name of the identity" /></label>
+        <div class="actions">
+          <button type="button" id="identity-button" disabled>Create the Azure identity</button>
+        </div>
+        <div id="identity-note" class="reading"></div>
+      </div>
     </div>
     <div id="work-view-findings" role="tabpanel" aria-labelledby="work-tab-findings" data-ready="false" hidden>
       <p class="note">The observation reads the workload the agent deployed: it names what is wrong and what would fix it. It is a reading of its own, so it never takes the place of the result of the deployment.</p>

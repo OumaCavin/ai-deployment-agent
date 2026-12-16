@@ -44,6 +44,13 @@ CONFIGURATION_KEYS = (
     "AZURE_DEVOPS_PAT",
     "AZURE_DEVOPS_API_VERSION",
     "AZURE_DEVOPS_BASE_URL",
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_SUBSCRIPTION_ID",
+    "AZURE_RESOURCE_GROUP",
+    "AZURE_CLUSTER_NAME",
+    "AZURE_IDENTITY_NAME",
     "BITBUCKET_WORKSPACE",
     "BITBUCKET_REPOSITORY",
     "BITBUCKET_USERNAME",
@@ -214,6 +221,31 @@ class AzureDevOpsSettings:
     pat: str = ""
     api_version: str = "7.1"
     base_url: str = "https://dev.azure.com"
+
+
+@dataclass(frozen=True)
+class AzureIdentitySettings:
+    """Coordinates and credential of the Azure Resource Manager.
+
+    The credential of the agent reads and writes Azure resources: it
+    creates the identity of the workload, the federated credential that
+    trusts the cluster and the role that lets the identity read the
+    vault. It is read from the environment and it never reaches a plan,
+    an artifact, the audit trail or a log.
+    """
+
+    tenant_id: str
+    client_id: str
+    client_secret: str
+    subscription_id: str
+    # The group and the cluster of the AKS the workload runs on. The
+    # federated credential trusts the issuer of that cluster.
+    resource_group: str = ""
+    cluster_name: str = ""
+    # The name of the managed identity. Empty names it after the service.
+    identity_name: str = ""
+    base_url: str = "https://management.azure.com"
+    login_url: str = "https://login.microsoftonline.com"
 
 
 @dataclass(frozen=True)
@@ -500,6 +532,7 @@ class Settings:
     """Aggregate settings for the agent process."""
 
     azure_devops: AzureDevOpsSettings | None = None
+    azure_identity: AzureIdentitySettings | None = None
     bitbucket: BitbucketSettings | None = None
     local: LocalSettings = LocalSettings()
     cloud: CloudSettings = CloudSettings()
@@ -536,6 +569,25 @@ class Settings:
                 pat=pat,
                 api_version=env.get("AZURE_DEVOPS_API_VERSION", "7.1"),
                 base_url=env.get("AZURE_DEVOPS_BASE_URL", "https://dev.azure.com").rstrip("/"),
+            )
+
+        # The credential of the agent that reads and writes Azure
+        # resources. It is separate from the Azure DevOps token, because
+        # the two guard two different doors.
+        azure_identity = None
+        tenant = read_value(env, "AZURE_TENANT_ID")
+        client = read_value(env, "AZURE_CLIENT_ID")
+        secret = read_value(env, "AZURE_CLIENT_SECRET")
+        subscription = read_value(env, "AZURE_SUBSCRIPTION_ID")
+        if tenant and client and secret and subscription:
+            azure_identity = AzureIdentitySettings(
+                tenant_id=tenant,
+                client_id=client,
+                client_secret=secret,
+                subscription_id=subscription,
+                resource_group=read_value(env, "AZURE_RESOURCE_GROUP"),
+                cluster_name=read_value(env, "AZURE_CLUSTER_NAME"),
+                identity_name=read_value(env, "AZURE_IDENTITY_NAME"),
             )
 
         # A Bitbucket client is built as soon as any Bitbucket signal is
@@ -614,6 +666,7 @@ class Settings:
 
         return cls(
             azure_devops=azure_devops,
+            azure_identity=azure_identity,
             bitbucket=bitbucket,
             local=local,
             cloud=cloud,

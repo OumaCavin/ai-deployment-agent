@@ -786,6 +786,14 @@ SUPABASE_URL=
 STRIPE_SECRET_KEY=
 ```
 
+When the plan names a value that lives in Azure Key Vault, the panel also
+carries the identity of the workload. **Create the Azure identity** writes
+the managed identity, the federated credential that makes it trust the
+cluster and the role that lets it read the vault, under the approver of
+the identity. That approval is not the approval of the deployment. The
+panel appears with the plan that needs it, and the identity can be created
+again without changing what is already there.
+
 #### The Findings tab
 
 The result of the deployment sits in the panel of the deployment, under the
@@ -1251,7 +1259,7 @@ STRIPE_SECRET_KEY=tour-vault.vault.azure.net/stripe-secret/abc123
 | What it needs | Why | Where it comes from |
 | --- | --- | --- |
 | the Key Vault CSI driver on the cluster | the driver reads the vault and syncs the secret into the namespace | the add-on of the AKS cluster, or the manifest of the provider |
-| a workload identity | the driver has no credential of its own, it reads the vault as the workload | the identity of the namespace, named with its client id in the reference |
+| a workload identity | the driver has no credential of its own, it reads the vault as the workload | the identity of the workload, created by the identity step below |
 | the secret in the vault | the value the application reads | the vault of the team |
 
 The manifests carry a SecretProviderClass for every reference, and the pod
@@ -1304,6 +1312,103 @@ driver syncs the value into the namespace, and the local and machine paths
 carry no driver to sync it
 hint: Build the plan with --target cloud, or supply the value in the panel
 of the values instead.
+```
+
+## The identity of the workload
+
+The driver has no credential of its own: it reads the vault as the
+workload, so the workload needs an identity that the cluster trusts. The
+agent creates the objects of that identity, under an approval of its own.
+
+```bash
+# the dry run names the objects and writes nothing
+deploy-agent azure-identity --plan plan.json --dry-run
+
+# the step itself
+deploy-agent azure-identity --plan plan.json --approver cavin.otieno
+```
+
+| What it writes | Why | Where it stands |
+| --- | --- | --- |
+| the managed identity | the workload has an identity of its own | the group of the cluster, named after the service |
+| the federated credential | the identity trusts the issuer of the AKS for one subject only | under the identity, named with the namespace |
+| the role assignment | the identity reads the secrets of the vault and nothing else | on the vault, named after the principal, the role and the scope |
+
+Every object is written with a call that creates or reads, so the step runs
+again without changing what is already there. The name of the role
+assignment is derived from the principal, the role and the scope, so a
+second run does not create a second assignment.
+
+After the step the plan is rendered again. The manifests carry the service
+account of the workload, the pod runs as it and names the client id of the
+identity:
+
+```yaml
+# k8s/service-account.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tour-identity
+  namespace: apps-tour
+  annotations:
+    azure.workload.identity/use: "true"
+```
+
+Publish the artifacts and deploy, and the pod runs as that service
+account. The step is not part of the deployment, and the portal asks for
+the approver of the identity in the panel of the values.
+
+The credential of the agent comes from the environment file:
+
+```bash
+AZURE_TENANT_ID=...
+AZURE_CLIENT_ID=...
+AZURE_CLIENT_SECRET=...
+AZURE_SUBSCRIPTION_ID=...
+AZURE_RESOURCE_GROUP=...
+AZURE_CLUSTER_NAME=...
+```
+
+It needs the role of the resource manager on the group of the cluster. The
+secret of it travels in the body of the token request and never in the
+address of one, and it never reaches a plan, an artifact, the ledger, the
+audit log or a log of the portal.
+
+### The cluster signs no token
+
+A cluster that signs no token cannot be trusted by an identity, so the
+agent refuses to create one and says what to do:
+
+```text
+error: the cluster signs no tokens for a workload identity: the OIDC issuer
+of the AKS is off. Turn it on in the cluster, with 'az aks update
+--enable-oidc-issuer'.
+```
+
+```bash
+az aks update --resource-group <group> --name <cluster> --enable-oidc-issuer
+```
+
+### The credential is not configured
+
+The step needs its own credential, and it is refused with the names of the
+values that are missing:
+
+```text
+error: the credential of Azure Resource Manager is not configured
+hint: Set AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP and AZURE_CLUSTER_NAME in the
+environment file next to the command, and run 'deploy-agent doctor' to see
+what the agent found.
+```
+
+### The step waits for its own approval
+
+The identity is a change of a shared system, so it has its own approval and
+it is not the approval of the deployment:
+
+```text
+error: the Azure identity needs the name of the person who approved it
 ```
 
 ## The advisory language model

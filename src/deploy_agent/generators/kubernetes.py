@@ -54,6 +54,17 @@ def key_vault_class_name(service_name: str, alias: str) -> str:
     return f"{service_name}-vault-{suffix}"
 
 
+def service_account_name(service_name: str) -> str:
+    """Return the name of the service account the workload runs as.
+
+    A workload identity needs a service account of its own. The token
+    of the pod carries the name of it, and the federated credential of
+    the identity accepts that name and nothing else, so the two have to
+    be named the same way on both sides.
+    """
+    return f"{service_name}-identity"
+
+
 def render_manifests(
     request: DeploymentRequest,
     stack: StackSpec,
@@ -188,6 +199,14 @@ def render_manifests(
         },
     }
 
+    if references:
+        # The pod runs as the service account of the identity. The
+        # webhook of the workload identity adds the token of it, and the
+        # token of the default service account is not needed.
+        pod_spec = deployment["spec"]["template"]["spec"]
+        pod_spec["serviceAccountName"] = service_account_name(name)
+        pod_spec["automountServiceAccountToken"] = False
+
     service = {
         "apiVersion": "v1",
         "kind": "Service",
@@ -205,6 +224,21 @@ def render_manifests(
     }
 
     if request.key_vault_references:
+        # The pod runs as a service account of its own, because the token
+        # of the pod carries the name of it and the federated credential
+        # of the identity accepts that name and nothing else.
+        manifests["k8s/service-account.yaml"] = _dump(
+            {
+                "apiVersion": "v1",
+                "kind": "ServiceAccount",
+                "metadata": {
+                    "name": service_account_name(name),
+                    "namespace": namespace,
+                    "labels": labels,
+                    "annotations": {"azure.workload.identity/use": "true"},
+                },
+            }
+        )
         # The Key Vault CSI driver reads the vault and syncs the secret
         # into the namespace. The value never passes through the agent.
         documents = []
