@@ -1159,6 +1159,31 @@ push reads it from the environment, so load the environment file before it:
 set -a; . ./.env; set +a
 ```
 
+### The token stays out of the outputs
+
+The API token of Bitbucket is read from the environment file and it is used
+for one thing: it reads the source. It never reaches the audit trail, the
+history of the deployments, a plan, the record of a job, an artifact, the
+terminal or the arguments of a process.
+
+The check of the repository keeps that rule:
+
+```bash
+python3 scripts/check_repo_hygiene.py
+```
+
+It reads every tracked file and the whole history, and it reports a file
+that carries the credential of the environment. It names the file and the
+variable, never the value:
+
+```text
+FAIL config/settings.py: carries the credential of BITBUCKET_APP_PASSWORD
+```
+
+A token that was published once, in a commit, in a log or in a chat, has to
+be rotated. The check reports the leak, and the rotation is the only thing
+that removes it.
+
 ## The virtual machine path
 
 The machine path runs the container on a virtual machine. The agent builds

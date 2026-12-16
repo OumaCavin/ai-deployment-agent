@@ -1762,6 +1762,26 @@ picks them up from there. Only `BITBUCKET_APP_PASSWORD` is required: the
 workspace defaults to oumacavin and the repository slug is taken from the
 repository URL of the request.
 
+#### The token stays out of everything
+
+The token is read from the environment and it is used for one thing: it
+reads the source. It never reaches the audit trail, the history of the
+deployments, a plan, the record of a job, an artifact, the terminal or the
+arguments of a process. The credential of a git operation travels in the
+environment of that process and in nothing else, and a message that could
+carry it is redacted before it is shown.
+
+The repository holds the rule and the check that keeps it:
+
+```bash
+python3 scripts/check_repo_hygiene.py
+```
+
+The check reads every tracked file and the whole history, and it reports a
+file that carries the credential of the environment. It names the file and
+the variable, never the value. A token that was published once has to be
+rotated: the check reports it, and a rotation is the only remedy.
+
 ## Azure DevOps setup
 
 Azure DevOps is the cloud path of the agent: it holds the pipeline, runs the
