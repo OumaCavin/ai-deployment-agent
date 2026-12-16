@@ -35,7 +35,7 @@ from .integrations.service_connections import (
     type_descriptor,
 )
 from .generators import startup_secret_name
-from .models import DeploymentRequest, RepositoryRef
+from .models import DeploymentRequest, KeyVaultReference, RepositoryRef
 from .ngrok import public_url as ngrok_public_url
 from .repositories import (
     RepositoryAccessError,
@@ -301,6 +301,17 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--source-endpoint", default="", help="Bitbucket Cloud service connection name")
     plan.add_argument("--registry-endpoint", default="", help="container registry service connection")
     plan.add_argument("--cluster-endpoint", default="", help="Kubernetes service connection name")
+    plan.add_argument(
+        "--keyvault-reference",
+        action="append",
+        default=[],
+        metavar="NAME=VAULT/SECRET[/VERSION]",
+        help=(
+            "a value the application reads that lives in Azure Key Vault"
+            " (the cloud path); the value itself never travels with the"
+            " command"
+        ),
+    )
     plan.add_argument("--output", default="", help="write the plan to this file")
     _add_env_file_option(plan)
 
@@ -1468,6 +1479,40 @@ def _namespace(stated: str, profile_namespace: str) -> str:
     return name
 
 
+def _key_vault_references(entries: list[str]) -> list[KeyVaultReference]:
+    """Read the Key Vault references of the command line.
+
+    A reference names the value the application reads, the vault, the
+    secret inside it and the version of that secret. The value itself is
+    never on the command line, and it never reaches the agent.
+    """
+    references: list[KeyVaultReference] = []
+    for entry in entries or []:
+        name, _, address = entry.partition("=")
+        address = address.strip()
+        if address.startswith("https://"):
+            address = address[len("https://") :]
+        parts = [part for part in address.split("/") if part]
+        if len(parts) < 2:
+            raise ConfigurationError(
+                "a Key Vault reference needs the address of the vault and the"
+                " name of the secret in it",
+                hint=(
+                    "Write it as NAME=VAULT/SECRET, for example"
+                    " STRIPE_SECRET_KEY=my-vault/stripe-secret."
+                ),
+            )
+        references.append(
+            KeyVaultReference(
+                name=name.strip(),
+                vault_uri="https://" + parts[0],
+                secret_name=parts[1],
+                version=parts[2] if len(parts) > 2 else "",
+            )
+        )
+    return references
+
+
 def _service_name(stated: str, repo: str) -> str:
     """Return the name of the workload of a plan.
 
@@ -1525,6 +1570,9 @@ def _dispatch(
                 target_environment=(
                     args.target_environment or settings.target_environment
                 ),
+                key_vault_references=_key_vault_references(
+                    args.keyvault_reference
+                ),
             )
             plan = agent.plan(request, _token_from(args.token_env, provider))
             agent.register_plan(plan)
@@ -1555,6 +1603,7 @@ def _dispatch(
                 "registry": args.registry_endpoint or profile.registry_connection,
                 "cluster": args.cluster_endpoint or profile.cluster_connection,
             },
+            key_vault_references=_key_vault_references(args.keyvault_reference),
         )
         plan = agent.plan(request, _token_from(args.token_env, provider))
         agent.register_plan(plan)

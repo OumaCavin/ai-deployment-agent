@@ -565,7 +565,14 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         if plan is None:
             raise HTTPException(status_code=404, detail="unknown plan")
         name = startup_secret_name(plan.request.service_name)
-        required = list(plan.stack.startup_values)
+        # A value that lives in Azure Key Vault is synced by the driver, so
+        # the operator does not supply it and the panel does not ask for it.
+        referenced = [
+            reference.name for reference in plan.key_vault_references
+        ]
+        required = [
+            key for key in plan.stack.startup_values if key not in referenced
+        ]
         present: list[str] = []
         reachable = True
         if required:
@@ -594,6 +601,7 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             "secret": name,
             "namespace": plan.request.namespace,
             "required": required,
+            "referenced": referenced,
             "present": present,
             "absent": absent,
             "reachable": reachable,

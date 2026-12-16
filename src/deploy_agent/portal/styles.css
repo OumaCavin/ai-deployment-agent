@@ -438,6 +438,15 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
 
 .field-row input { margin: 0; }
 
+/* The rows of the references to the vault. */
+.vault-row {
+  border-left: 2px solid var(--border);
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  padding-left: 10px;
+}
+
 .field-key {
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 11px;

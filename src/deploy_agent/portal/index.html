@@ -142,6 +142,16 @@
         </div>
       </fieldset>
 
+      <fieldset class="group" data-paths="cloud">
+        <legend>Values from Azure Key Vault</legend>
+        <div class="note">A value the application reads that lives in Azure Key Vault. The cluster syncs it with the Key Vault CSI driver, so the value never reaches the browser, the plan or the operator. The cloud path carries the driver, and the other paths do not.</div>
+        <div id="key-vault-references" class="fields"></div>
+        <div class="actions">
+          <button type="button" id="key-vault-add-button">Add a Key Vault reference</button>
+        </div>
+        <div id="key-vault-note" class="note"></div>
+      </fieldset>
+
       <fieldset class="group">
         <legend>Agent prompts</legend>
         <div class="note">The predefined prompts are reviewed code and they never change. The instruction below is added to the advisory step of this deployment only, and it reaches the model wherever the model speaks about this deployment.</div>

@@ -37,6 +37,23 @@ def startup_secret_name(service_name: str) -> str:
     return f"{service_name}-values"
 
 
+def key_vault_secret_name(service_name: str, alias: str) -> str:
+    """Return the name of the secret the driver syncs one value into.
+
+    The driver owns the secret it syncs, so a value that comes from the
+    vault lands in a secret of its own and never in the secret the
+    operator fills in.
+    """
+    suffix = alias.lower().replace("_", "-")
+    return f"{service_name}-vault-{suffix}"
+
+
+def key_vault_class_name(service_name: str, alias: str) -> str:
+    """Return the name of the SecretProviderClass of one value."""
+    suffix = alias.lower().replace("_", "-")
+    return f"{service_name}-vault-{suffix}"
+
+
 def render_manifests(
     request: DeploymentRequest,
     stack: StackSpec,
@@ -71,18 +88,59 @@ def render_manifests(
     # the key is optional: a workload that starts without the value
     # reports the missing value itself, which is clearer than a
     # workload that never starts.
+    references = {
+        reference.name: reference for reference in request.key_vault_references
+    }
     environment = [{"name": "PORT", "value": str(port)}]
     if stack.startup_values:
         secret = startup_secret_name(name)
-        environment.extend(
-            {
-                "name": key,
-                "valueFrom": {
-                    "secretKeyRef": {"name": secret, "key": key, "optional": True}
-                },
-            }
-            for key in stack.startup_values
-        )
+        for key in stack.startup_values:
+            reference = references.get(key)
+            if reference is None:
+                environment.append(
+                    {
+                        "name": key,
+                        "valueFrom": {
+                            "secretKeyRef": {
+                                "name": secret,
+                                "key": key,
+                                "optional": True,
+                            }
+                        },
+                    }
+                )
+                continue
+            # The value lives in the vault and the driver syncs it, so
+            # the workload reads it from the synced secret and the value
+            # never reaches the operator.
+            alias = reference.alias()
+            environment.append(
+                {
+                    "name": key,
+                    "valueFrom": {
+                        "secretKeyRef": {
+                            "name": key_vault_secret_name(name, alias),
+                            "key": alias,
+                            "optional": True,
+                        }
+                    },
+                }
+            )
+
+    # The workload identity reads the vault for the driver, and the pod
+    # names the identity it uses.
+    pod_annotations: dict[str, str] = {}
+    if references:
+        pod_annotations["azure.workload.identity/use"] = "true"
+    for reference in references.values():
+        if reference.client_id:
+            pod_annotations["azure.workload.identity/client-id"] = (
+                reference.client_id
+            )
+        if reference.tenant_id:
+            pod_annotations["azure.workload.identity/tenant-id"] = (
+                reference.tenant_id
+            )
 
     deployment = {
         "apiVersion": "apps/v1",
@@ -96,7 +154,7 @@ def render_manifests(
             "replicas": 2,
             "selector": {"matchLabels": labels},
             "template": {
-                "metadata": {"labels": labels},
+                "metadata": {"labels": labels, "annotations": pod_annotations},
                 "spec": {
                     "containers": [
                         {
@@ -145,6 +203,51 @@ def render_manifests(
         "k8s/deployment.yaml": _dump(deployment),
         "k8s/service.yaml": _dump(service),
     }
+
+    if request.key_vault_references:
+        # The Key Vault CSI driver reads the vault and syncs the secret
+        # into the namespace. The value never passes through the agent.
+        documents = []
+        for reference in request.key_vault_references:
+            alias = reference.alias()
+            parameters = {
+                "vaultName": reference.vault_name(),
+                "objectName": reference.secret_name,
+                "objectType": "secret",
+                "useWorkloadIdentity": "true",
+            }
+            if reference.version:
+                parameters["objectVersion"] = reference.version
+            if reference.client_id:
+                parameters["clientId"] = reference.client_id
+            if reference.tenant_id:
+                parameters["tenantId"] = reference.tenant_id
+            documents.append(
+                {
+                    "apiVersion": "secrets-store.csi.x-k8s.io/v1",
+                    "kind": "SecretProviderClass",
+                    "metadata": {
+                        "name": key_vault_class_name(name, alias),
+                        "namespace": namespace,
+                        "labels": labels,
+                        "annotations": {"azure.workload.identity/use": "true"},
+                    },
+                    "spec": {
+                        "provider": "azure",
+                        "parameters": parameters,
+                        "secretObjects": [
+                            {
+                                "secretName": key_vault_secret_name(name, alias),
+                                "secretLabel": {"app": name},
+                                "objectAlias": alias,
+                            }
+                        ],
+                    },
+                }
+            )
+        manifests["k8s/key-vault.yaml"] = "---\n".join(
+            _dump(document) for document in documents
+        )
 
     if request.live_url_host:
         ingress = {

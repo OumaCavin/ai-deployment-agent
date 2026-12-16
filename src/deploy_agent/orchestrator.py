@@ -411,6 +411,7 @@ class DeploymentAgent:
         is written to disk and is meant to be reviewed by a person, so it
         never carries a credential.
         """
+        self._check_key_vault_references(request)
         request = self._with_default_branch(request, token)
         repository_files, contents, workspace, branch, commit = self._load_repository(
             request, token
@@ -455,6 +456,7 @@ class DeploymentAgent:
             image_tag=image_tag,
             commit_sha=commit["sha"],
             commit_subject=commit["subject"],
+            key_vault_references=list(request.key_vault_references),
         )
         self._audit.record(
             "plan.created",
@@ -468,6 +470,43 @@ class DeploymentAgent:
         )
         self._cleanup(workspace)
         return plan
+
+    def _check_key_vault_references(self, request: DeploymentRequest) -> None:
+        """Refuse a reference that the path of the plan cannot honour.
+
+        The Key Vault CSI driver syncs the value into the namespace of the
+        cloud path, and the local and machine paths carry no driver, so a
+        reference there would name a value that never arrives.
+        """
+        references = list(request.key_vault_references)
+        if not references:
+            return
+        if request.target != "cloud":
+            raise ConfigurationError(
+                "the Key Vault reference belongs to the cloud path: the Key"
+                " Vault CSI driver syncs the value into the namespace, and the"
+                " local and machine paths carry no driver to sync it",
+                hint=(
+                    "Build the plan with --target cloud, or supply the value in"
+                    " the panel of the values instead."
+                ),
+            )
+        for reference in references:
+            if not (reference.name or "").strip():
+                raise ConfigurationError(
+                    "a Key Vault reference needs the name of the value the"
+                    " application reads",
+                    hint="Write it as NAME=VAULT/SECRET.",
+                )
+            if not (reference.vault_uri or "").strip() or not (
+                reference.secret_name or ""
+            ).strip():
+                raise ConfigurationError(
+                    f"the Key Vault reference for {reference.name} needs the"
+                    " address of the vault and the name of the secret in it",
+                    hint="Write it as NAME=VAULT/SECRET, for example"
+                    " STRIPE_SECRET_KEY=my-vault/stripe-secret.",
+                )
 
     def guidance(self, plan: DeploymentPlan) -> tuple[str, str]:
         """Ask the model what the plan misses, according to the rules.
@@ -1149,17 +1188,27 @@ class DeploymentAgent:
             raise PermissionError("the secret needs an approver")
         if self._kube is None:
             raise RuntimeError("Kubernetes client is not configured")
-        keys = list(plan.stack.startup_values)
+        # A value that lives in Azure Key Vault is synced by the driver,
+        # so it is not a value of the operator and it is not in the secret.
+        referenced = {reference.name for reference in plan.key_vault_references}
+        keys = [
+            key for key in plan.stack.startup_values if key not in referenced
+        ]
         # A value the operator supplied that the plan does not name is a
         # value the application reads, so the plan records it and the
         # workload reads it too.
         extra = [
             key
             for key in values
-            if key and key not in keys and (values.get(key) or "").strip()
+            if key
+            and key not in keys
+            and key not in referenced
+            and (values.get(key) or "").strip()
         ]
         declared = self.declare_values(plan, extra) if extra else []
-        keys = list(plan.stack.startup_values)
+        keys = [
+            key for key in plan.stack.startup_values if key not in referenced
+        ]
         if not keys:
             raise ValueError(
                 "the application reads no value, so it needs no secret"
@@ -2408,14 +2457,39 @@ class DeploymentAgent:
                 + ", ".join(f"{other}/" for other in stack.other_apps)
                 + f", and this plan deploys {stack.app_root}/"
             )
+        referenced = {reference.name for reference in request.key_vault_references}
         if stack.startup_values:
-            findings.append(
-                "the application reads "
-                + ", ".join(stack.startup_values)
-                + " before it serves, so they belong in a secret named "
-                + f"{startup_secret_name(request.service_name)} in the namespace"
-                f" {request.namespace}"
-            )
+            plain = [key for key in stack.startup_values if key not in referenced]
+            in_vault = [key for key in stack.startup_values if key in referenced]
+            if plain:
+                findings.append(
+                    "the application reads "
+                    + ", ".join(plain)
+                    + " before it serves, so they belong in a secret named "
+                    + f"{startup_secret_name(request.service_name)} in the namespace"
+                    f" {request.namespace}"
+                )
+            if in_vault:
+                findings.append(
+                    "the application reads "
+                    + ", ".join(in_vault)
+                    + " before it serves, and they live in Azure Key Vault, so"
+                    " the Key Vault CSI driver syncs them into the namespace and"
+                    " the operator never types them"
+                )
+        for reference in request.key_vault_references:
+            if reference.name not in stack.startup_values:
+                findings.append(
+                    f"the application does not read {reference.name}, so the"
+                    " reference to the vault has no effect on the workload"
+                )
+            if not reference.client_id:
+                findings.append(
+                    f"the reference for {reference.name} names no client id, so"
+                    " the driver uses the identity of the namespace itself; name"
+                    " the client id when the namespace carries more than one"
+                    " identity"
+                )
         if stack.health_limiter:
             mount = (
                 "in front of every route"

@@ -41,27 +41,35 @@ function makeElement(tag) {
       return child;
     },
     querySelectorAll: function (selector) {
-      if (selector.indexOf("[") >= 0) {
-        // The groups of the fields of a path carry an attribute.
-        const attribute = selector.replace(/[\[\]]/g, "");
-        return element.children.filter(function (child) {
+      // The DOM searches the whole tree, so the harness does as well, or
+      // a field that sits inside a label could not be addressed.
+      const found = [];
+      const matches = function (child) {
+        if (selector.indexOf("[") >= 0) {
+          // The groups of the fields of a path carry an attribute.
+          const attribute = selector.replace(/[\[\]]/g, "");
           return child.getAttribute(attribute) !== null;
-        });
-      }
-      const name = selector.replace(".", "");
-      return element.children.filter(function (child) {
+        }
+        const name = selector.replace(".", "");
         if (name === "input") {
           return child.tagName === "input";
         }
         return child.className === name || child.className.indexOf(name) >= 0;
-      });
+      };
+      const walk = function (node) {
+        (node.children || []).forEach(function (child) {
+          if (matches(child)) {
+            found.push(child);
+          }
+          walk(child);
+        });
+      };
+      walk(element);
+      return found;
     },
     querySelector: function (selector) {
-      const name = selector.replace(".", "");
-      const found = element.children.find(function (child) {
-        return child.className === name || child.className.indexOf(name) >= 0;
-      });
-      return found || null;
+      const found = element.querySelectorAll(selector);
+      return found.length ? found[0] : null;
     },
     setAttribute: function (name, value) {
       element.attributes[name] = value;

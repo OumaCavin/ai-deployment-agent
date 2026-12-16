@@ -87,6 +87,40 @@ class ServiceConnectionRefs(BaseModel):
     cluster: str = ""
 
 
+class KeyVaultReference(BaseModel):
+    """A value the application reads that lives in Azure Key Vault.
+
+    The value never leaves the vault. The cluster syncs it with the Key
+    Vault CSI driver, and the agent names the place of it and never holds
+    the value itself.
+    """
+
+    # The name the application reads, the variable in its environment.
+    name: str
+    # The address of the vault, https://<vault>.vault.azure.net.
+    vault_uri: str
+    # The name of the secret inside the vault.
+    secret_name: str
+    # The version of the secret. Empty names the current one.
+    version: str = ""
+    # The key the synced secret carries. Empty takes the name of the value.
+    object_alias: str = ""
+    # The client id of the identity the driver reads the vault with.
+    client_id: str = ""
+    # The tenant of that identity.
+    tenant_id: str = ""
+
+    def alias(self) -> str:
+        """Return the key the synced secret carries."""
+        return self.object_alias or self.name
+
+    def vault_name(self) -> str:
+        """Return the name of the vault, without the address around it."""
+        return self.vault_uri.rstrip("/").removeprefix("https://").removeprefix(
+            "http://"
+        )
+
+
 class DeploymentRequest(BaseModel):
     """Intake payload submitted through the portal or the CLI."""
 
@@ -118,6 +152,9 @@ class DeploymentRequest(BaseModel):
     # deployment. They are an input of the plan, so the same repository
     # and the same inputs generate the same advice.
     extra_prompts: list[str] = Field(default_factory=list)
+    # The values the application reads that live in Azure Key Vault. The
+    # cluster syncs them, and the agent never holds them.
+    key_vault_references: list[KeyVaultReference] = Field(default_factory=list)
     # The environment the deployment belongs to. It is empty for the
     # production environment, and it names the branch whose environment
     # this deployment is. It is an input of the plan, so the same
@@ -195,6 +232,9 @@ class DeploymentPlan(BaseModel):
     # code went out, so the hash and the subject of the commit are kept.
     commit_sha: str = ""
     commit_subject: str = ""
+    # The values that live in Azure Key Vault. They are named, never held,
+    # and the manifests carry the reference to them.
+    key_vault_references: list[KeyVaultReference] = Field(default_factory=list)
 
 
 class Finding(BaseModel):

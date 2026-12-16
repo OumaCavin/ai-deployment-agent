@@ -28,6 +28,9 @@ const state = {
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
 const planError = document.getElementById("plan-error");
+const keyVaultFields = document.getElementById("key-vault-references");
+const keyVaultAddButton = document.getElementById("key-vault-add-button");
+const keyVaultNote = document.getElementById("key-vault-note");
 const jobOutput = document.getElementById("job-output");
 const jobRecord = document.getElementById("job-record");
 const findingsOutput = document.getElementById("findings-output");
@@ -1406,6 +1409,15 @@ function planCard(plan) {
   if (values.length) {
     decisions.push({ text: values.length + " values", decision: "warn" });
   }
+  const references = plan.key_vault_references || [];
+  if (references.length) {
+    decisions.push({
+      text:
+        references.length +
+        (references.length === 1 ? " vault reference" : " vault references"),
+      decision: "info",
+    });
+  }
   decisions.push({
     text: findings.length ? findings.length + " findings" : "no finding",
     decision: findings.length ? "warn" : "ok",
@@ -1869,6 +1881,12 @@ function renderSecretFields(result) {
     secretFields.appendChild(row);
   });
   const absent = result.absent || [];
+  const referenced = result.referenced || [];
+  const inVault = referenced.length
+    ? " These values live in Azure Key Vault and the cluster syncs them: " +
+      referenced.join(", ") +
+      "."
+    : "";
   if (result.reachable === false) {
     // The cluster could not be read, so the panel does not claim that a
     // value is missing. It names the values and stops there.
@@ -1879,20 +1897,21 @@ function renderSecretFields(result) {
       ".";
     return;
   }
-  secretNote.textContent = absent.length
-    ? "the secret " +
-      result.secret +
-      " is missing " +
-      absent.length +
-      " of " +
-      required.length +
-      " values: " +
-      absent.join(", ")
-    : "the secret " +
-      result.secret +
-      " holds every value the application reads, in the namespace " +
-      result.namespace +
-      ".";
+  secretNote.textContent =
+    (absent.length
+      ? "the secret " +
+        result.secret +
+        " is missing " +
+        absent.length +
+        " of " +
+        required.length +
+        " values: " +
+        absent.join(", ")
+      : "the secret " +
+        result.secret +
+        " holds every value the application reads, in the namespace " +
+        result.namespace +
+        ".") + inVault;
 }
 
 async function loadSecret(keys) {
@@ -2151,6 +2170,70 @@ checkButton.addEventListener("click", async () => {
   }
 });
 
+// -- the values that live in Azure Key Vault --------------------------------
+
+function keyVaultRow(reference) {
+  // A reference names the value the application reads and the place of it
+  // in the vault. The value itself is never typed here.
+  const row = document.createElement("div");
+  row.className = "vault-row";
+  const fields = [
+    { name: "name", label: "the name of the value", value: reference.name || "" },
+    { name: "vault", label: "the address of the vault", value: reference.vault_uri || "" },
+    { name: "secret", label: "the secret in the vault", value: reference.secret_name || "" },
+    { name: "version", label: "the version", value: reference.version || "" },
+  ];
+  fields.forEach((field) => {
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "vault-" + field.name;
+    input.value = field.value;
+    input.placeholder = field.label;
+    label.appendChild(input);
+    row.appendChild(label);
+  });
+  return row;
+}
+
+function keyVaultReferences() {
+  // The references of the plan: the value the application reads and the
+  // place of it in the vault. A row that names no value is a row the
+  // operator has not filled in, so it is not sent.
+  const references = [];
+  if (!keyVaultFields) {
+    return references;
+  }
+  Array.prototype.forEach.call(
+    keyVaultFields.querySelectorAll(".vault-row"),
+    (row) => {
+      const name = row.querySelector(".vault-name").value.trim();
+      const vault = row.querySelector(".vault-vault").value.trim();
+      const secret = row.querySelector(".vault-secret").value.trim();
+      const version = row.querySelector(".vault-version").value.trim();
+      if (name && vault && secret) {
+        references.push({
+          name: name,
+          vault_uri: vault,
+          secret_name: secret,
+          version: version,
+        });
+      }
+    }
+  );
+  return references;
+}
+
+if (keyVaultAddButton) {
+  keyVaultAddButton.addEventListener("click", () => {
+    keyVaultFields.appendChild(keyVaultRow({}));
+    keyVaultNote.textContent =
+      "the reference names the value the application reads, the vault and" +
+      " the secret in it; the value itself stays in the vault";
+  });
+}
+
 planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const port = value(planForm, "port");
@@ -2185,6 +2268,7 @@ planForm.addEventListener("submit", async (event) => {
     live_url_host: value(planForm, "host"),
     repository_change_target: value(planForm, "changeTarget") || "",
     extra_prompts: instructionTexts(),
+    key_vault_references: keyVaultReferences(),
   };
   // The path decides what the plan carries. A machine holds no pipeline
   // and no kubeconfig, so the plan of that path holds neither.

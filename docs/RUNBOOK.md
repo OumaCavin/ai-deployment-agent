@@ -1230,6 +1230,46 @@ application when the container runs:
 Add `--dry-run` to see every command before anything is executed, and
 `--host` to reach a machine other than the one of the profile.
 
+## A value that lives in Azure Key Vault
+
+A value the application reads does not have to be typed. When it lives in
+Azure Key Vault, the operator names the place of it and the cluster syncs
+it with the Key Vault CSI driver, so the value never reaches the browser,
+the plan, the ledger, the audit log or the machine of the operator.
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/tour --target cloud --keyvault-reference STRIPE_SECRET_KEY=tour-vault.vault.azure.net/stripe-secret
+```
+
+The reference is written as NAME=VAULT/SECRET and it takes the version of
+the secret as a third part:
+
+```text
+STRIPE_SECRET_KEY=tour-vault.vault.azure.net/stripe-secret/abc123
+```
+
+| What it needs | Why | Where it comes from |
+| --- | --- | --- |
+| the Key Vault CSI driver on the cluster | the driver reads the vault and syncs the secret into the namespace | the add-on of the AKS cluster, or the manifest of the provider |
+| a workload identity | the driver has no credential of its own, it reads the vault as the workload | the identity of the namespace, named with its client id in the reference |
+| the secret in the vault | the value the application reads | the vault of the team |
+
+The manifests carry a SecretProviderClass for every reference, and the pod
+names the identity it reads the vault with. The values that do not come
+from the vault keep their own secret, and the panel of the values asks for
+those alone.
+
+The reference belongs to the cloud path. The local and machine paths carry
+no driver, so a reference there is refused while the plan is written:
+
+```text
+error: the Key Vault reference belongs to the cloud path: the Key Vault CSI
+driver syncs the value into the namespace, and the local and machine paths
+carry no driver to sync it
+hint: Build the plan with --target cloud, or supply the value in the panel
+of the values instead.
+```
+
 ## The advisory language model
 
 The model is optional. The agent plans, deploys, observes and remediates
@@ -1854,6 +1894,7 @@ The command exits with a non-zero code when a check fails.
 | The portal names a model the operator did not choose | the provider comes from the environment file and from nowhere else | set `LLM_PROVIDER` in the environment file and restart the portal; the portal names the provider, it never changes it |
 | The result of the deployment says that the deployment failed, with the reason in one line | the agent met a failure it did not expect | read the reason, fix what it names and run the deployment again; the attempt stays in the history with the same reason, and the full detail is in the log of the portal |
 | The plan was refused and the reason is under the form | the agent could not read the repository, or the configuration is missing | read **What to do** in the card: it names the address, the branch or the credential to fix, and the raw output is behind **The detail** |
+| The workload starts without the value that comes from the vault | the cluster carries no Key Vault CSI driver, or the workload has no identity to read the vault with | install the driver on the cluster and give the namespace a workload identity; the plan names the identity of every reference |
 | The terminal shows a stack trace and the portal shows nothing | the failure happened before the portal could answer | the failure is in the log of the portal, and the package of it is under the form that asked for the plan |
 | The fields of the values stay empty although a file was chosen | the file holds no line of the form `KEY=value` | open the file: a line holds the name of a value, a sign and the value, and a line that starts with a hash is a comment |
 | `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |

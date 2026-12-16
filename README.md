@@ -1183,6 +1183,29 @@ pipeline, so it needs a kubeconfig of that cluster to hold the values. The
 machine path has no cluster at all: its values are read from the environment
 of the machine.
 
+### A value that lives in Azure Key Vault
+
+A value the application reads does not have to be typed. When it lives in
+Azure Key Vault, the operator names the place of it and the cluster syncs
+it with the Key Vault CSI driver, so the value never reaches the browser,
+the plan, the ledger, the audit log or the machine of the operator.
+
+```bash
+deploy-agent plan --repo https://bitbucket.org/oumacavin/tour --target cloud --keyvault-reference STRIPE_SECRET_KEY=tour-vault.vault.azure.net/stripe-secret
+```
+
+The reference names the value the application reads, the vault, the secret
+inside it and, optionally, the version of that secret. The manifests carry
+a SecretProviderClass for it, the driver syncs the secret into the
+namespace, and the workload reads it from the secret the driver wrote. The
+values that do not come from the vault keep their own secret, and the panel
+of the values asks for those alone.
+
+The reference belongs to the cloud path: the local and machine paths carry
+no driver, so a reference there is refused while the plan is written. The
+cluster needs the Key Vault CSI driver and a workload identity, and the
+plan says so when the identity of a reference is not named.
+
 ## The recommended next step
 
 When a plan or a deployment carries an open finding, the agent builds the
