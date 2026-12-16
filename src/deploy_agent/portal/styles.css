@@ -12,6 +12,15 @@
   --accent-soft: rgba(242, 177, 52, 0.16);
   --muted-soft: rgba(154, 163, 178, 0.16);
   --error-soft: rgba(224, 108, 95, 0.14);
+  /* The colour of every decision: a thing that worked is green, a thing
+     that is under way is amber, a thing that failed is red, a thing the
+     agent proposes is blue, and a thing it does not know yet is grey. */
+  --ok: #6fbf8b;
+  --ok-soft: rgba(111, 191, 139, 0.16);
+  --info: #6aa9e0;
+  --info-soft: rgba(106, 169, 224, 0.16);
+  --warn: #f2b134;
+  --warn-soft: rgba(242, 177, 52, 0.16);
 }
 
 /* The light theme. The dark one is the default, and the button in the
@@ -30,6 +39,12 @@
   --accent-soft: rgba(138, 100, 16, 0.13);
   --muted-soft: rgba(88, 96, 112, 0.13);
   --error-soft: rgba(179, 57, 44, 0.12);
+  --ok: #2f7d52;
+  --ok-soft: rgba(47, 125, 82, 0.13);
+  --info: #2b6ca8;
+  --info-soft: rgba(43, 108, 168, 0.13);
+  --warn: #8a6410;
+  --warn-soft: rgba(138, 100, 16, 0.13);
 }
 
 * { box-sizing: border-box; }
@@ -259,9 +274,11 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   letter-spacing: 0.06em;
 }
 
-.badge.high { background: var(--accent-soft); color: var(--accent); }
-.badge.medium { background: var(--muted-soft); color: var(--muted); }
-.badge.low { background: var(--error-soft); color: var(--error); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.bad { background: var(--error-soft); color: var(--error); }
+.badge.info { background: var(--info-soft); color: var(--info); }
+.badge.idle { background: var(--muted-soft); color: var(--muted); }
 
 .card-command {
   background: var(--card);
@@ -280,6 +297,127 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   padding: 7px 12px;
   font-size: 12px;
 }
+
+/* The decisions of one object stand in a row, so they are read
+   together and not one by one. */
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+/* The progress of a run of steps. */
+.progress {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  margin: 12px 0 6px;
+}
+
+.progress-track {
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  flex: 1 1 auto;
+  height: 8px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  background: var(--ok);
+  height: 100%;
+}
+
+.progress-fill.ok { background: var(--ok); }
+.progress-fill.warn { background: var(--warn); }
+.progress-fill.bad { background: var(--error); }
+.progress-fill.info { background: var(--info); }
+.progress-fill.idle { background: var(--muted); }
+
+.progress-label {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* The events of a run, one per line, each with the colour of its own
+   outcome. */
+.events {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+.event {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.event-dot {
+  background: var(--muted);
+  border-radius: 999px;
+  flex: 0 0 auto;
+  height: 8px;
+  width: 8px;
+}
+
+.event-dot.ok { background: var(--ok); }
+.event-dot.warn { background: var(--warn); }
+.event-dot.bad { background: var(--error); }
+.event-dot.info { background: var(--info); }
+.event-dot.idle { background: var(--muted); }
+
+.event-text { color: var(--text); }
+
+.event-command {
+  color: var(--muted);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+/* A failure is packaged: the kind of it, the reason of it and what to
+   do about it. */
+.error-card {
+  border-left: 3px solid var(--error);
+}
+
+.error-card.ok { border-left-color: var(--ok); }
+.error-card.warn { border-left-color: var(--warn); }
+.error-card.bad { border-left-color: var(--error); }
+.error-card.info { border-left-color: var(--info); }
+.error-card.idle { border-left-color: var(--muted); }
+
+.hint {
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-top: 10px;
+  padding: 10px;
+}
+
+.hint-title {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hint-text {
+  color: var(--text);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+/* A reading holds a package: a card with the decisions of it, and the
+   text of it behind it. */
+.reading { display: block; }
+.reading .output { margin-top: 12px; }
 
 .fields {
   display: grid;
@@ -312,10 +450,6 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   margin-bottom: 4px;
 }
-
-.badge.ok { background: var(--accent-soft); color: var(--accent); }
-.badge.bad { background: var(--error-soft); color: var(--error); }
-.badge.pending { background: var(--muted-soft); color: var(--muted); }
 
 .deployment .card-reason { white-space: pre-wrap; }
 

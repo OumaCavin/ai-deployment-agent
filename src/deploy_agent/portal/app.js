@@ -27,6 +27,7 @@ const state = {
 
 const planForm = document.getElementById("plan-form");
 const planOutput = document.getElementById("plan-output");
+const planError = document.getElementById("plan-error");
 const jobOutput = document.getElementById("job-output");
 const jobRecord = document.getElementById("job-record");
 const findingsOutput = document.getElementById("findings-output");
@@ -96,18 +97,26 @@ function headers(extra) {
   return result;
 }
 
-function readableDetail(text) {
-  // The agent answers a refusal with the reason of it. The body of the
-  // answer is JSON, so the reason is read out of it.
+function failureFromBody(text) {
+  // The agent answers a failure with a package: the kind of it, the
+  // reason of it and what to do about it. The package travels with the
+  // error, so the panel can show it as it came.
   try {
     const parsed = JSON.parse(text);
+    if (parsed && parsed.error) {
+      const error = new Error(
+        parsed.detail || parsed.error.reason || "the agent could not finish"
+      );
+      error.failure = parsed.error;
+      return error;
+    }
     if (parsed && parsed.detail) {
-      return String(parsed.detail);
+      return new Error(String(parsed.detail));
     }
   } catch (error) {
     // The body is not JSON, so the text itself is the reason.
   }
-  return text;
+  return new Error(text);
 }
 
 async function post(url, body) {
@@ -117,8 +126,7 @@ async function post(url, body) {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(readableDetail(detail));
+    throw failureFromBody(await response.text());
   }
   return response.json();
 }
@@ -126,9 +134,237 @@ async function post(url, body) {
 async function get(url) {
   const response = await fetch(url, { headers: headers() });
   if (!response.ok) {
-    throw new Error(readableDetail(await response.text()));
+    throw failureFromBody(await response.text());
   }
   return response.json();
+}
+
+// -- the vocabulary of the decisions ---------------------------------------
+
+// The agent decides in a few ways, and every decision carries a
+// colour: a thing that worked is green, a thing that is under way is
+// amber, a thing that failed is red, a thing the agent proposes is
+// blue, and a thing it does not know yet is grey. The reader sees the
+// decision before the words of it.
+
+function badge(text, decision) {
+  const span = document.createElement("span");
+  span.className = "badge " + (decision || "idle");
+  span.textContent = text;
+  return span;
+}
+
+function badgeRow(items) {
+  // The decisions of one object stand in a row, so they are read
+  // together and not one by one.
+  const row = document.createElement("div");
+  row.className = "badges";
+  (items || []).forEach((item) => {
+    if (item && item.text) {
+      row.appendChild(badge(item.text, item.decision));
+    }
+  });
+  return row;
+}
+
+function statusDecision(status) {
+  const name = String(status || "").toLowerCase();
+  if (name === "deployed" || name === "remediated" || name === "succeeded") {
+    return "ok";
+  }
+  if (name === "failed" || name === "failure" || name === "error") {
+    return "bad";
+  }
+  if (name === "running" || name === "pipeline_created" || name === "pending") {
+    return "warn";
+  }
+  if (name === "planned" || name === "approved" || name === "created") {
+    return "info";
+  }
+  return "idle";
+}
+
+function severityDecision(severity) {
+  const name = String(severity || "").toLowerCase();
+  if (name === "error" || name === "critical") {
+    return "bad";
+  }
+  if (name === "warning" || name === "warn") {
+    return "warn";
+  }
+  if (name === "info") {
+    return "info";
+  }
+  return "idle";
+}
+
+function confidenceDecision(confidence) {
+  // The confidence of a step is not good or bad, it is how sure the
+  // agent is, so the colour says that.
+  const name = String(confidence || "").toLowerCase();
+  if (name === "high") {
+    return "info";
+  }
+  if (name === "medium") {
+    return "warn";
+  }
+  return "idle";
+}
+
+function riskDecision(risk) {
+  const name = String(risk || "").toLowerCase();
+  if (name === "low") {
+    return "ok";
+  }
+  if (name === "medium") {
+    return "warn";
+  }
+  if (name === "high") {
+    return "bad";
+  }
+  return "idle";
+}
+
+function failureDecision(kind) {
+  // The kind of a failure decides its colour: a refusal of the operator
+  // is amber, a refusal of the configuration is blue, and a failure the
+  // agent did not expect is red.
+  const name = String(kind || "").toLowerCase();
+  if (name === "validation" || name === "repository") {
+    return "warn";
+  }
+  if (name === "configuration" || name === "approval") {
+    return "info";
+  }
+  return "bad";
+}
+
+function progress(done, total, label, decision) {
+  // The steps of a run are read as a line of progress, so the reader
+  // sees how far the agent came and where it stopped.
+  const wrap = document.createElement("div");
+  wrap.className = "progress";
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const fill = document.createElement("div");
+  fill.className = "progress-fill " + (decision || "ok");
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  fill.setAttribute("style", "width: " + percent + "%");
+  track.appendChild(fill);
+  const caption = document.createElement("span");
+  caption.className = "progress-label";
+  caption.textContent = label;
+  wrap.appendChild(track);
+  wrap.appendChild(caption);
+  return wrap;
+}
+
+function eventList(events) {
+  // Every step of a run is an event, and each one carries the colour of
+  // its own outcome.
+  const list = document.createElement("div");
+  list.className = "events";
+  (events || []).forEach((event) => {
+    const row = document.createElement("div");
+    row.className = "event";
+    const dot = document.createElement("span");
+    dot.className = "event-dot " + (event.decision || "idle");
+    const text = document.createElement("span");
+    text.className = "event-text";
+    text.textContent = event.text;
+    row.appendChild(dot);
+    row.appendChild(text);
+    if (event.command) {
+      const command = document.createElement("span");
+      command.className = "event-command";
+      command.textContent = event.command;
+      row.appendChild(command);
+    }
+    list.appendChild(row);
+  });
+  return list;
+}
+
+function errorCard(failure, title) {
+  // A failure is packaged, so the reader knows what happened, what it
+  // means and what to do about it, without reading a stack trace.
+  const card = document.createElement("div");
+  card.className = "card error-card " + (failure.decision || "bad");
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const heading = document.createElement("span");
+  heading.className = "card-title";
+  heading.textContent = failure.title || title || "The agent could not finish";
+  head.appendChild(heading);
+  if (failure.kind) {
+    head.appendChild(badge(failure.kind, failure.decision || "bad"));
+  }
+  card.appendChild(head);
+  if (failure.reason) {
+    const reason = document.createElement("p");
+    reason.className = "card-reason";
+    reason.textContent = failure.reason;
+    card.appendChild(reason);
+  }
+  if (failure.hint) {
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    const label = document.createElement("span");
+    label.className = "hint-title";
+    label.textContent = "What to do";
+    const text = document.createElement("p");
+    text.className = "hint-text";
+    text.textContent = failure.hint;
+    hint.appendChild(label);
+    hint.appendChild(text);
+    card.appendChild(hint);
+  }
+  if (failure.detail) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "The detail";
+    const pre = document.createElement("pre");
+    pre.className = "card-command";
+    pre.textContent = failure.detail;
+    details.appendChild(summary);
+    details.appendChild(pre);
+    card.appendChild(details);
+  }
+  return card;
+}
+
+function failureOf(error, title) {
+  // The agent answers a failure with a package. An answer that carries
+  // no package is still shown, so a reason is never lost.
+  const packaged = error && error.failure ? error.failure : null;
+  if (packaged) {
+    return {
+      kind: packaged.kind || "failure",
+      title: packaged.title || title,
+      reason: packaged.reason || (error && error.message) || "",
+      hint: packaged.hint || "",
+      detail: packaged.detail || "",
+      decision: failureDecision(packaged.kind),
+    };
+  }
+  return {
+    kind: "failure",
+    title: title,
+    reason: (error && error.message) || "the agent could not finish",
+    hint: "",
+    detail: "",
+    decision: "bad",
+  };
+}
+
+function showFailure(container, error, title) {
+  // A failure is shown where the thing that failed would have been, so
+  // the reader finds it without looking for it.
+  if (!container) {
+    return;
+  }
+  container.textContent = "";
+  container.appendChild(errorCard(failureOf(error, title), title));
 }
 
 // The theme of the page. The dark one is the default, the reader may
@@ -419,16 +655,6 @@ function statusLabel(status) {
   return status || "planned";
 }
 
-function statusClass(status) {
-  if (status === "deployed" || status === "remediated") {
-    return "ok";
-  }
-  if (status === "failed") {
-    return "bad";
-  }
-  return "pending";
-}
-
 function describeDeployment(record) {
   const lines = [];
   lines.push("id         : " + record.id);
@@ -475,7 +701,7 @@ function deploymentCard(record) {
   title.className = "card-title";
   title.textContent = record.service || "(unnamed service)";
   const badge = document.createElement("span");
-  badge.className = "badge " + statusClass(record.status);
+  badge.className = "badge " + statusDecision(record.status);
   badge.textContent = statusLabel(record.status);
   head.appendChild(title);
   head.appendChild(badge);
@@ -679,7 +905,7 @@ function issueCard(service, issue) {
   title.className = "card-title";
   title.textContent = service.service + ": " + issue.signature;
   const badge = document.createElement("span");
-  badge.className = "badge " + (issue.repeated ? "high" : "medium");
+  badge.className = "badge " + (issue.repeated ? "bad" : "warn");
   badge.textContent = issue.count + "x";
   head.appendChild(title);
   head.appendChild(badge);
@@ -862,12 +1088,6 @@ function describeJob(job) {
     lines.push("  namespace  : " + extra.namespace);
     lines.push("  cluster    : " + extra.cluster);
     lines.push("");
-    (extra.steps || []).forEach((entry, index) => {
-      const outcome = entry.returncode === 0 ? "ok" : "failed";
-      lines.push("  " + (index + 1) + ". " + entry.purpose + ": " + outcome);
-      lines.push("     " + entry.command);
-    });
-    lines.push("");
     if (failed) {
       lines.push("fix the reasons above and deploy again; the application answers");
       lines.push("at http://localhost:" + extra.port + " once the rollout is ready.");
@@ -880,6 +1100,127 @@ function describeJob(job) {
     lines.push("");
   }
   return lines.join("\n");
+}
+
+function findingCard(finding) {
+  // A finding is a card: its signature, the colour of its severity and
+  // what the agent knows about it.
+  const card = document.createElement("div");
+  card.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent = finding.signature;
+  head.appendChild(title);
+  head.appendChild(
+    badge(finding.severity || "error", severityDecision(finding.severity))
+  );
+  card.appendChild(head);
+  const summary = document.createElement("p");
+  summary.className = "card-reason";
+  summary.textContent = finding.summary || "";
+  card.appendChild(summary);
+  (finding.evidence || []).forEach((line) => {
+    const evidence = document.createElement("p");
+    evidence.className = "card-reason";
+    evidence.textContent = "evidence: " + line;
+    card.appendChild(evidence);
+  });
+  (finding.proposed_actions || []).forEach((action) => {
+    const proposed = document.createElement("p");
+    proposed.className = "card-reason";
+    proposed.textContent = "action: " + action;
+    card.appendChild(proposed);
+  });
+  if (finding.fix_scope === "repository") {
+    const scope = document.createElement("p");
+    scope.className = "card-kind";
+    scope.textContent =
+      "the fix lives in the repository, so no change on the cluster fixes it";
+    card.appendChild(scope);
+  }
+  return card;
+}
+
+function actionCard(action) {
+  // An action is a card: the kind of it, the risk it carries and the
+  // command that would run it.
+  const card = document.createElement("div");
+  card.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent = action.kind;
+  head.appendChild(title);
+  head.appendChild(
+    badge((action.risk || "unknown") + " risk", riskDecision(action.risk))
+  );
+  card.appendChild(head);
+  const description = document.createElement("p");
+  description.className = "card-reason";
+  description.textContent = action.description || "";
+  card.appendChild(description);
+  if (action.command) {
+    const command = document.createElement("pre");
+    command.className = "card-command";
+    command.textContent = action.command;
+    card.appendChild(command);
+  }
+  return card;
+}
+
+function renderFindings(container, findings) {
+  // The findings are cards, so the severity of each one is a colour and
+  // not a word in a wall of text.
+  if (!container) {
+    return;
+  }
+  container.textContent = "";
+  const items = findings || [];
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "card-kind";
+    empty.textContent =
+      "The observation found no finding: the workload behaves as it should.";
+    container.appendChild(empty);
+    return;
+  }
+  const list = document.createElement("div");
+  list.className = "cards";
+  items.forEach((finding) => {
+    list.appendChild(findingCard(finding));
+  });
+  container.appendChild(list);
+}
+
+function renderActions(container, actions, note) {
+  // The actions are cards as well, so the risk of each one is a colour.
+  if (!container) {
+    return;
+  }
+  container.textContent = "";
+  if (note) {
+    const line = document.createElement("p");
+    line.className = "card-kind";
+    line.textContent = note;
+    container.appendChild(line);
+  }
+  const items = actions || [];
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "card-kind";
+    empty.textContent = "The agent proposes no action: there is nothing to fix.";
+    container.appendChild(empty);
+    return;
+  }
+  const list = document.createElement("div");
+  list.className = "cards";
+  items.forEach((action) => {
+    list.appendChild(actionCard(action));
+  });
+  container.appendChild(list);
 }
 
 function describeFindings(findings) {
@@ -927,10 +1268,81 @@ function describeActions(actions) {
   return lines.join("\n");
 }
 
+function jobEvents(job) {
+  // The events of a deployment are its steps, and each one carries the
+  // colour of its own outcome.
+  const extra = job.extra || {};
+  const steps = extra.steps || [];
+  if (steps.length) {
+    return steps.map((step) => ({
+      text: step.purpose,
+      command: step.command,
+      decision: step.returncode === 0 ? "ok" : "bad",
+    }));
+  }
+  return (job.events || []).map((event) => ({
+    text: event,
+    decision: statusDecision(job.status),
+  }));
+}
+
+function jobCard(job) {
+  // The result of a deployment is a package: the state of it, the
+  // progress of the steps, and the reading of it.
+  const extra = job.extra || {};
+  const card = document.createElement("div");
+  card.className = "card";
+  const decisions = [
+    { text: statusLabel(job.status), decision: statusDecision(job.status) },
+  ];
+  if (job.live_url) {
+    const answered = extra.live_url_verified === true;
+    decisions.push({
+      text: answered ? "the address answers" : "the address does not answer yet",
+      decision: answered ? "ok" : "warn",
+    });
+  }
+  const failures = extra.failures || [];
+  if (failures.length) {
+    decisions.push({
+      text:
+        failures.length + (failures.length === 1 ? " failed step" : " failed steps"),
+      decision: "bad",
+    });
+  }
+  card.appendChild(badgeRow(decisions));
+
+  const reading = document.createElement("pre");
+  reading.className = "output";
+  reading.textContent = describeJob(job);
+  card.appendChild(reading);
+
+  const steps = extra.steps || [];
+  if (steps.length) {
+    // The steps that ran are known, so the progress of the deployment
+    // is a line the reader can see.
+    const done = steps.filter((step) => step.returncode === 0).length;
+    card.appendChild(
+      progress(
+        done,
+        steps.length,
+        done + " of " + steps.length + " steps succeeded",
+        failures.length ? "bad" : "ok"
+      )
+    );
+  }
+  const events = jobEvents(job);
+  if (events.length) {
+    card.appendChild(eventList(events));
+  }
+  return card;
+}
+
 function showJob(job) {
   // The result of the deployment belongs to the panel that holds the
   // button that started it, so it stays there.
-  jobOutput.textContent = describeJob(job);
+  jobOutput.textContent = "";
+  jobOutput.appendChild(jobCard(job));
   jobRecord.textContent = JSON.stringify(job, null, 2);
 }
 
@@ -948,6 +1360,99 @@ function resetObservation() {
   }
   // The tab of the observation closes with the observation.
   selectTab("work", state.tabs.work);
+}
+
+function noteCard(text, label, decision) {
+  // A note of the agent is a card as well, and it carries the colour of
+  // the decision it is.
+  const card = document.createElement("div");
+  card.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent = text;
+  head.appendChild(title);
+  head.appendChild(badge(label || "finding", decision || "warn"));
+  card.appendChild(head);
+  return card;
+}
+
+function planCard(plan) {
+  // The plan is a package as well: what it deploys, what the agent
+  // found in the source, and the detail of it behind a toggle.
+  const request = plan.request || {};
+  const stack = plan.stack || {};
+  const findings = plan.findings || [];
+  const card = document.createElement("div");
+  card.className = "card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("span");
+  title.className = "card-title";
+  title.textContent =
+    "The plan of " + (request.service_name || "the application");
+  head.appendChild(title);
+  card.appendChild(head);
+
+  const decisions = [{ text: request.target || "cloud", decision: "info" }];
+  if (stack.language) {
+    decisions.push({ text: stack.language, decision: "idle" });
+  }
+  if (stack.framework && stack.framework !== "unknown") {
+    decisions.push({ text: stack.framework, decision: "idle" });
+  }
+  const values = stack.startup_values || [];
+  if (values.length) {
+    decisions.push({ text: values.length + " values", decision: "warn" });
+  }
+  decisions.push({
+    text: findings.length ? findings.length + " findings" : "no finding",
+    decision: findings.length ? "warn" : "ok",
+  });
+  card.appendChild(badgeRow(decisions));
+
+  if ((stack.evidence || []).length) {
+    const evidence = document.createElement("p");
+    evidence.className = "card-reason";
+    evidence.textContent = stack.evidence.join("\n");
+    card.appendChild(evidence);
+  }
+  if (findings.length) {
+    const list = document.createElement("div");
+    list.className = "cards";
+    findings.forEach((finding) => {
+      list.appendChild(
+        noteCard(
+          typeof finding === "string" ? finding : finding.summary || "",
+          "finding",
+          "warn"
+        )
+      );
+    });
+    card.appendChild(list);
+  }
+
+  // The detail of the plan is a wall of text, and it sits behind a
+  // toggle, so the reader sees the summary first.
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "The detail of the plan";
+  const pre = document.createElement("pre");
+  pre.className = "card-command";
+  pre.textContent = describePlan(plan);
+  details.appendChild(summary);
+  details.appendChild(pre);
+  card.appendChild(details);
+  return card;
+}
+
+function renderPlan(container, plan) {
+  if (!container) {
+    return;
+  }
+  container.textContent = "";
+  container.appendChild(planCard(plan));
 }
 
 function describePlan(plan) {
@@ -1107,7 +1612,7 @@ function renderSuggestions(items) {
     title.className = "card-title";
     title.textContent = item.title;
     const badge = document.createElement("span");
-    badge.className = "badge " + item.confidence;
+    badge.className = "badge " + confidenceDecision(item.confidence);
     badge.textContent = item.confidence;
     head.appendChild(title);
     head.appendChild(badge);
@@ -1619,12 +2124,30 @@ checkButton.addEventListener("click", async () => {
         " on " + result.branch + ", readable";
       checkOutput.className = "note ok";
     } else {
-      checkOutput.textContent = "not readable: " + result.reason;
-      checkOutput.className = "note bad";
+      // The repository could not be read, and the operator has to fix
+      // the address, the branch or the credential.
+      checkOutput.className = "";
+      checkOutput.textContent = "";
+      checkOutput.appendChild(
+        errorCard(
+          {
+            kind: "repository",
+            title: "The repository could not be read",
+            reason: result.reason || "the agent could not read the repository",
+            hint:
+              "Check the address of the repository, the branch it publishes" +
+              " and the token of the repository. A private repository needs" +
+              " a token with the read scope.",
+            detail: "",
+            decision: "warn",
+          },
+          "The repository could not be read"
+        )
+      );
     }
   } catch (error) {
-    checkOutput.textContent = "the check failed: " + error.message;
-    checkOutput.className = "note bad";
+    checkOutput.className = "";
+    showFailure(checkOutput, error, "The check failed");
   }
 });
 
@@ -1690,7 +2213,9 @@ planForm.addEventListener("submit", async (event) => {
     executeButton.disabled = false;
     executeButton.textContent = label.button;
     deployNote.textContent = label.note;
-    planOutput.textContent = describePlan(plan);
+    renderPlan(planOutput, plan);
+    // A plan that was built leaves no failure behind.
+    planError.textContent = "";
     // The deployment of the page appears with its plan, and the tabs
     // that have content are the ones the reader may open.
     state.planRequest = plan.request || {};
@@ -1716,7 +2241,10 @@ planForm.addEventListener("submit", async (event) => {
     await loadSecret();
     await refreshSuggestions();
   } catch (error) {
-    planOutput.textContent = "Plan failed: " + error.message;
+    // The plan could not be built. The failure belongs to the panel that
+    // asked for the plan, because the deployment it would have opened
+    // does not exist yet.
+    showFailure(planError, error, "The plan could not be built");
   }
 });
 
@@ -1744,7 +2272,7 @@ executeButton.addEventListener("click", async () => {
   } catch (error) {
     // The agent answers a failure with the reason of it, and the reason
     // is what the operator has to fix, so it is shown as it came.
-    jobOutput.textContent = error.message || "the deployment failed";
+    showFailure(jobOutput, error, "The deployment failed");
     executeButton.disabled = false;
     // The attempt is in the history, so the reader sees it there too.
     await loadDeployments();
@@ -1757,11 +2285,13 @@ observeButton.addEventListener("click", async () => {
   }
   try {
     const job = await post("/api/jobs/" + state.jobId + "/observe", {});
-    findingsOutput.textContent = describeFindings(job.findings);
+    renderFindings(findingsOutput, job.findings || []);
     const remediation = await get("/api/jobs/" + state.jobId + "/remediation");
-    remediationOutput.textContent =
-      noteAboutRepositoryFixes(job.findings || []) +
-      describeActions(remediation.actions);
+    renderActions(
+      remediationOutput,
+      remediation.actions,
+      noteAboutRepositoryFixes(job.findings || [])
+    );
     // The observation is a view of its own, and it appears when the
     // operator has asked for it.
     markReady("work-view-findings", true);
@@ -1773,7 +2303,11 @@ observeButton.addEventListener("click", async () => {
     selectTab("work", "work-tab-findings");
     await refreshSuggestions();
   } catch (error) {
-    findingsOutput.textContent = "Observation failed: " + error.message;
+    // The observation failed, and the panel behind the tab carries the
+    // reason of it, so the tab opens and the reader sees it.
+    showFailure(findingsOutput, error, "The workload could not be observed");
+    markReady("work-view-findings", true);
+    selectTab("work", "work-tab-findings");
   }
 });
 

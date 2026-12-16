@@ -219,7 +219,10 @@ def test_the_portal_reports_a_missing_azure_devops_configuration(tmp_path, sampl
     response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
 
     assert response.status_code == 400
-    detail = response.json()["detail"]
+    body = response.json()
+    detail = body["detail"]
     assert "Azure DevOps" in detail
-    assert "AZURE_DEVOPS_ORG" in detail
+    # The hint travels in the package of the failure, so the portal can
+    # show what to do about it.
+    assert "AZURE_DEVOPS_ORG" in body["error"]["hint"]
 

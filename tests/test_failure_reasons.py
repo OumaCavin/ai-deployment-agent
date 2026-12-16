@@ -137,9 +137,54 @@ def test_a_configuration_problem_still_answers_with_its_hint(tmp_path, sample_ap
     )
 
     assert response.status_code == 400
-    detail = response.json()["detail"]
-    assert "the registry is not configured" in detail
-    assert "AZURE_CONTAINER_REGISTRY_PASSWORD" in detail
+    body = response.json()
+    assert "the registry is not configured" in body["detail"]
+    # The hint travels in the package of the failure, so the portal can
+    # show what to do about it.
+    assert "AZURE_CONTAINER_REGISTRY_PASSWORD" in body["error"]["hint"]
+    assert body["error"]["kind"] == "configuration"
+
+
+def test_a_repository_that_cannot_be_read_answers_with_a_package(tmp_path, sample_app):
+    """The plan of an unreachable repository comes packaged, not as a stack.
+
+    The operator has to fix the address, the branch or the credential, so
+    the answer names what went wrong and what to do about it.
+    """
+    from deploy_agent.repositories import RepositoryAccessError
+
+    app = create_app()
+    client = TestClient(app)
+
+    def refuse(request, token=""):
+        raise RepositoryAccessError(
+            "github clone failed: warning: Could not find remote branch main"
+        )
+
+    app.state.agent.plan = refuse
+
+    response = client.post(
+        "/api/plans",
+        json={
+            "repository": {
+                "provider": "github",
+                "url": "https://github.com/team/app",
+                "branch": "main",
+            },
+            "service_name": "app",
+            "namespace": "apps",
+        },
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert "Could not find remote branch main" in body["detail"]
+    package = body["error"]
+    assert package["kind"] == "repository"
+    assert package["title"] == "The repository could not be read"
+    assert "Could not find remote branch main" in package["reason"]
+    assert "the branch has to exist on the remote" in package["hint"]
+    assert "Traceback" not in package["detail"]
 
 
 def test_an_unexpected_failure_anywhere_is_answered_in_words(tmp_path, monkeypatch):

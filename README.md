@@ -1003,6 +1003,47 @@ together:
 | `src/deploy_agent/knowledge/artifact-rules.md` | the contract of the container file, the pipeline, the manifests and the build context |
 | `src/deploy_agent/knowledge/verification.md` | the checks, the reproduce comparison and how to prove a deployment |
 
+### The readings, the decisions and the failures
+
+Every reading of the portal is packaged, so a reader sees the decision
+before the words of it.
+
+**The colours of the decisions.** The agent decides in a few ways and every
+decision has a colour: a thing that worked is green, a thing that is under
+way is amber, a thing that failed is red, a thing the agent proposes is
+blue, and a thing it does not know yet is grey. The state of a deployment,
+the severity of a finding, the confidence of a step, the risk of an action
+and the kind of a failure each carry their own colour, and a badge names
+them beside the text.
+
+**The progress of a run.** The steps of a deployment are read as a line of
+progress: the bar says how many steps succeeded, and every step is one
+event with a dot of the colour of its own outcome, so a reader sees where
+the deployment stopped.
+
+**The failures.** A failure is never a bare status code and never a stack
+trace in the terminal alone. The agent answers with a package: the kind of
+the failure, the reason of it, and what to do about it. The portal shows it
+where the thing that failed would have been, so a plan that could not be
+built is reported under the form that asked for it.
+
+```text
+The repository could not be read                              [REPOSITORY]
+
+the agent could not read the repository: github clone failed: warning:
+Could not find remote branch main to clone.
+
+WHAT TO DO
+
+Check the address of the repository, the branch it publishes and the token
+of the repository. A private repository needs a token with the read scope,
+and the branch has to exist on the remote.
+```
+
+The detail of the failure stays behind a toggle, for the reader who wants
+the raw output, and it carries no credential: it is redacted before it
+leaves the agent.
+
 Ask the model about any plan at any time:
 
 ```bash

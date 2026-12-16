@@ -195,6 +195,11 @@ globalThis.fetch = async function (url, options) {
   return {
     ok: response.ok !== false,
     json: async function () { return response.body || {}; },
+    // The body of a failure is read as text, and the portal reads the
+    // package of the failure out of it.
+    text: async function () {
+      return response.text || JSON.stringify(response.body || {});
+    },
   };
 };
 """

@@ -348,6 +348,58 @@ path and the cloud path. Deploy a plan of the machine path with
 'deploy-agent vm-deploy --plan <the plan file>'.
 ```
 
+### A failure in the portal
+
+A failure is packaged, and the package is shown where the thing that failed
+would have been. The kind of the failure, the reason of it and what to do
+about it travel in the answer of the agent, and the portal shows all three:
+
+```text
+The repository could not be read                              [REPOSITORY]
+
+the agent could not read the repository: github clone failed: warning:
+Could not find remote branch main to clone.
+
+WHAT TO DO
+
+Check the address of the repository, the branch it publishes and the token
+of the repository. A private repository needs a token with the read scope,
+and the branch has to exist on the remote.
+
+The detail
+```
+
+The raw output stays behind **The detail**, and it carries no credential: the
+reason is redacted before it leaves the agent. A failure that the agent did
+not expect is answered in words as well, and the whole trace is in the log
+of the portal.
+
+A plan that could not be built is reported under the form that asked for it,
+because the deployment it would have opened does not exist yet.
+
+### The colours of the decisions
+
+The agent decides in a few ways, and every decision has a colour:
+
+| Colour | What it means | Where it appears |
+| --- | --- | --- |
+| green | it worked | a deployment that is up, an address that answers, an action of low risk |
+| amber | it is under way, or it needs attention | a run that is going, a finding of a warning, a step of medium confidence |
+| red | it failed | a failed deployment, a finding of an error, a step that failed, a failure of the agent |
+| blue | the agent proposes it | the path of a plan, an approved change, a step of high confidence |
+| grey | the agent does not know it yet | the stack of a plan, a step of low confidence |
+
+The state of a deployment, the severity of a finding, the confidence of a
+step, the risk of an action and the kind of a failure each carry their own
+colour, and a badge names them beside the text.
+
+### The progress of a deployment
+
+The steps of a deployment are read as a line of progress. The bar says how
+many of the steps succeeded, and every step is one event with a dot of the
+colour of its own outcome, so a reader sees where the deployment stopped
+without opening the record of the job.
+
 ### The panels of the page
 
 The page carries three panels: the history of the deployments, the form of
@@ -1776,6 +1828,8 @@ The command exits with a non-zero code when a check fails.
 | The advisory model stays disabled although the four values are in the environment file | the environment file still carries `LLM_PROVIDER=disabled`, which switches the model off on purpose | remove that line or set it to `azure`, then run `deploy-agent model-check` |
 | The portal names a model the operator did not choose | the provider comes from the environment file and from nowhere else | set `LLM_PROVIDER` in the environment file and restart the portal; the portal names the provider, it never changes it |
 | The result of the deployment says that the deployment failed, with the reason in one line | the agent met a failure it did not expect | read the reason, fix what it names and run the deployment again; the attempt stays in the history with the same reason, and the full detail is in the log of the portal |
+| The plan was refused and the reason is under the form | the agent could not read the repository, or the configuration is missing | read **What to do** in the card: it names the address, the branch or the credential to fix, and the raw output is behind **The detail** |
+| The terminal shows a stack trace and the portal shows nothing | the failure happened before the portal could answer | the failure is in the log of the portal, and the package of it is under the form that asked for the plan |
 | The fields of the values stay empty although a file was chosen | the file holds no line of the form `KEY=value` | open the file: a line holds the name of a value, a sign and the value, and a line that starts with a hash is a comment |
 | `project-list` is refused with 401 or 203 | the token is wrong, expired, or belongs to another organization | create a new token in the organization that `AZURE_DEVOPS_ORG` names, with the four scopes of the runbook |
 | `project-list` is refused with 404 | the organization name does not match the address | the name is the part after `dev.azure.com/` in the browser address |

@@ -7,6 +7,7 @@ execute it under an approval, observe the workload, and approve a remediation.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import hashlib
 import hmac
@@ -27,7 +28,11 @@ from .integrations.kubernetes import KubernetesError
 from .models import DeploymentJob, DeploymentRequest, utc_now
 from .orchestrator import DeploymentAgent
 from . import prompts
-from .repositories import parse_repository_url, service_name_from_url
+from .repositories import (
+    RepositoryAccessError,
+    parse_repository_url,
+    service_name_from_url,
+)
 from .secrets import values_template
 from .security import credential_values, redact
 from .validation import check_namespace, check_service_name
@@ -51,6 +56,63 @@ def readable_failure(error: BaseException, action: str = "the request") -> str:
         f"{action} failed: {type(error).__name__}: {reason} "
         "The detail is in the log of the portal."
     )
+
+
+class AgentFailure(Exception):
+    """A failure the operator can act on, with its reason packaged.
+
+    The portal shows a failure as a package: the kind of it, the reason
+    of it and what to do about it. The plain reason stays in the detail
+    of the answer, so the command line and the older clients read it the
+    way they always did.
+    """
+
+    def __init__(
+        self,
+        kind: str,
+        title: str,
+        reason: str,
+        hint: str = "",
+        detail: str = "",
+        status_code: int = 400,
+    ) -> None:
+        super().__init__(reason)
+        self.kind = kind
+        self.title = title
+        self.reason = reason
+        self.hint = hint
+        self.detail = detail
+        self.status_code = status_code
+
+    def body(self) -> dict[str, Any]:
+        """Return the answer the portal shows."""
+        return {
+            "detail": self.reason,
+            "error": {
+                "kind": self.kind,
+                "title": self.title,
+                "reason": self.reason,
+                "hint": self.hint,
+                "detail": self.detail,
+            },
+        }
+
+
+def error_package(
+    kind: str,
+    title: str,
+    reason: str,
+    hint: str = "",
+    detail: str = "",
+) -> dict[str, Any]:
+    """Return the package of a failure, for an answer of any kind."""
+    return {
+        "kind": kind,
+        "title": title,
+        "reason": reason,
+        "hint": hint,
+        "detail": detail,
+    }
 
 
 class ApprovalPayload(BaseModel):
@@ -187,6 +249,16 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
     app.state.agent = agent
     app.state.plans = {}
 
+    @app.exception_handler(AgentFailure)
+    async def agent_failure(request: Request, error: AgentFailure) -> JSONResponse:
+        """Answer a failure the operator can act on, as a package.
+
+        The kind of the failure, the reason of it and what to do about
+        it travel in the answer, so the portal can show them as they
+        came instead of printing them.
+        """
+        return JSONResponse(status_code=error.status_code, content=error.body())
+
     @app.exception_handler(Exception)
     async def unhandled_failure(request: Request, error: Exception) -> JSONResponse:
         """Answer an unexpected failure in words.
@@ -196,9 +268,22 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         redacted, so a credential never reaches the browser.
         """
         LOGGER.exception("the portal failed on %s", request.url.path)
+        reason = readable_failure(error, "the request")
         return JSONResponse(
             status_code=500,
-            content={"detail": readable_failure(error, "the request")},
+            content={
+                "detail": reason,
+                "error": error_package(
+                    "unexpected",
+                    "The agent met a failure it did not expect",
+                    reason,
+                    hint=(
+                        "Read the log of the portal: it carries the detail of"
+                        " the failure."
+                    ),
+                    detail=redact(str(error), credential_values()),
+                ),
+            },
         )
 
     token = settings.portal_token
@@ -406,7 +491,43 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 ),
             }
         )
-        plan = agent.plan(request, payload.repository_token)
+        try:
+            plan = agent.plan(request, payload.repository_token)
+        except RepositoryAccessError as error:
+            # The repository could not be read, and the operator has to
+            # fix the address, the branch or the credential. The reason
+            # travels packaged, so the portal shows it instead of
+            # printing a stack trace in the terminal.
+            raise AgentFailure(
+                "repository",
+                "The repository could not be read",
+                "the agent could not read the repository: " + str(error),
+                hint=(
+                    "Check the address of the repository, the branch it"
+                    " publishes and the token of the repository. A private"
+                    " repository needs a token with the read scope, and the"
+                    " branch has to exist on the remote."
+                ),
+                detail=str(error),
+            ) from error
+        except ConfigurationError as error:
+            raise AgentFailure(
+                "configuration",
+                "The agent is not configured for this",
+                error.message,
+                hint=error.hint,
+                detail=error.message,
+            ) from error
+        except ValueError as error:
+            raise AgentFailure(
+                "validation",
+                "The plan was refused",
+                str(error),
+                hint=(
+                    "Fix the request in the form and generate the plan again."
+                ),
+                detail=str(error),
+            ) from error
         agent.register_plan(plan)
         app.state.plans[plan.id] = plan
         return plan.model_dump()
@@ -618,20 +739,48 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
         try:
             result = bound.apply_secret(plan, payload.values, payload.approver)
         except PermissionError as error:
-            raise HTTPException(status_code=403, detail=str(error)) from error
+            raise AgentFailure(
+                "approval",
+                "The change was not approved",
+                str(error),
+                hint="Name the approver of the change and try again.",
+                status_code=403,
+            ) from error
         except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise AgentFailure(
+                "validation",
+                "The secret was refused",
+                str(error),
+                hint="Fill the fields of the values and try again.",
+                detail=str(error),
+            ) from error
         except RuntimeError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise AgentFailure(
+                "configuration",
+                "The agent is not configured for this",
+                str(error),
+                hint=(
+                    "Check the credentials of the path of the plan, and run"
+                    " 'deploy-agent doctor' to see what the agent found."
+                ),
+                detail=str(error),
+            ) from error
         except Exception as error:
             # The failure names what happened, and the values the
             # operator supplied are taken out of it, so a value never
             # reaches the browser through an error.
             LOGGER.exception("the secret of the plan %s was not created", plan.id)
-            detail = redact(
+            reason = redact(
                 readable_failure(error, "the secret"), list(payload.values.values())
             )
-            raise HTTPException(status_code=500, detail=detail) from error
+            raise AgentFailure(
+                "unexpected",
+                "The secret was not created",
+                reason,
+                hint="Read the log of the portal: it carries the detail of the failure.",
+                detail=redact(str(error), list(payload.values.values())),
+                status_code=500,
+            ) from error
         return {
             "plan_id": plan.id,
             "secret": result["secret"],
@@ -688,10 +837,13 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             else:
                 job = agent.execute(plan, payload.approver, wait=False)
         except ConfigurationError as error:
-            detail = error.message
-            if error.hint:
-                detail = f"{detail} {error.hint}"
-            raise HTTPException(status_code=400, detail=detail) from error
+            raise AgentFailure(
+                "configuration",
+                "The agent is not configured for this",
+                error.message,
+                hint=error.hint,
+                detail=error.message,
+            ) from error
         except HTTPException:
             raise
         except Exception as error:
@@ -721,7 +873,14 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                     extra={"target": plan.request.target, "mode": plan.request.target},
                 )
             )
-            raise HTTPException(status_code=500, detail=detail) from error
+            raise AgentFailure(
+                "unexpected",
+                "The deployment failed",
+                detail,
+                hint="Read the log of the portal: it carries the detail of the failure.",
+                detail=redact(str(error), credential_values()),
+                status_code=500,
+            ) from error
         return job.model_dump()
 
     @app.get("/api/jobs/{job_id}", dependencies=guard)
