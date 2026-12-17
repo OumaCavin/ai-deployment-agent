@@ -1055,7 +1055,9 @@ now, is ready and has rolled out, is a workload that recovered on its own,
 and the panel says so instead of leaving the reader with a failure above and
 a quiet observation below. A workload that runs but did not roll out did
 not recover, and the panel says that too: the number of the replicas that
-are ready, and the number that were updated.
+are ready, and the number that were updated. A deployment that succeeded
+is read the other way round: the panel says the deployment succeeded and
+the workload runs now, with the replicas that are ready.
 The agent may propose only
 six of them, and each one waits for an approval that names the person who
 accepted it: roll the deployment back, restart its pods, raise the replicas,

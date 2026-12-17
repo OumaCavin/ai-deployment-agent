@@ -404,3 +404,30 @@ def test_the_relaxed_probe_gives_the_application_time_to_start():
     assert relaxed
     assert "initialDelaySeconds" in relaxed[0].command
     assert "failureThreshold" in relaxed[0].command
+
+
+def test_the_note_of_a_successful_deployment_says_how_the_two_fit(settings, sample_app, tmp_path):
+    """The observation of a healthy workload is tied to the deployment."""
+    agent, _ = _agent(settings, tmp_path, [{"name": "api-1", "phase": "Running", "ready": True}], ROLLOUT_FINISHED)
+    plan = _plan(agent, sample_app)
+    job = agent.execute(plan, "cavin.otieno")
+    job.status = "deployed"
+
+    agent.observe(job)
+
+    note = job.extra.get("observation_note", "")
+    assert "The deployment succeeded" in note
+    assert "2 of 2 replicas are ready" in note
+
+
+def test_the_note_of_a_successful_deployment_without_a_rollout(settings, sample_app, tmp_path):
+    """A workload outside a cluster has no rollout to report."""
+    agent, _ = _agent(settings, tmp_path, [{"name": "api-1", "phase": "Running", "ready": True}], {})
+    plan = _plan(agent, sample_app)
+    job = agent.execute(plan, "cavin.otieno")
+    job.status = "deployed"
+
+    agent.observe(job)
+
+    note = job.extra.get("observation_note", "")
+    assert "The deployment succeeded, and the workload runs now." in note

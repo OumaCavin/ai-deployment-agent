@@ -832,6 +832,15 @@ A reader who sees a failure above and a quiet observation below is told
 what happened, instead of being left with two facts that look like a
 contradiction.
 
+A deployment that succeeded is read the other way round, and the panel
+says so as well:
+
+```text
+The observation read 2 pods, their events and their logs, and named no
+failure. The deployment succeeded, and the workload runs now: 2 of 2
+replicas are ready and 2 of 2 were updated.
+```
+
 A workload that runs but did not roll out did not recover, and the panel
 says that instead. The agent reads the rollout of the deployment as well
 as the pods, because a pod that runs and is not ready keeps the rollout

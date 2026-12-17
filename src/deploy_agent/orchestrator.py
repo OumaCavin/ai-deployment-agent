@@ -2569,6 +2569,21 @@ class DeploymentAgent:
             return read + (
                 " The deployment failed before, and the workload does not run now."
             )
+        if job.status == "deployed":
+            if not running:
+                return read + (
+                    " The deployment succeeded, and the workload does not run now."
+                )
+            words = _rollout_words(rollout) if rollout else ""
+            if words:
+                return read + (
+                    " The deployment succeeded, and the workload runs now: "
+                    + words
+                    + "."
+                )
+            return read + (
+                " The deployment succeeded, and the workload runs now."
+            )
         if job.status == "remediated":
             if running and not not_ready:
                 return read + (
