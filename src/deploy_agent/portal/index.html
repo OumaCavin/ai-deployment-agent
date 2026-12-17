@@ -24,10 +24,10 @@
   <p>Repository to Kubernetes, with an approval before every change.</p>
   <div class="header-row">
     <label class="token">Portal token
-      <input id="portal-token" type="password" autocomplete="off"
+      <input title="The token that opens the API of the agent itself. It is not the credential of the repository." id="portal-token" type="password" autocomplete="off"
         placeholder="only when the portal asks for one" />
     </label>
-    <button type="button" id="theme-button" class="theme">Light theme</button>
+    <button title="Switch between the dark and the light theme. The choice is kept in the browser." type="button" id="theme-button" class="theme">Light theme</button>
   </div>
 </header>
 
@@ -35,22 +35,22 @@
   <section class="panel" id="history-panel">
     <h2>Deployments</h2>
     <div class="tabs" id="history-tabs" role="tablist" hidden>
-      <button type="button" id="history-tab-deployments" class="tab selected"
+      <button title="Every deployment the agent made." type="button" id="history-tab-deployments" class="tab selected"
         role="tab" aria-selected="true" aria-controls="history-view-deployments">Deployments</button>
-      <button type="button" id="history-tab-issues" class="tab"
+      <button title="The findings of the deployments of a service, grouped." type="button" id="history-tab-issues" class="tab"
         role="tab" aria-selected="false" aria-controls="history-view-issues">Issues</button>
     </div>
     <div id="history-view-deployments" role="tabpanel" aria-labelledby="history-tab-deployments" data-ready="true">
       <p class="note">The history of the agent. Every deployment is kept, so a reader sees what was deployed, where it went, who approved it and whether the address answers.</p>
       <div class="filters">
-        <label>Service<select id="deployment-service"></select></label>
-        <label>Path<select id="deployment-target">
+        <label>Service<select title="Only the deployments of this service." id="deployment-service"></select></label>
+        <label>Path<select title="Only the deployments of this path." id="deployment-target">
           <option value="">every path</option>
           <option value="local">local</option>
           <option value="cloud">cloud</option>
           <option value="vm">machine</option>
         </select></label>
-        <label>State<select id="deployment-status">
+        <label>State<select title="Only the deployments in this state." id="deployment-status">
           <option value="">every state</option>
           <option value="deployed">deployed</option>
           <option value="failed">failed</option>
@@ -60,7 +60,7 @@
         </select></label>
       </div>
       <div class="actions">
-        <button type="button" id="deployments-refresh">Refresh</button>
+        <button title="Read the history again." type="button" id="deployments-refresh">Refresh</button>
       </div>
       <div id="deployments-list" class="cards">No deployment yet.</div>
     </div>
@@ -77,34 +77,34 @@
         <legend>The source</legend>
         <div class="note">Where the code of this deployment comes from. The source is the first choice, because the settings of a deployment mean nothing before it is made.</div>
         <div class="sources">
-          <button type="button" id="source-repository" class="source chosen">A repository you connect</button>
-          <button type="button" id="source-folder" class="source">A folder on this machine</button>
-          <button type="button" id="source-previous" class="source">A deployment of this service</button>
+          <button title="The agent reads a repository it connects to." type="button" id="source-repository" class="source chosen">A repository you connect</button>
+          <button title="The agent reads a folder on this machine." type="button" id="source-folder" class="source">A folder on this machine</button>
+          <button title="The agent repeats a deployment it already made." type="button" id="source-previous" class="source">A deployment of this service</button>
         </div>
         <div class="note" id="source-note"></div>
         <div class="source-fields" id="source-repository-fields">
-          <label>Repository URL<input name="repo" placeholder="https://bitbucket.org/team/app or https://github.com/team/app" /></label>
-          <label>Provider<select name="provider">
+          <label>Repository URL<input title="The address of the repository the agent reads: a Bitbucket Cloud or a GitHub address, or a folder on this machine." name="repo" placeholder="https://bitbucket.org/team/app or https://github.com/team/app" /></label>
+          <label>Provider<select title="Who holds the repository. It is read from the address when the field is left empty." name="provider">
             <option value="auto" selected>read from the address</option>
             <option value="bitbucket">Bitbucket Cloud</option>
             <option value="github">GitHub</option>
             <option value="local">a folder on this machine</option>
           </select></label>
-          <label>Branch<input name="branch" placeholder="the branch the repository publishes" /></label>
-          <label>Repository token<input name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
+          <label>Branch<input title="The branch the repository publishes. Empty takes the branch the remote answers with." name="branch" placeholder="the branch the repository publishes" /></label>
+          <label>Repository token<input title="The token that reads a private repository. It is used for this request alone and it is never written into the plan." name="token" type="password" autocomplete="off" placeholder="only for a private repository" /></label>
           <div class="actions">
-            <button type="button" id="check-button">Check repository</button>
+            <button title="Check that the agent can read the repository before the plan is built." type="button" id="check-button">Check repository</button>
           </div>
           <div id="check-output"></div>
         </div>
         <div class="source-fields" id="source-folder-fields" hidden>
-          <label>Folder<input name="folder" placeholder="/workspace/app" /></label>
+          <label>Folder<input title="A folder on this machine. It is read directly, so it needs no credential and it has no branch to publish to." name="folder" placeholder="/workspace/app" /></label>
           <div class="note">A folder on this machine is read directly, so it needs no credential and it has no branch to publish to.</div>
         </div>
         <div class="source-fields" id="source-previous-fields" hidden>
-          <label>Deployment<select id="previous-deployment"></select></label>
+          <label>Deployment<select title="A deployment the agent already made. Its inputs are used again, so the same place is reached with one click." id="previous-deployment"></select></label>
           <div class="actions">
-            <button type="button" id="previous-button">Use this deployment</button>
+            <button title="Take the inputs of that deployment again." type="button" id="previous-button">Use this deployment</button>
           </div>
           <div id="previous-note" class="note">The inputs of a deployment the agent already made are used again, so the same place is reached with one click.</div>
         </div>
@@ -112,33 +112,33 @@
 
       <fieldset class="group">
         <legend>The deployment</legend>
-        <label>Deployment path<select name="target">
+        <label>Deployment path<select title="The path of the deployment. It decides which fields the form carries and what the agent writes." name="target">
           <option value="cloud" selected>cloud (Azure DevOps pipeline)</option>
           <option value="local">local (kind cluster on this machine)</option>
           <option value="vm">machine (virtual machine over SSH)</option>
         </select></label>
         <div id="path-note" class="note"></div>
-        <label>Service name<input name="service" placeholder="empty takes the name of the repository" /></label>
-        <label>Namespace<input name="namespace" placeholder="the namespace of the path, for example apps" /></label>
-        <label>Repository changes<select name="changeTarget">
+        <label>Service name<input title="The name of the workload. Empty takes the name of the repository." name="service" placeholder="empty takes the name of the repository" /></label>
+        <label>Namespace<input title="The namespace of the cluster the workload runs in." name="namespace" placeholder="the namespace of the path, for example apps" /></label>
+        <label>Repository changes<select title="Where a change of the source lands: this machine, a branch of the remote, or both." name="changeTarget">
           <option value="local" selected>a working copy on this machine</option>
           <option value="remote">a branch of the remote repository</option>
           <option value="both">both, and a branch of the remote repository</option>
         </select></label>
-        <label>Container port<input name="port" type="number" placeholder="auto-detect" /></label>
-        <label>Image repository<input name="imageRepository" placeholder="helloworld" /></label>
-        <label>Registry<input name="registry" placeholder="the registry the target pulls from" /></label>
-        <label>Public host<input name="host" placeholder="app.example.com" /></label>
+        <label>Container port<input title="The port the application listens on. Empty means the agent reads it from the source." name="port" type="number" placeholder="auto-detect" /></label>
+        <label>Image repository<input title="The name of the image in the registry. Empty takes the name of the service." name="imageRepository" placeholder="helloworld" /></label>
+        <label>Registry<input title="The registry the target pulls the image from. The local path may load the image into its nodes instead." name="registry" placeholder="the registry the target pulls from" /></label>
+        <label>Public host<input title="The address the application is published on. Empty means no live URL is reported." name="host" placeholder="app.example.com" /></label>
         <div class="path-fields" data-paths="local cloud">
-          <label>Kubeconfig<input name="kubeconfig" placeholder="path of the kubeconfig of the cluster" /></label>
-          <label>Kubeconfig context<input name="context" placeholder="the context of the cluster" /></label>
-          <label>Workspace repository<input name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
-          <label>Workspace folder<input name="workspacePath" placeholder="the name of the service" /></label>
+          <label>Kubeconfig<input title="The file of the credentials of the cluster. The cloud path reaches its cluster through the pipeline." name="kubeconfig" placeholder="path of the kubeconfig of the cluster" /></label>
+          <label>Kubeconfig context<input title="The context of the kubeconfig that names the cluster." name="context" placeholder="the context of the cluster" /></label>
+          <label>Workspace repository<input title="The repository that holds the artifacts of every application. The pipeline reads its definition from there." name="workspaceRepo" placeholder="team/deployment-workspace" /></label>
+          <label>Workspace folder<input title="The folder of the application in the workspace repository. Empty takes the name of the service." name="workspacePath" placeholder="the name of the service" /></label>
         </div>
         <div class="path-fields" data-paths="cloud">
-          <label>Bitbucket connection<input name="sourceEndpoint" placeholder="bitbucket-cloud" /></label>
-          <label>Registry connection<input name="registryEndpoint" placeholder="acr-service-connection" /></label>
-          <label>Cluster connection<input name="clusterEndpoint" placeholder="kubernetes-service-connection" /></label>
+          <label>Bitbucket connection<input title="The name of the Bitbucket Cloud service connection of the pipeline." name="sourceEndpoint" placeholder="bitbucket-cloud" /></label>
+          <label>Registry connection<input title="The name of the registry service connection of the pipeline." name="registryEndpoint" placeholder="acr-service-connection" /></label>
+          <label>Cluster connection<input title="The name of the Kubernetes service connection of the pipeline." name="clusterEndpoint" placeholder="kubernetes-service-connection" /></label>
         </div>
       </fieldset>
 
@@ -147,7 +147,7 @@
         <div class="note">A value the application reads that lives in Azure Key Vault. The cluster syncs it with the Key Vault CSI driver, so the value never reaches the browser, the plan or the operator. The cloud path carries the driver, and the other paths do not.</div>
         <div id="key-vault-references" class="fields"></div>
         <div class="actions">
-          <button type="button" id="key-vault-add-button">Add a Key Vault reference</button>
+          <button title="Add a value that lives in Azure Key Vault." type="button" id="key-vault-add-button">Add a Key Vault reference</button>
         </div>
         <div id="key-vault-note" class="note"></div>
       </fieldset>
@@ -156,9 +156,9 @@
         <legend>Agent prompts</legend>
         <div class="note">The predefined prompts are reviewed code and they never change. The instruction below is added to the advisory step of this deployment only, and it reaches the model wherever the model speaks about this deployment.</div>
         <div id="model-note" class="note"></div>
-        <label>Instruction for the model<textarea id="prompt-text" rows="3" placeholder="always name the health route in the review"></textarea></label>
+        <label>Instruction for the model<textarea title="An instruction for the advisory model of this deployment alone. It never reaches the artifacts." id="prompt-text" rows="3" placeholder="always name the health route in the review"></textarea></label>
         <div class="actions">
-          <button type="button" id="prompt-button" disabled>Append the instruction</button>
+          <button title="Add the instruction to the advisory step of this deployment." type="button" id="prompt-button" disabled>Append the instruction</button>
         </div>
         <div id="prompt-note" class="note"></div>
         <div id="prompt-list" class="output">This deployment adds no instruction of its own.</div>
@@ -168,7 +168,7 @@
         </details>
       </fieldset>
 
-      <button type="submit">Generate plan</button>
+      <button type="submit" title="Build the plan of the deployment. Nothing is deployed yet: the plan is a reviewable record of what the agent intends to do.">Generate plan</button>
     </form>
     <div id="plan-error" class="reading"></div>
   </section>
@@ -177,9 +177,9 @@
     <h2>The deployment</h2>
     <p class="deployment-title" id="work-title"></p>
     <div class="actions">
-      <input id="approver" placeholder="approver name" />
-      <button id="execute-button" disabled>Deploy</button>
-      <button id="observe-button" disabled>Observe cluster</button>
+      <input title="The name of the person who accepted the deployment. It is written into the job record and the audit trail." id="approver" placeholder="approver name" />
+      <button title="Create the pipeline and run it under the approver above." id="execute-button" disabled>Deploy</button>
+      <button title="Read the cluster and diagnose the workload." id="observe-button" disabled>Observe cluster</button>
     </div>
     <div id="deploy-note" class="note"></div>
     <h3>The result of the deployment</h3>
@@ -189,15 +189,15 @@
       <div id="job-record" class="output"></div>
     </details>
     <div class="tabs" id="work-tabs" role="tablist" hidden>
-      <button type="button" id="work-tab-plan" class="tab selected"
+      <button title="The reviewable record of what the agent intends to do." type="button" id="work-tab-plan" class="tab selected"
         role="tab" aria-selected="true" aria-controls="work-view-plan">Plan</button>
-      <button type="button" id="work-tab-next" class="tab"
+      <button title="The steps that would fix the open findings, ranked by the model." type="button" id="work-tab-next" class="tab"
         role="tab" aria-selected="false" aria-controls="work-view-next">Next step</button>
-      <button type="button" id="work-tab-values" class="tab"
+      <button title="The values the application reads, and the identity that reads the vault." type="button" id="work-tab-values" class="tab"
         role="tab" aria-selected="false" aria-controls="work-view-values">Values</button>
-      <button type="button" id="work-tab-findings" class="tab"
+      <button title="The observation of the workload and the actions that would fix it." type="button" id="work-tab-findings" class="tab"
         role="tab" aria-selected="false" aria-controls="work-view-findings">Findings</button>
-      <button type="button" id="work-tab-changes" class="tab"
+      <button title="Where a change of the source lands and what it changes." type="button" id="work-tab-changes" class="tab"
         role="tab" aria-selected="false" aria-controls="work-view-changes">Changes</button>
     </div>
     <div id="work-view-plan" role="tabpanel" aria-labelledby="work-tab-plan" data-ready="false" hidden>
@@ -206,7 +206,7 @@
     <div id="work-view-next" role="tabpanel" aria-labelledby="work-tab-next" data-ready="false" hidden>
       <div class="note">The agent builds the steps it may take and the model ranks them, the most confident one first. A click runs the step under the approval of the approver above.</div>
       <div class="actions">
-        <button type="button" id="suggestion-button" disabled>Ask for the recommendation</button>
+        <button title="Ask the agent for the step that would fix the open findings." type="button" id="suggestion-button" disabled>Ask for the recommendation</button>
       </div>
       <div id="suggestion-list" class="cards"></div>
       <div id="suggestion-note" class="note">No recommendation yet.</div>
@@ -215,24 +215,24 @@
       <div class="note">The application reads these values before it serves. They reach the cluster as a secret and nowhere else: they are not written into the plan, the job record, the ledger or the log.</div>
       <div id="secret-fields" class="fields"></div>
       <form id="secret-form">
-        <label>Read the values from a file<input id="secret-file" type="file" accept=".env,.txt,text/plain" /></label>
+        <label>Read the values from a file<input title="A file of KEY=value lines. It is read in the browser and it fills the fields above; nothing is sent yet." id="secret-file" type="file" accept=".env,.txt,text/plain" /></label>
         <p class="note">Choosing the file is the whole of it: the file is read in the browser, it fills the fields above, and nothing is sent yet. The values reach the cluster when the secret is created, under the approver below.</p>
         <div class="actions">
-          <button type="button" id="secret-template-button">Download the template</button>
+          <button title="Write a file with the names of the values the application reads." type="button" id="secret-template-button">Download the template</button>
           <a id="secret-template-link" class="card-action" download="values.env" hidden>the template</a>
         </div>
-        <label>Approver<input id="secret-approver" placeholder="approver name" /></label>
+        <label>Approver<input title="The name of the person who accepted the creation of the secret." id="secret-approver" placeholder="approver name" /></label>
         <div class="actions">
-          <button type="button" id="secret-add-button">Add a value</button>
-          <button type="submit" id="secret-button" disabled>Create the secret</button>
+          <button title="Add a value the detector could not see." type="button" id="secret-add-button">Add a value</button>
+          <button title="Create the secret of the namespace with the values above." type="submit" id="secret-button" disabled>Create the secret</button>
         </div>
       </form>
       <div id="secret-note" class="note">No plan yet.</div>
       <div class="environment" id="identity-box" hidden>
         <div class="note">The identity the workload reads the vault with. The agent creates the managed identity, the federated credential that makes it trust the cluster and the role that lets it read the vault. The step waits for the approver below, and that approval is not the approval of the deployment.</div>
-        <label>Approver of the identity<input id="identity-approver" placeholder="approver name of the identity" /></label>
+        <label>Approver of the identity<input title="The name of the person who accepted the creation of the Azure identity." id="identity-approver" placeholder="approver name of the identity" /></label>
         <div class="actions">
-          <button type="button" id="identity-button" disabled>Create the Azure identity</button>
+          <button title="Create the managed identity, the federated credential and the role that read the vault." type="button" id="identity-button" disabled>Create the Azure identity</button>
         </div>
         <div id="identity-note" class="reading"></div>
       </div>
@@ -246,18 +246,18 @@
     </div>
     <div id="work-view-changes" role="tabpanel" aria-labelledby="work-tab-changes" data-ready="false" hidden>
       <div class="note">A step that changes the source runs in a checkout of the application on this machine, never in a cluster: the cluster runs the image, and the image is built from the source. The change waits for the approver of the change, and that approval is not the approval of the deployment.</div>
-      <label>Approver of the change<input id="change-approver" placeholder="approver name of the change" /></label>
+      <label>Approver of the change<input title="The name of the person who accepted the change of the source." id="change-approver" placeholder="approver name of the change" /></label>
       <div id="change-modes" class="note"></div>
       <div id="change-target" class="note"></div>
       <div id="change-output" class="output">No change yet.</div>
       <div class="actions">
-        <button type="button" id="publish-button" disabled>Publish the change</button>
+        <button title="Push the change to the workspace repository." type="button" id="publish-button" disabled>Publish the change</button>
       </div>
       <div id="change-note" class="note"></div>
       <div class="environment">
         <div class="note">A branch can hold an environment of its own: its own namespace, its own address and its own image. The production environment stays untouched while the branch is tested, and the deployment of the environment is a deployment of its own.</div>
         <div class="actions">
-          <button type="button" id="environment-button" disabled>Deploy the branch environment</button>
+          <button title="Build the environment of the branch and deploy it." type="button" id="environment-button" disabled>Deploy the branch environment</button>
         </div>
         <div id="environment-note" class="note"></div>
       </div>

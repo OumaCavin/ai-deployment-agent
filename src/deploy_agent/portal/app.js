@@ -1864,8 +1864,30 @@ function secretRow(key, readonly) {
   value.className = "field-value";
   value.autocomplete = "off";
   value.placeholder = "the value of " + (key || "the value");
+  name.setAttribute(
+    "title",
+    "The name of the variable the application reads. A value the detector" +
+      " could not see is named here."
+  );
+  value.setAttribute(
+    "title",
+    "The value itself. It reaches the cluster as a secret of the namespace" +
+      " and it is never written into the plan, the job record or the log."
+  );
   label.appendChild(name);
   label.appendChild(value);
+  if (!readonly) {
+    // A value the operator added can be taken away again.
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "field-remove";
+    remove.textContent = "Remove";
+    remove.setAttribute("title", "Remove this value from the plan.");
+    remove.addEventListener("click", function () {
+      removeRow(label);
+    });
+    label.appendChild(remove);
+  }
   return label;
 }
 
@@ -2223,6 +2245,25 @@ checkButton.addEventListener("click", async () => {
 
 // -- the values that live in Azure Key Vault --------------------------------
 
+// The hints of the fields of a reference. They show on hover, so a
+// reader learns what the field is without leaving the page.
+const VAULT_HINTS = {
+  name:
+    "The name of the variable the application reads, for example" +
+    " STRIPE_SECRET_KEY.",
+  vault: "The address of the vault, https://<vault>.vault.azure.net.",
+  secret: "The name of the secret inside the vault.",
+  version: "The version of the secret. Empty means the current one.",
+};
+
+function removeRow(row) {
+  // A row the operator added by mistake can be taken away again.
+  const parent = row.parentNode;
+  if (parent && parent.removeChild) {
+    parent.removeChild(row);
+  }
+}
+
 function keyVaultRow(reference) {
   // A reference names the value the application reads and the place of it
   // in the vault. The value itself is never typed here.
@@ -2242,9 +2283,19 @@ function keyVaultRow(reference) {
     input.className = "vault-" + field.name;
     input.value = field.value;
     input.placeholder = field.label;
+    input.setAttribute("title", VAULT_HINTS[field.name] || field.label);
     label.appendChild(input);
     row.appendChild(label);
   });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "vault-remove";
+  remove.textContent = "Remove";
+  remove.setAttribute("title", "Remove this reference from the plan.");
+  remove.addEventListener("click", function () {
+    removeRow(row);
+  });
+  row.appendChild(remove);
   return row;
 }
 

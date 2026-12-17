@@ -167,6 +167,11 @@ fieldset.group legend {
   text-transform: uppercase;
 }
 
+/* A group of the path that is not chosen is not shown. The rule is
+   needed because the group sets its own display, and that would beat
+   the rule of the browser that hides an element. */
+fieldset.group[hidden] { display: none; }
+
 /* The fields of the path that is not chosen are not shown. */
 .path-fields {
   border-left: 2px solid var(--accent);
@@ -445,6 +450,29 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
   gap: 8px;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   padding-left: 10px;
+}
+
+/* The button that takes away a row the operator added. It is quiet,
+   because removing a row is not the thing the reader came for. */
+.field-remove,
+.vault-remove {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  justify-self: start;
+  padding: 4px 10px;
+}
+
+.field-remove:hover,
+.vault-remove:hover {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.field-remove {
+  grid-column: 1 / -1;
 }
 
 .field-key {

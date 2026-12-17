@@ -125,9 +125,11 @@ def test_the_path_hides_the_fields_of_the_other_paths(tmp_path):
     )
 
     report = json.loads(output)
-    assert report["cloud"] == ["local cloud=false", "cloud=false"]
-    assert report["local"] == ["local cloud=false", "cloud=true"]
-    assert report["vm"] == ["local cloud=true", "cloud=true"]
+    # The third group is the values of the vault, which belong to the
+    # cloud path alone.
+    assert report["cloud"] == ["local cloud=false", "cloud=false", "cloud=false"]
+    assert report["local"] == ["local cloud=false", "cloud=true", "cloud=true"]
+    assert report["vm"] == ["local cloud=true", "cloud=true", "cloud=true"]
 
 
 def test_the_plan_carries_the_fields_of_its_own_path(tmp_path):

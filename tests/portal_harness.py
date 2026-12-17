@@ -38,6 +38,17 @@ function makeElement(tag) {
     },
     appendChild: function (child) {
       element.children.push(child);
+      // The tree knows its parent, so a row the operator removes can be
+      // taken out of the page the way the browser takes it out.
+      child.parentNode = element;
+      return child;
+    },
+    removeChild: function (child) {
+      const index = element.children.indexOf(child);
+      if (index >= 0) {
+        element.children.splice(index, 1);
+        child.parentNode = null;
+      }
       return child;
     },
     querySelectorAll: function (selector) {
@@ -156,12 +167,15 @@ globalThis.document = {
       }
       if (!elements[id].children.length) {
         // The fields of the paths that are not chosen are hidden, so the
-        // form holds the two groups of them.
+        // form holds the two groups of them and the group of the values
+        // of the vault, which belongs to the cloud path alone.
         const local = makeElement("div");
         local.setAttribute("data-paths", "local cloud");
         const cloud = makeElement("div");
         cloud.setAttribute("data-paths", "cloud");
-        elements[id].children = [local, cloud];
+        const vault = makeElement("fieldset");
+        vault.setAttribute("data-paths", "cloud");
+        elements[id].children = [local, cloud, vault];
       }
     }
     return elements[id];
