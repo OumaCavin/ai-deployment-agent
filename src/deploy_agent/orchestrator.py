@@ -3103,6 +3103,17 @@ class DeploymentAgent:
                 "the repository serves no health route, so the readiness probe"
                 " checks that the port answers"
             )
+        if stack.port_source == "the start command":
+            findings.append(
+                f"the start command listens on port {stack.port}, so the readiness"
+                " probe checks that port and the service forwards to it"
+            )
+        if stack.runtime_needs_dev_dependencies:
+            findings.append(
+                "the start command runs a tool of the project that is a development"
+                " dependency, so the development dependencies stay in the image; the"
+                " container would start without the tool otherwise"
+            )
         if stack.runtime_note:
             findings.append(stack.runtime_note)
         if stack.confidence == "low":

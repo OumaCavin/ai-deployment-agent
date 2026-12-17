@@ -267,6 +267,15 @@ the agent works out the rest:
   names a health check is read from the source and used by the probe, and a
   repository that serves no such route is probed on the port, because a path
   it does not answer would keep the pod from ever becoming ready.
+- The port is the one the application serves. The start command of a
+  project names that port (`npx serve . -l 8080`), and the port of the
+  command wins over the port of the source and over the default of the
+  framework, because the command is what runs. The probe, the service,
+  the exposed port of the image and the live URL all follow it.
+- A tool of the project stays in the image. When the start command runs a
+  tool with `npx` and the tool is a development dependency, the
+  development dependencies are kept, because the prune would take the
+  tool away and the container would start without it.
 - The modules the source requires are compared with the manifest that ships
   them. A module the manifest does not declare is named in the findings,
   because the container would exit at once and the deployment would wait for

@@ -64,6 +64,14 @@ def _node_dockerfile(stack: StackSpec) -> str:
     # The prune step only makes sense when the dependencies were
     # installed, and the manifest is only copied when the project has one.
     prune_step = f"RUN {prune}\n" if stack.install_command else ""
+    if stack.runtime_needs_dev_dependencies:
+        # The start command runs a tool of the project that is a
+        # development dependency, so the prune would take the tool away
+        # and the container would start without it.
+        prune_step = (
+            "# The start command runs a tool of the project that is a development\n"
+            "# dependency, so the development dependencies stay in the image.\n"
+        )
     manifest = _copy(stack.manifest_files) if stack.manifest_files else ""
     source = _source(stack)
     start = stack.start_command

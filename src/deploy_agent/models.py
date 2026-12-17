@@ -64,6 +64,13 @@ class StackSpec(BaseModel):
     # The path a rate limiter is mounted on, when it covers the health
     # route. The probes come from the node, so they share its budget.
     health_limiter: str = ""
+    # Where the port of the workload was read from: the start command,
+    # the source or the default of the framework. The port of the start
+    # command is the one that runs, so it wins.
+    port_source: str = ""
+    # The start command runs a tool of the project that is a development
+    # dependency, so the image has to keep the development dependencies.
+    runtime_needs_dev_dependencies: bool = False
 
 
 class RepositoryRef(BaseModel):

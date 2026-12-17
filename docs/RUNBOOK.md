@@ -644,6 +644,8 @@ evidence for every decision it took.
 | runtime_version | the version the project asks for | the base image carries it, so the image exists for that version | `net9.0` |
 | package_manager | npm, pip, nuget, maven or go | the install step of the container file uses it | `nuget` |
 | port | the port the application listens on | the probe, the service and the live URL need it | `8080` |
+| port_source | where the port was read from: the start command, the source or the default of the framework | the port of the start command is the port that serves, so it wins | `the start command` |
+| runtime_needs_dev_dependencies | the start command runs a tool of the project that is a development dependency | the image keeps the development dependencies, or the container starts without the tool | `true` |
 | build_command | the command that produces the application | it is the build stage of the container file | `dotnet publish -c Release -o /app` |
 | start_command | the command that starts the application | it is the entry point of the image, and it only names a file the repository carries | `dotnet CatalogService.dll` |
 | base_image | the image the build starts from | it is an image that exists for the detected version | `mcr.microsoft.com/dotnet/sdk:9.0` |
@@ -1113,6 +1115,8 @@ that would otherwise wait for a rollout that never comes:
 | the source requires a module the manifest does not declare | the image installs another package and the container exits at once | add the module to the manifest, or require the one the manifest declares |
 | the repository serves no health route | the readiness probe checks that the port answers, not a path | nothing to do; the pod becomes ready when the process listens |
 | the source binds the application to 127.0.0.1 | the kubelet cannot reach the process from the node, so the readiness probe never passes and the rollout cannot finish | the change is in the repository: listen on 0.0.0.0 |
+| the start command listens on another port than the probe | the port of the command is the port that serves, and the probe has to check it | the agent reads the port of the start command and probes it; the plan says which port it checks |
+| the start command runs a tool of the project with npx | the prune of the development dependencies takes the tool away, and the container starts without it | the agent keeps the development dependencies in the image and says so in the plan |
 
 A repository that serves a health route is probed on that route, so the
 route is read from the source:

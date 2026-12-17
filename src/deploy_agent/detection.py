@@ -570,6 +570,65 @@ _LOOPBACK_BIND = re.compile(
 )
 
 
+# The flag that carries the port of a server in a command. The start
+# command of a project names the port it serves, and that port is the
+# one the probe has to check.
+_COMMAND_PORT_PATTERNS = (
+    re.compile(r"--port[= ](\d{2,5})\b"),
+    re.compile(r"(?<![\w-])-p[= :](?:port[= :])?(\d{2,5})\b"),
+    re.compile(r"(?<![\w-])-l[= :](\d{2,5})\b"),
+    re.compile(r"\bPORT=(\d{2,5})\b"),
+    re.compile(r"http\.server\s+(\d{2,5})\b"),
+)
+
+# The tool a command runs with npx. The tool belongs to the project, so
+# it is one of the dependencies of the project.
+_NPX_TOOL = re.compile(r"\bnpx\s+(?:--yes\s+|-y\s+)?([@\w/.-]+)")
+
+
+def resolve_script(package: Mapping[str, object], command: str) -> str:
+    """Return the command a start command really runs.
+
+    A project starts with "npm start", and the port and the tool of the
+    application live in the script that command runs, so the script is
+    read before anything is decided.
+    """
+    scripts = package.get("scripts") or {}
+    if not isinstance(scripts, Mapping):
+        return command or ""
+    text = (command or "").strip()
+    match = re.match(r"^(?:npm|yarn|pnpm)\s+(?:run\s+)?([\w:.-]+)\s*$", text)
+    if not match:
+        return text
+    body = scripts.get(match.group(1))
+    if isinstance(body, str) and body.strip():
+        return body.strip()
+    return text
+
+
+def detect_port_from_command(command: str) -> int | None:
+    """Return the port a start command names."""
+    text = (command or "").strip()
+    if not text:
+        return None
+    for pattern in _COMMAND_PORT_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            try:
+                port = int(match.group(1))
+            except ValueError:
+                continue
+            if 1 < port < 65536:
+                return port
+    return None
+
+
+def detect_tool_from_command(command: str) -> str:
+    """Return the tool a command runs with npx."""
+    match = _NPX_TOOL.search(command or "")
+    return match.group(1) if match else ""
+
+
 def detect_bind_address(contents: Mapping[str, str]) -> str:
     """Return the line that binds the application to the loopback address.
 
@@ -715,18 +774,45 @@ def _detect_stack(
         has_build_script = "build" in package.get("scripts", {})
         build_stage_command = _NODE_BUILD_COMMANDS[package_manager] if has_build_script else ""
         node_version, node_note = _node_version(package)
+        start_command = _node_start_command(package, package_manager, names)
+        # The start command runs a script of the project, and the port
+        # and the tool of the application live in that script. The port
+        # of the command is the port that serves, so it wins over the
+        # port of the source and over the default of the framework.
+        script = resolve_script(package, start_command)
+        command_port = detect_port_from_command(script)
+        source_port = detect_port(contents)
+        if command_port:
+            port = command_port
+            port_source = "the start command"
+        elif source_port:
+            port = source_port
+            port_source = "the source"
+        else:
+            port = _DEFAULT_PORTS["node"]
+            port_source = "the default of the framework"
+        # The tool the start command runs belongs to the project. When
+        # it is a development dependency, the image has to keep the
+        # development dependencies, or the container starts without it.
+        tool = detect_tool_from_command(script)
+        dev_dependencies = package.get("devDependencies") or {}
+        needs_dev = (
+            bool(tool)
+            and isinstance(dev_dependencies, Mapping)
+            and tool in dev_dependencies
+        )
         return StackSpec(
             language="node",
             runtime_version=node_version,
             framework=framework,
             package_manager=package_manager,
-            port=detect_port(contents) or _DEFAULT_PORTS["node"],
+            port=port,
             build_command=(
                 f"{install_command} && {build_stage_command}"
                 if has_build_script
                 else f"{install_command} --omit=dev"
             ),
-            start_command=_node_start_command(package, package_manager, names),
+            start_command=start_command,
             base_image=f"node:{node_version}-alpine",
             runtime_note=node_note,
             evidence=evidence,
@@ -735,6 +821,8 @@ def _detect_stack(
             build_stage_command=build_stage_command,
             manifest_files=manifest_files,
             missing_dependencies=detect_missing_dependencies(contents, package),
+            port_source=port_source,
+            runtime_needs_dev_dependencies=needs_dev,
         )
 
     if "pyproject.toml" in names or "requirements.txt" in names or "setup.py" in names:
