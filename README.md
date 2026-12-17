@@ -1,5 +1,18 @@
 # AI Deployment Agent
 
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![Uvicorn](https://img.shields.io/badge/Uvicorn-0.27%2B-499848.svg)](https://www.uvicorn.org/)
+[![HTTPX](https://img.shields.io/badge/HTTPX-0.26%2B-2D5F8E.svg)](https://www.python-httpx.org/)
+[![Pydantic](https://img.shields.io/badge/Pydantic-v2-8641B4.svg)](https://docs.pydantic.dev/)
+[![PyYAML](https://img.shields.io/badge/PyYAML-6.0%2B-6B8B43.svg)](https://pyyaml.org/)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-manifests-326CE5.svg)](https://kubernetes.io/)
+[![Docker](https://img.shields.io/badge/Docker-image-2496ED.svg)](https://www.docker.com/)
+[![AzureDevOps](https://img.shields.io/badge/Azure%20DevOps-pipeline-0078D4.svg)](https://azure.microsoft.com/products/devops)
+[![AzureKeyVault](https://img.shields.io/badge/Azure%20Key%20Vault-workload%20identity-0078D4.svg)](https://azure.microsoft.com/products/key-vault)
+[![Tests](https://img.shields.io/badge/tests-611%20passed-3FB950.svg)](tests/)
+[![License](https://img.shields.io/badge/license-MIT-3FB950.svg)](LICENSE)
+
 Zero-touch deployments from a source repository to a Kubernetes cluster, with a
 human approval in front of every state change.
 
@@ -494,6 +507,7 @@ Deployment agent configuration report
   bitbucket cloud  : configured (workspace oumacavin, bearer authentication, default repository hello-world, token present, account email present)
   github           : no token, a public repository is read without one
   azure devops     : not configured
+  azure identity    : not configured (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_SUBSCRIPTION_ID)
 
   local path       : cluster kind-deploy-agent, namespace default, registry none, the image is loaded into the cluster, port 8080
     ready to deploy locally: no (no kubeconfig context was found)
@@ -510,6 +524,13 @@ Deployment agent configuration report
   ready to plan against Bitbucket: yes
   ready to plan against any repository: yes
 ```
+
+The full list of the values the agent reads is in
+[.env.example](.env.example). The identity of the workload of the cloud path
+reads a credential of its own from the same file, and the doctor names the
+values that are missing: AZURE_TENANT_ID, AZURE_CLIENT_ID,
+AZURE_CLIENT_SECRET, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP and
+AZURE_CLUSTER_NAME.
 
 ### 3. The registry and the cluster
 
@@ -1588,6 +1609,31 @@ deploy-agent doctor
 deploy-agent model-check
 ```
 
+Every advisory call is written to the trail with the version of the prompts
+that answered and the tokens the call cost, so two answers can be told
+apart and the price of the advisory step can be read out of the record of a
+deployment:
+
+```json
+{
+  "event": "model.guidance",
+  "plan_id": "59d5e4ecb169",
+  "prompt_version": "674d4e348590",
+  "usage": {
+    "provider": "azure",
+    "model": "gpt-4.1",
+    "prompt_tokens": 2140,
+    "completion_tokens": 312,
+    "total_tokens": 2452
+  },
+  "answered": true
+}
+```
+
+The version of the prompts is a digest of their text, so a change of any
+prompt changes the version. The job record carries it too, so the advice of
+a deployment can be compared with the advice of the next one.
+
 ### An instruction of your own
 
 The predefined prompts never change, and a deployment may carry an
@@ -1969,10 +2015,11 @@ deploy-agent service-connection-create --type kubernetes --name kubernetes-servi
 ```
 
 Every secret is read from the environment file, never from the command line.
-Add --dry-run to print the payload with every secret replaced, and
+Add --dry-run to print the payload with every secret replaced,
 `deploy-agent service-connection-types` to see what the organization expects
-for a connection type. The token scopes and the variables each connection
-reads are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+for a connection type, and `deploy-agent service-connection-list` to see the
+connections the organization already holds. The token scopes and the variables
+each connection reads are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 
 ## Azure DevOps contract
@@ -2039,6 +2086,46 @@ Three connections are needed in the target Azure DevOps project:
 | Container registry | dockerregistry | pushing the image to Azure Container Registry |
 | Cluster | kubernetes | applying the manifests |
 
+## The API of the portal
+
+The portal is a thin surface over the same orchestrator the command line
+uses, so every action of the agent is reachable through HTTP. A failure
+comes back as a package: the kind of it, the reason of it and what to do
+about it.
+
+| Call | What it does |
+| --- | --- |
+| `GET /api/health` | the state of the agent and of the integrations it found |
+| `GET /api/settings` | the configuration the portal works with, never a credential |
+| `GET /api/prompts` | the prompts of the agent and the rules the model reads |
+| `POST /api/repositories/validate` | check that the agent can read a repository |
+| `POST /api/plans` | build the plan of a deployment |
+| `POST /api/plans/{plan_id}/azure-identity` | create the identity, the federated credential and the role of the workload |
+| `POST /api/plans/{plan_id}/publish` | write the artifacts into a workspace checkout |
+| `POST /api/plans/{plan_id}/suggestion` | the steps that would fix the open findings |
+| `GET /api/plans/{plan_id}/secret` | the values the application reads and the secret that holds them |
+| `GET /api/plans/{plan_id}/secret/template` | the file the operator fills in with the values |
+| `POST /api/plans/{plan_id}/secret` | create the secret of the namespace |
+| `GET /api/plans/{plan_id}/repository-change` | where a change of the source lands |
+| `POST /api/plans/{plan_id}/repository-step` | run a step of the repository in a checkout |
+| `POST /api/plans/{plan_id}/repository-step/publish` | push that change to the workspace repository |
+| `POST /api/plans/{plan_id}/prompt` | add an instruction to the advisory step |
+| `POST /api/plans/{plan_id}/environment` | build the environment of a branch |
+| `POST /api/jobs` | deploy a plan under an approval |
+| `GET /api/jobs/{job_id}` | the record of the job |
+| `POST /api/jobs/{job_id}/observe` | read the cluster and diagnose the workload |
+| `POST /api/jobs/{job_id}/suggestion` | the steps that would fix the findings of the job |
+| `GET /api/jobs/{job_id}/remediation` | the actions the agent may apply |
+| `POST /api/jobs/{job_id}/remediate` | apply one action under an approval |
+| `GET /api/deployments` | the history of the deployments |
+| `GET /api/deployments/{deployment_id}` | one deployment of the history |
+| `GET /api/services` | the services the agent has deployed |
+
+Every call except the health check and the page itself asks for the portal
+token, when one is set. The token is the credential of the agent, and it
+is not the credential of the repository: that one travels with the request
+that reads the source.
+
 ## Tests
 
 ```bash
@@ -2065,4 +2152,7 @@ deployed by the command of another path.
   of the platform and the module that carries each one.
 - [docs/RUNBOOK.md](docs/RUNBOOK.md) for running the proof of concept against a
   local cluster and a real Azure DevOps project.
+- [docs/EVALUATION.md](docs/EVALUATION.md) for where the agent stands against the
+  seven requirements of a production agent, what proves it and what is
+  missing.
 - [docs/diagrams](docs/diagrams) for the raw Mermaid sources of every diagram.

@@ -537,6 +537,17 @@ another path.
 The fields that matter change with the path, the form shows the fields of the
 chosen path only, and every field the path does not read may be left empty.
 
+The group of the **Values from Azure Key Vault** follows the path as well:
+it belongs to the cloud path, because the Key Vault CSI driver of the
+cluster syncs the values into the namespace, and the local and machine
+paths carry no driver. A row of a reference that the operator added by
+mistake can be taken away again with **Remove**, and a value the operator
+added to the panel of the values can be taken away the same way.
+
+Every field of the page carries a hint that shows when the reader hovers
+it, so the field is learned without leaving the page. The hint says what
+the field is and what the agent does with it.
+
 **The local path, filled in**
 
 | Field | Value |
