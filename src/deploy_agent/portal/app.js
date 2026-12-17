@@ -21,6 +21,8 @@ const state = {
   planRequest: null,
   // The Azure identity of the workload, when it has been prepared.
   identity: null,
+  // The states a deployment can be in, as the agent names them.
+  stateLabels: {},
   // The values of the plan that live in Azure Key Vault.
   references: [],
   // The findings the plan of the page carries.
@@ -644,7 +646,13 @@ function filterValue(id) {
 
 function statusLabel(status) {
   // The state of a deployment is named the way the agent names it, so
-  // the history and the plan of a deployment read the same.
+  // the history and the plan of a deployment read the same. The names
+  // come from the agent, so the panel and the filter cannot disagree.
+  const name = String(status || "");
+  const labels = state.stateLabels || {};
+  if (labels[name]) {
+    return labels[name];
+  }
   if (status === "deployed") {
     return "deployed";
   }
@@ -791,13 +799,35 @@ function renderDeployments(records) {
   if (!state.deployments.length) {
     const empty = document.createElement("p");
     empty.className = "card-kind";
-    empty.textContent = "the agent has no deployment yet";
+    const filters = activeFilters();
+    empty.textContent = filters.length
+      ? "no deployment matches " + filters.join(" and ")
+      : "the agent has no deployment yet";
     deploymentsList.appendChild(empty);
     return;
   }
   state.deployments.forEach((record) => {
     deploymentsList.appendChild(deploymentCard(record));
   });
+}
+
+function activeFilters() {
+  // The filters that are in force, so a panel that shows nothing says
+  // what it looked for instead of looking empty.
+  const parts = [];
+  const service = filterValue("deployment-service");
+  const target = filterValue("deployment-target");
+  const status = filterValue("deployment-status");
+  if (service) {
+    parts.push("the service " + service);
+  }
+  if (target) {
+    parts.push("the " + target + " path");
+  }
+  if (status) {
+    parts.push("the state " + (statusLabel(status) || status));
+  }
+  return parts;
 }
 
 function fillServiceFilter(records) {
@@ -1182,7 +1212,7 @@ function actionCard(action) {
   return card;
 }
 
-function renderFindings(container, findings) {
+function renderFindings(container, findings, note) {
   // The findings are cards, so the severity of each one is a colour and
   // not a word in a wall of text.
   if (!container) {
@@ -1193,8 +1223,13 @@ function renderFindings(container, findings) {
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "card-kind";
+    // The note says what the observation read and how it fits the
+    // deployment, so a failure above and a quiet observation below are
+    // not read as a contradiction.
     empty.textContent =
-      "The observation found no finding: the workload behaves as it should.";
+      note ||
+      "The observation named no finding: nothing in the state, the events or" +
+        " the logs of the workload says what went wrong.";
     container.appendChild(empty);
     return;
   }
@@ -2100,6 +2135,25 @@ async function loadSettings() {
   try {
     const result = await get("/api/settings");
     const repository = result.repository || {};
+    // The states of a deployment come from the agent, so the filter of
+    // the history offers the states the agent writes and no other.
+    const states = result.deployment_states || [];
+    if (states.length && deploymentStatus) {
+      const chosen = deploymentStatus.value || "";
+      deploymentStatus.textContent = "";
+      const every = document.createElement("option");
+      every.value = "";
+      every.textContent = "every state";
+      deploymentStatus.appendChild(every);
+      states.forEach(function (entry) {
+        const option = document.createElement("option");
+        option.value = entry.value;
+        option.textContent = entry.label;
+        deploymentStatus.appendChild(option);
+        state.stateLabels[entry.value] = entry.label;
+      });
+      deploymentStatus.value = chosen;
+    }
     const select = planForm.elements["changeTarget"];
     const options = Array.prototype.slice.call(select.options);
     const localEnabled = repository.local_enabled !== false;
@@ -2474,7 +2528,11 @@ observeButton.addEventListener("click", async () => {
   }
   try {
     const job = await post("/api/jobs/" + state.jobId + "/observe", {});
-    renderFindings(findingsOutput, job.findings || []);
+    renderFindings(
+      findingsOutput,
+      job.findings || [],
+      job.extra ? job.extra.observation_note : ""
+    );
     const remediation = await get("/api/jobs/" + state.jobId + "/remediation");
     renderActions(
       remediationOutput,

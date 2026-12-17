@@ -341,13 +341,26 @@ class RemediationAction(BaseModel):
     risk: Literal["low", "medium", "high"] = "low"
 
 
+# The states a deployment can be in. The agent writes them, the portal
+# filters the history with them and the API publishes them, so the filter
+# can never offer a state the agent does not write and can never miss one.
+DEPLOYMENT_STATES = (
+    ("planned", "planned"),
+    ("running", "running"),
+    ("pipeline_created", "the pipeline runs"),
+    ("deployed", "deployed"),
+    ("failed", "failed"),
+    ("remediated", "remediated"),
+)
+
+
 class DeploymentJob(BaseModel):
     """Execution record for one deployment attempt."""
 
     id: str
     plan_id: str
     status: Literal[
-        "planned", "approved", "pipeline_created", "running", "deployed", "failed", "remediated"
+        "planned", "running", "pipeline_created", "deployed", "failed", "remediated"
     ] = "planned"
     pipeline_id: int | None = None
     run_id: int | None = None

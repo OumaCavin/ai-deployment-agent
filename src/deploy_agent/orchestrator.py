@@ -1910,6 +1910,23 @@ class DeploymentAgent:
                 hint="Regenerate the plan and try again.",
             )
 
+        # The deployment is under way, and the history says so: a reader
+        # who opens the panel while the image is built sees the deployment
+        # running, and not a gap where one should be.
+        job = DeploymentJob(
+            id=uuid.uuid4().hex[:12],
+            plan_id=plan.id,
+            status="planned" if dry_run else "running",
+            approved_by=approver,
+            approved_at=utc_now(),
+            extra={
+                "target": "vm",
+                "host": settings.host,
+                "service": plan.request.service_name,
+            },
+        )
+        self.record_job(job)
+
         steps = vm_steps(
             client=client,
             image=image,
@@ -1943,37 +1960,31 @@ class DeploymentAgent:
             # address.
             live_url = f"http://{settings.host}:{plan.stack.port}"
             verified, reason = wait_for_url(live_url, timeout=url_timeout)
-        job = DeploymentJob(
-            id=uuid.uuid4().hex[:12],
-            plan_id=plan.id,
-            status="planned" if dry_run else ("deployed" if not failures else "failed"),
-            live_url=live_url,
-            approved_by=approver,
-            approved_at=utc_now(),
-            events=[
-                f"{entry['purpose']}: {entry['command']}" for entry in transcript
-            ],
-            findings=[] if verified else ([
-                Finding(
-                    id="live_url_not_live",
-                    signature="live_url_not_live",
-                    severity="warning",
-                    summary=(
-                        f"The container was started, but {live_url} does not answer:"
-                        f" {reason}."
-                    ),
-                    evidence=[reason] if reason else [],
-                    proposed_actions=[],
-                    status="open",
-                )
-            ] if live_url else []),
-            extra={
-                "target": "vm",
-                "host": settings.host,
-                "image": image,
-                "directory": settings.directory,
-            },
-        )
+        job.status = "planned" if dry_run else ("deployed" if not failures else "failed")
+        job.live_url = live_url
+        job.events = [
+            f"{entry['purpose']}: {entry['command']}" for entry in transcript
+        ]
+        job.findings = [] if verified else ([
+            Finding(
+                id="live_url_not_live",
+                signature="live_url_not_live",
+                severity="warning",
+                summary=(
+                    f"The container was started, but {live_url} does not answer:"
+                    f" {reason}."
+                ),
+                evidence=[reason] if reason else [],
+                proposed_actions=[],
+                status="open",
+            )
+        ] if live_url else [])
+        job.extra = {
+            "target": "vm",
+            "host": settings.host,
+            "image": image,
+            "directory": settings.directory,
+        }
         self._audit.record(
             "deployment.vm",
             plan_id=plan.id,
@@ -2061,6 +2072,24 @@ class DeploymentAgent:
                         "at another context with --context."
                     ),
                 )
+
+        # The deployment is under way, and the history says so: a reader
+        # who opens the panel while the image is building sees the
+        # deployment running, and not a gap where one should be.
+        job = DeploymentJob(
+            id=uuid.uuid4().hex[:12],
+            plan_id=plan.id,
+            status="planned" if dry_run else "running",
+            approved_by=approver,
+            approved_at=utc_now(),
+            extra={
+                "mode": "local",
+                "target": "local",
+                "namespace": namespace,
+                "service": service,
+            },
+        )
+        self.record_job(job)
 
         source_root = self._local_source_root(plan, token)
         dockerfile = source_root / "Dockerfile.agent"
@@ -2153,48 +2182,42 @@ class DeploymentAgent:
             verified, live_url, reason, port, public, public_reason
         )
         suggestions = self.suggestion(plan, findings)
-        job = DeploymentJob(
-            id=uuid.uuid4().hex[:12],
-            plan_id=plan.id,
-            status="planned" if dry_run else ("deployed" if healthy else "failed"),
-            build_status="completed",
-            build_result="succeeded" if healthy else "failed",
-            live_url=live_url,
-            approved_by=approver,
-            approved_at=utc_now(),
-            events=[f"{entry['purpose']}: {entry['command']}" for entry in transcript],
-            findings=findings,
-            extra={
-                "mode": "local",
-                "target": "local",
-                "image": image,
-                "cluster": cluster,
-                "context": context,
-                "kubeconfig": kubeconfig,
-                "namespace": namespace,
-                "service": service,
-                "port": port,
-                "source": str(source_root),
-                "steps": transcript,
-                "failures": failures,
-                "live_url_verified": verified,
-                "guidance": advice,
-                "guidance_note": note,
-                # The version of the prompts and the price of the call,
-                # so a reader of the record can tell which prompts
-                # answered and what they cost.
-                "prompt_version": prompt_version(),
-                "usage": self._llm.last_call,
-                "suggestions": [item.model_dump() for item in suggestions],
-                "live_url_local": local_url,
-                "live_url_public": public,
-                "live_url_public_verified": public_verified,
-                "port_forward_pid": tunnel,
-                "port_forward": port_forward_command(
-                    service=service, namespace=namespace, port=port, context=context
-                ),
-            },
-        )
+        job.status = "planned" if dry_run else ("deployed" if healthy else "failed")
+        job.build_status = "completed"
+        job.build_result = "succeeded" if healthy else "failed"
+        job.live_url = live_url
+        job.events = [f"{entry['purpose']}: {entry['command']}" for entry in transcript]
+        job.findings = findings
+        job.extra = {
+            "mode": "local",
+            "target": "local",
+            "image": image,
+            "cluster": cluster,
+            "context": context,
+            "kubeconfig": kubeconfig,
+            "namespace": namespace,
+            "service": service,
+            "port": port,
+            "source": str(source_root),
+            "steps": transcript,
+            "failures": failures,
+            "live_url_verified": verified,
+            "guidance": advice,
+            "guidance_note": note,
+            # The version of the prompts and the price of the call,
+            # so a reader of the record can tell which prompts
+            # answered and what they cost.
+            "prompt_version": prompt_version(),
+            "usage": self._llm.last_call,
+            "suggestions": [item.model_dump() for item in suggestions],
+            "live_url_local": local_url,
+            "live_url_public": public,
+            "live_url_public_verified": public_verified,
+            "port_forward_pid": tunnel,
+            "port_forward": port_forward_command(
+                service=service, namespace=namespace, port=port, context=context
+            ),
+        }
         self._audit.record(
             "deployment.local",
             plan_id=plan.id,
@@ -2395,6 +2418,11 @@ class DeploymentAgent:
 
         job.findings = findings
         job.events = list(events)
+        # The observation reads the workload as it is now, and the outcome
+        # of the deployment is what happened before. A reader who sees a
+        # failure above and a quiet observation below has to be told how
+        # the two fit together.
+        job.extra["observation_note"] = self._observation_note(job, states, findings)
         suggestions = self.suggestion(plan, findings)
         job.extra["suggestions"] = [item.model_dump() for item in suggestions]
         live_url = self._live_url(plan)
@@ -2409,6 +2437,62 @@ class DeploymentAgent:
         )
         self.record_job(job)
         return job
+
+    def _observation_note(
+        self,
+        job: DeploymentJob,
+        states: Sequence[dict[str, Any]],
+        findings: Sequence[Finding],
+    ) -> str:
+        """Say what the observation read and how it fits the deployment.
+
+        The observation reads the workload as it is now, and the outcome
+        of the deployment is what happened before. When the deployment
+        failed while it waited and the pods run now, the two facts are
+        not a contradiction: the workload recovered on its own, and the
+        reader is told so.
+        """
+        if findings:
+            # The findings speak for themselves, and a note would only
+            # repeat them.
+            return ""
+        pods = len(states)
+        if not pods:
+            read = (
+                "The observation found no pod of the workload, so there was"
+                " nothing to read: no state, no event and no log."
+            )
+        else:
+            read = (
+                "The observation read "
+                + str(pods)
+                + (" pod" if pods == 1 else " pods")
+                + ", their events and their logs, and named no failure."
+            )
+        running = [
+            state
+            for state in states
+            if str(state.get("phase", "")).lower() == "running"
+        ]
+        if job.status == "failed":
+            if running:
+                return read + (
+                    " The deployment failed while it waited, and the workload"
+                    " runs now: it recovered on its own."
+                )
+            return read + (
+                " The deployment failed before, and the workload does not run now."
+            )
+        if job.status == "remediated":
+            if running:
+                return read + (
+                    " The deployment was repaired by a remediation, and the"
+                    " workload runs now."
+                )
+            return read + (
+                " The deployment was repaired, and the workload does not run now."
+            )
+        return read
 
     # -- remediation ------------------------------------------------------
 

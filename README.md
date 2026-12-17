@@ -921,7 +921,12 @@ subject of the commit the agent deployed, so the row says which code went
 out and not only which branch it came from. A row opens into the build, the
 events of the cluster and the findings, and **Deploy again** puts the
 inputs of that deployment back in the form. The filters narrow the history
-to one service, one path or one state. The **Issues** tab of the same
+to one service, one path or one state, and the filter of the states offers
+the states the agent writes and no other: the agent publishes them, so the
+two cannot disagree. A deployment that is under way is written to the
+history as it runs, so a reader who looks for a running deployment finds
+it and not a gap. A filter that matches nothing says what it looked for.
+The **Issues** tab of the same
 panel holds the findings of the services, and it appears when a service has
 one.
 
@@ -1006,6 +1011,11 @@ one click away. The **Findings** tab is the other reading of the same
 workload: it holds the observation, what failed, the lines that prove it,
 and the actions that would fix it. The tab appears when the operator has
 asked for the observation, and neither reading takes the place of the other.
+The observation reads the workload as it is now, and the outcome of the
+deployment is what happened before, so the panel says how the two fit
+together: a deployment that failed while it waited and a workload that runs
+now is a workload that recovered on its own, and the panel says so instead
+of leaving the reader with a failure above and a quiet observation below.
 The agent may propose only
 six of them, and each one waits for an approval that names the person who
 accepted it: roll the deployment back, restart its pods, raise the replicas,

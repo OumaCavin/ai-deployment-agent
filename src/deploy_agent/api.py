@@ -26,7 +26,12 @@ from .errors import ConfigurationError
 from .generators import startup_secret_name
 from .integrations.azure_identity import AzureIdentityError
 from .integrations.kubernetes import KubernetesError
-from .models import DeploymentJob, DeploymentRequest, utc_now
+from .models import (
+    DEPLOYMENT_STATES,
+    DeploymentJob,
+    DeploymentRequest,
+    utc_now,
+)
 from .orchestrator import DeploymentAgent
 from . import prompts
 from .repositories import (
@@ -386,6 +391,12 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
                 "source_dir": repository.source_dir,
             },
             "dry_run": settings.dry_run,
+            # The states a deployment can be in. The portal filters the
+            # history with them, and the agent writes them, so the filter
+            # cannot offer a state that never happens.
+            "deployment_states": [
+                {"value": value, "label": label} for value, label in DEPLOYMENT_STATES
+            ],
             # The advisory model is named, and never its key.
             "model": {
                 "provider": settings.llm.provider,

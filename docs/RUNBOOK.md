@@ -814,6 +814,22 @@ the findings of the workload, the lines that prove them and the actions that
 would fix them. The tab appears when the operator asks for the observation,
 and the observation never takes the place of the result of the deployment.
 
+The observation reads the workload as it is now, and the outcome of the
+deployment is what happened before, so the panel says how the two fit
+together. A deployment that failed while it waited for the rollout and a
+workload whose pods run now is a workload that recovered on its own, and
+the panel says so:
+
+```text
+The observation read 2 pods, their events and their logs, and named no
+failure. The deployment failed while it waited, and the workload runs now:
+it recovered on its own.
+```
+
+A reader who sees a failure above and a quiet observation below is told
+what happened, instead of being left with two facts that look like a
+contradiction.
+
 | Field | What it is | Why the agent needs it | Sample |
 | --- | --- | --- | --- |
 | status | deployed or failed | the outcome of the deployment in one word | `deployed` |
