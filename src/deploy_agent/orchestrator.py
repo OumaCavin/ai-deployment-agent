@@ -88,6 +88,7 @@ from .prompts import (
     TROUBLESHOOTING_INSTRUCTION,
     TROUBLESHOOTING_SYSTEM,
     extra_instruction,
+    prompt_version,
 )
 from .models import (
     DeploymentJob,
@@ -704,6 +705,16 @@ class DeploymentAgent:
             payload=payload,
             instruction=GUIDANCE_INSTRUCTION
             + extra_instruction(plan.request.extra_prompts),
+        )
+        # The trail says which prompts answered and what the answer cost,
+        # so a reader of the record can tell the versions apart and can
+        # read the price of the advisory step.
+        self._audit.record(
+            "model.guidance",
+            plan_id=plan.id,
+            prompt_version=prompt_version(),
+            usage=self._llm.last_call,
+            answered=bool(result),
         )
         if not result:
             return "", self._llm.unavailable_reason()
@@ -1511,6 +1522,16 @@ class DeploymentAgent:
             instruction=SUGGESTION_INSTRUCTION
             + extra_instruction(plan.request.extra_prompts),
         )
+        # The trail says which prompts ranked the steps and what the call
+        # cost, so the ranking can be compared with the next one.
+        self._audit.record(
+            "model.suggestion",
+            plan_id=plan.id,
+            prompt_version=prompt_version(),
+            usage=self._llm.last_call,
+            options=len(options),
+            answered=bool(result),
+        )
         return self._rank_options(options, result)
 
     def _rank_options(
@@ -1766,6 +1787,11 @@ class DeploymentAgent:
                 "target": "cloud",
                 "guidance": advice,
                 "guidance_note": note,
+                # The version of the prompts and the price of the call,
+                # so a reader of the record can tell which prompts
+                # answered and what they cost.
+                "prompt_version": prompt_version(),
+                "usage": self._llm.last_call,
                 "suggestions": [item.model_dump() for item in suggestions],
                 "context": self._settings.cloud.context,
                 "kubeconfig": self._settings.cloud.kubeconfig or "",
@@ -2154,6 +2180,11 @@ class DeploymentAgent:
                 "live_url_verified": verified,
                 "guidance": advice,
                 "guidance_note": note,
+                # The version of the prompts and the price of the call,
+                # so a reader of the record can tell which prompts
+                # answered and what they cost.
+                "prompt_version": prompt_version(),
+                "usage": self._llm.last_call,
                 "suggestions": [item.model_dump() for item in suggestions],
                 "live_url_local": local_url,
                 "live_url_public": public,

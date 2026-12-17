@@ -101,6 +101,24 @@ def as_dict() -> dict[str, dict[str, str]]:
     return {name: dict(prompt) for name, prompt in PROMPTS.items()}
 
 
+def prompt_version() -> str:
+    """Return the version of the prompts.
+
+    The version is a digest of every prompt of the agent, so a change of
+    any prompt changes the version and a reader of a job record can tell
+    which prompts produced an answer. The version travels with the
+    advisory call in the trail of the agent, and it is the handle a
+    rollout of a new prompt is measured against.
+    """
+    import hashlib
+
+    material = "\n".join(
+        name + "\n" + str(prompt.get("system", "")) + "\n" + str(prompt.get("instruction", ""))
+        for name, prompt in sorted(PROMPTS.items())
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
+
+
 def extra_instruction(extra: Sequence[str]) -> str:
     """Return the instruction that carries the extra prompts of a deployment.
 

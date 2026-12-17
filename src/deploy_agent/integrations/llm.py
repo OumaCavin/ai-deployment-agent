@@ -54,6 +54,9 @@ class LLMClient:
         self._settings = settings
         self._client = client or httpx.Client(timeout=90.0)
         self.last_error: str = ""
+        # The tokens of the last call, so the cost of the advisory step
+        # can be read out of the trail of the agent.
+        self._usage: dict[str, int] = {}
 
     @property
     def available(self) -> bool:
@@ -145,6 +148,49 @@ class LLMClient:
             return None
         return parse_json_object(text)
 
+    def _remember_usage(self, data: dict) -> None:
+        """Keep the tokens of the call that just answered.
+
+        Every provider counts the tokens in its own field, and the
+        names of the fields differ. The count of a call is what a
+        reader needs to know what the advisory step cost, so it is
+        kept and reported.
+        """
+        usage = data.get("usage") or data.get("usageMetadata") or {}
+        prompt = (
+            usage.get("prompt_tokens")
+            or usage.get("input_tokens")
+            or usage.get("promptTokenCount")
+            or data.get("prompt_eval_count")
+            or 0
+        )
+        completion = (
+            usage.get("completion_tokens")
+            or usage.get("output_tokens")
+            or usage.get("candidatesTokenCount")
+            or data.get("eval_count")
+            or 0
+        )
+        self._usage = {
+            "prompt_tokens": int(prompt),
+            "completion_tokens": int(completion),
+            "total_tokens": int(prompt) + int(completion),
+        }
+
+    @property
+    def usage(self) -> dict[str, int]:
+        """The tokens of the last call of the model."""
+        return dict(self._usage)
+
+    @property
+    def last_call(self) -> dict[str, Any]:
+        """What the last call of the model was and what it cost."""
+        return {
+            "provider": self._settings.provider,
+            "model": self._settings.model or self._settings.deployment,
+            **self._usage,
+        }
+
     def _call_anthropic(self, system: str, user_message: str) -> str:
         """Call the Messages API of Anthropic.
 
@@ -169,6 +215,7 @@ class LLMClient:
             self._remember_error(response)
             return ""
         data = response.json()
+        self._remember_usage(data)
         blocks = data.get("content") or []
         for block in blocks:
             if block.get("type") == "text":
@@ -214,6 +261,7 @@ class LLMClient:
             self._remember_error(response)
             return ""
         data = response.json()
+        self._remember_usage(data)
         candidates = data.get("candidates") or []
         if not candidates:
             return ""
@@ -261,6 +309,7 @@ class LLMClient:
             self._remember_error(response)
             return ""
         data = response.json()
+        self._remember_usage(data)
         return (data.get("message") or {}).get("content", "")
 
     def _call_azure(self, system: str, user_message: str) -> str:
@@ -292,6 +341,7 @@ class LLMClient:
             self._remember_error(response)
             return ""
         data = response.json()
+        self._remember_usage(data)
         choices = data.get("choices") or []
         if not choices:
             return ""
@@ -349,6 +399,7 @@ class LLMClient:
             self._remember_error(response)
             return ""
         data = response.json()
+        self._remember_usage(data)
         choices = data.get("choices") or []
         if not choices:
             return ""
