@@ -30,6 +30,8 @@ class FakeKubernetes:
         self.event_messages: list[str] = []
         self.log_lines: list[str] = ["listening on 3000"]
         self.admin: list[list[str]] = []
+        # The rollout of the deployment, as the cluster reports it.
+        self.rollout: dict = {}
 
     def contexts(self) -> list[str]:
         return ["kind-deploy-agent"]
@@ -62,6 +64,9 @@ class FakeKubernetes:
 
     def pod_states(self, namespace, selector=None):
         return list(self.states)
+
+    def deployment_state(self, namespace, deployment=None):
+        return dict(self.rollout)
 
     def events(self, namespace, selector=None):
         return list(self.event_messages)

@@ -22,6 +22,39 @@ class KubernetesError(RuntimeError):
     """Raised when a kubectl call fails."""
 
 
+def _pod_ready(
+    conditions: Sequence[dict], container_states: Sequence[dict]
+) -> bool | None:
+    """Return whether the pod is ready, or nothing when it is not known.
+
+    A pod that has no condition yet and no container status is a pod the
+    cluster has not reported on, and nothing is said about it.
+    """
+    for condition in conditions:
+        if str(condition.get("type", "")) == "Ready":
+            status = str(condition.get("status", ""))
+            if status == "True":
+                return True
+            if status == "False":
+                return False
+    if container_states:
+        return all(bool(container.get("ready")) for container in container_states)
+    return None
+
+
+def _not_ready_reason(conditions: Sequence[dict]) -> str:
+    """Return why the pod is not ready, if the cluster says why."""
+    for condition in conditions:
+        if str(condition.get("type", "")) != "Ready":
+            continue
+        if str(condition.get("status", "")) != "False":
+            continue
+        reason = str(condition.get("reason", "")).strip()
+        message = str(condition.get("message", "")).strip()
+        return ": ".join(part for part in (reason, message) if part)
+    return ""
+
+
 class KubernetesClient:
     """Small kubectl wrapper covering the operations the agent needs."""
 
@@ -173,6 +206,7 @@ class KubernetesClient:
                 last = (container.get("lastState") or {}).get("terminated") or {}
                 if last:
                     last_state = last
+            conditions = status.get("conditions") or []
             states.append(
                 {
                     "name": pod.get("metadata", {}).get("name", ""),
@@ -184,9 +218,54 @@ class KubernetesClient:
                     ),
                     "last_exit_code": last_state.get("exitCode"),
                     "last_reason": last_state.get("reason", ""),
+                    # A pod that runs and is not ready keeps the rollout
+                    # from finishing, so the agent has to see it.
+                    "ready": _pod_ready(conditions, container_states),
+                    "not_ready_reason": _not_ready_reason(conditions),
                 }
             )
         return states
+
+    def deployment_state(self, namespace: str, deployment: str) -> dict:
+        """Return the rollout state of a deployment.
+
+        The state of the pods does not tell whether the rollout finished.
+        The deployment carries it: how many replicas were updated, how
+        many are ready and how many the cluster cannot serve yet. A
+        workload that is not rolled out is not a healthy workload, and the
+        agent has to say so.
+        """
+        result = self._kubectl(
+            ["get", "deployment", deployment, "-o", "json"], namespace=namespace
+        )
+        if result.returncode != 0:
+            # A namespace without the deployment has no rollout to read.
+            return {}
+        try:
+            payload = json.loads(result.stdout or "{}")
+        except json.JSONDecodeError:
+            return {}
+        status = payload.get("status", {}) or {}
+        spec = payload.get("spec", {}) or {}
+        conditions = []
+        for condition in status.get("conditions") or []:
+            conditions.append(
+                {
+                    "type": str(condition.get("type", "")),
+                    "status": str(condition.get("status", "")),
+                    "reason": str(condition.get("reason", "")),
+                    "message": str(condition.get("message", "")),
+                }
+            )
+        return {
+            "name": str(payload.get("metadata", {}).get("name", deployment)),
+            "replicas": int(spec.get("replicas", 0) or 0),
+            "updated_replicas": int(status.get("updatedReplicas", 0) or 0),
+            "ready_replicas": int(status.get("readyReplicas", 0) or 0),
+            "available_replicas": int(status.get("availableReplicas", 0) or 0),
+            "unavailable_replicas": int(status.get("unavailableReplicas", 0) or 0),
+            "conditions": conditions,
+        }
 
     def secret_sync_times(self, namespace: str, selector: str | None = None) -> list[str]:
         """Return when the driver synced the secrets of the pods.

@@ -560,6 +560,36 @@ def detect_port(contents: Mapping[str, str]) -> int | None:
     return None
 
 
+# The call that binds the address of the application. A process that
+# binds the loopback address is not reachable from the node, so the
+# readiness probe of the cluster never gets an answer from it and the
+# rollout cannot finish.
+_LOOPBACK_BIND = re.compile(
+    r"(?i)(?:\.listen|ListenAndServe|\.run|\.Run|UseUrls|run_simple)"
+    r"\s*\([^\n)]{0,120}?(127\.0\.0\.1|localhost|::1)"
+)
+
+
+def detect_bind_address(contents: Mapping[str, str]) -> str:
+    """Return the line that binds the application to the loopback address.
+
+    The address of a process is read from the source, because a process
+    that listens on 127.0.0.1 answers the caller in the pod and nobody
+    else: the kubelet probes it from the node, and the probe never passes.
+    """
+    for name in sorted(contents):
+        if not name.endswith((".js", ".ts", ".mjs", ".cjs", ".py", ".go", ".cs", ".java")):
+            continue
+        text = contents[name] or ""
+        if len(text) > 400_000:
+            continue
+        for line in text.splitlines():
+            match = _LOOPBACK_BIND.search(line)
+            if match:
+                return f"{name}: {line.strip()[:160]}"
+    return ""
+
+
 def detect_health_path(contents: Mapping[str, str]) -> str:
     """Return the path of a route the repository serves for a health check.
 

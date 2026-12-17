@@ -31,7 +31,13 @@ from .config import (
     VMSettings,
 )
 
-from .detection import PACKAGE_NAME, candidate_roots, detect_stack, source_suffixes
+from .detection import (
+    PACKAGE_NAME,
+    candidate_roots,
+    detect_bind_address,
+    detect_stack,
+    source_suffixes,
+)
 from .diagnosis import (
     build_actions,
     classify,
@@ -162,6 +168,46 @@ def _without_namespace(arguments: Sequence[str]) -> list[str]:
             continue
         cleaned.append(argument)
     return cleaned
+
+
+def _rollout_unfinished(rollout: dict[str, Any] | None) -> bool:
+    """Return whether the rollout of the deployment is unfinished."""
+    if not rollout:
+        return False
+    replicas = int(rollout.get("replicas", 0) or 0)
+    updated = int(rollout.get("updated_replicas", 0) or 0)
+    ready = int(rollout.get("ready_replicas", 0) or 0)
+    unavailable = int(rollout.get("unavailable_replicas", 0) or 0)
+    if unavailable > 0:
+        return True
+    if replicas and (updated < replicas or ready < replicas):
+        return True
+    for condition in rollout.get("conditions") or []:
+        if str(condition.get("type")) == "Progressing" and str(
+            condition.get("status")
+        ) == "False":
+            return True
+    return False
+
+
+def _rollout_words(rollout: dict[str, Any] | None) -> str:
+    """Say how far the rollout of the deployment came."""
+    state = rollout or {}
+    replicas = int(state.get("replicas", 0) or 0)
+    ready = int(state.get("ready_replicas", 0) or 0)
+    updated = int(state.get("updated_replicas", 0) or 0)
+    if not replicas:
+        return "the cluster did not report the replicas of the deployment"
+    return (
+        str(ready)
+        + " of "
+        + str(replicas)
+        + " replicas are ready and "
+        + str(updated)
+        + " of "
+        + str(replicas)
+        + " were updated"
+    )
 
 
 READABLE_FILES = (
@@ -465,6 +511,16 @@ class DeploymentAgent:
         findings = self._validate(artifacts, request, stack)
         findings.extend(self._context_findings(repository_files))
         findings.extend(self._key_vault_findings(request))
+        # The address the application binds is read from the source, so
+        # a process that cannot be reached from the node is named before
+        # the image is built and not after the rollout times out.
+        bound = detect_bind_address(contents)
+        if bound:
+            findings.append(
+                "the source binds the application to the loopback address, so the"
+                " kubelet cannot reach it from the node and the readiness probe"
+                " would never pass: " + bound
+            )
 
         plan = DeploymentPlan(
             id=plan_id,
@@ -2377,7 +2433,18 @@ class DeploymentAgent:
             )
             logs.append(self._kube.logs(namespace, state["name"], tail=log_tail))
 
-        findings = classify(states, events, logs)
+        # The state of the rollout is read as well as the state of the
+        # pods. A deployment that did not roll out has pods that run and
+        # are not ready, and the pods alone do not say so.
+        rollout = self._rollout_state(namespace, plan.request.service_name)
+
+        findings = classify(
+            states,
+            events,
+            logs,
+            rollout=rollout,
+            expected_port=int(plan.stack.port or 0),
+        )
         for finding in findings:
             finding.evidence.extend(extract_error_lines(logs))
         findings.extend(self._secret_findings(plan, selector))
@@ -2418,11 +2485,15 @@ class DeploymentAgent:
 
         job.findings = findings
         job.events = list(events)
+        if rollout:
+            job.extra["rollout"] = rollout
         # The observation reads the workload as it is now, and the outcome
         # of the deployment is what happened before. A reader who sees a
         # failure above and a quiet observation below has to be told how
         # the two fit together.
-        job.extra["observation_note"] = self._observation_note(job, states, findings)
+        job.extra["observation_note"] = self._observation_note(
+            job, states, findings, rollout
+        )
         suggestions = self.suggestion(plan, findings)
         job.extra["suggestions"] = [item.model_dump() for item in suggestions]
         live_url = self._live_url(plan)
@@ -2443,6 +2514,7 @@ class DeploymentAgent:
         job: DeploymentJob,
         states: Sequence[dict[str, Any]],
         findings: Sequence[Finding],
+        rollout: dict[str, Any] | None = None,
     ) -> str:
         """Say what the observation read and how it fits the deployment.
 
@@ -2450,7 +2522,8 @@ class DeploymentAgent:
         of the deployment is what happened before. When the deployment
         failed while it waited and the pods run now, the two facts are
         not a contradiction: the workload recovered on its own, and the
-        reader is told so.
+        reader is told so. A workload that runs but did not roll out did
+        not recover, and the note says that instead.
         """
         if findings:
             # The findings speak for themselves, and a note would only
@@ -2474,7 +2547,20 @@ class DeploymentAgent:
             for state in states
             if str(state.get("phase", "")).lower() == "running"
         ]
+        not_ready = [state for state in states if state.get("ready") is False]
+        unfinished = _rollout_unfinished(rollout)
         if job.status == "failed":
+            if unfinished:
+                return read + (
+                    " The deployment failed while it waited, and the rollout has"
+                    " not finished now: " + _rollout_words(rollout) + "."
+                )
+            if not_ready:
+                return read + (
+                    " The deployment failed while it waited, and the workload runs"
+                    " now, but " + str(len(not_ready)) + " of " + str(pods)
+                    + " pods are not ready: the rollout is not finished."
+                )
             if running:
                 return read + (
                     " The deployment failed while it waited, and the workload"
@@ -2484,7 +2570,7 @@ class DeploymentAgent:
                 " The deployment failed before, and the workload does not run now."
             )
         if job.status == "remediated":
-            if running:
+            if running and not not_ready:
                 return read + (
                     " The deployment was repaired by a remediation, and the"
                     " workload runs now."
@@ -2493,6 +2579,22 @@ class DeploymentAgent:
                 " The deployment was repaired, and the workload does not run now."
             )
         return read
+
+    def _rollout_state(self, namespace: str, deployment: str) -> dict[str, Any]:
+        """Return the rollout state of the deployment, if it can be read.
+
+        A workload that runs outside a Kubernetes cluster has no rollout,
+        and a cluster that refuses the call has nothing to say about it.
+        Either way the observation carries on with what it can read.
+        """
+        reader = getattr(self._kube, "deployment_state", None)
+        if reader is None:
+            return {}
+        try:
+            state = reader(namespace, deployment)
+        except Exception:
+            return {}
+        return dict(state or {})
 
     # -- remediation ------------------------------------------------------
 

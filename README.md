@@ -703,6 +703,34 @@ deploy-agent remediate --job job.json --plan broken.json \
 {"event": "remediation.applied", "approver": "cavin", "kind": "increase_memory_limit"}
 ```
 
+A rollout that does not finish is a failure of its own, and the agent
+reads the state of the rollout as well as the state of the pods. A pod
+that runs and is not ready keeps the rollout from finishing, and the phase
+of a pod says nothing about that. The observation names it, and the cause
+the logs carry when they carry one:
+
+```text
+"signature": "pod_not_ready"
+"summary": "The pods eduvibe-app-2 run but are not ready: the readiness probe does not pass, so the rollout cannot finish."
+"remediation": [
+  {"kind": "relax_readiness_probe", "risk": "medium"},
+  {"kind": "restart_rollout", "risk": "low"}
+]
+```
+
+Two causes live in the repository and in no cluster, so the agent proposes
+no change on the cluster for them:
+
+- `loopback_listener` — the application listens on `127.0.0.1`, so the
+  kubelet cannot reach it from the node and the probe never passes. The
+  application has to listen on `0.0.0.0`.
+- `port_mismatch` — the application listens on a port the probe does not
+  check, so the probe never passes either.
+
+The address is read from the source before the image is built as well, so
+a process that binds the loopback address is named in the plan and not
+only after a rollout has timed out.
+
 The kind of the action works as well, so the hash never has to be copied:
 
 ```bash
@@ -1014,8 +1042,11 @@ asked for the observation, and neither reading takes the place of the other.
 The observation reads the workload as it is now, and the outcome of the
 deployment is what happened before, so the panel says how the two fit
 together: a deployment that failed while it waited and a workload that runs
-now is a workload that recovered on its own, and the panel says so instead
-of leaving the reader with a failure above and a quiet observation below.
+now, is ready and has rolled out, is a workload that recovered on its own,
+and the panel says so instead of leaving the reader with a failure above and
+a quiet observation below. A workload that runs but did not roll out did
+not recover, and the panel says that too: the number of the replicas that
+are ready, and the number that were updated.
 The agent may propose only
 six of them, and each one waits for an approval that names the person who
 accepted it: roll the deployment back, restart its pods, raise the replicas,

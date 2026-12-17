@@ -65,11 +65,14 @@ class FakeKubernetes:
         host="app.example.com",
         secret_keys=None,
         sync_times=None,
+        rollout=None,
     ) -> None:
         self.states = states if states is not None else []
         self.event_messages = event_messages if event_messages is not None else []
         self.log_lines = log_lines if log_lines is not None else []
         self.host = host
+        # The rollout of the deployment, as the cluster reports it.
+        self.rollout = rollout if rollout is not None else {}
         self.executed: list[list[str]] = []
         # The names of the keys a secret holds, per secret. None means
         # the cluster cannot be read, and the agent stays silent.
@@ -96,6 +99,9 @@ class FakeKubernetes:
 
     def pod_states(self, namespace, selector=None):
         return list(self.states)
+
+    def deployment_state(self, namespace, deployment=None):
+        return dict(self.rollout)
 
     def events(self, namespace, selector=None):
         return list(self.event_messages)

@@ -830,6 +830,26 @@ A reader who sees a failure above and a quiet observation below is told
 what happened, instead of being left with two facts that look like a
 contradiction.
 
+A workload that runs but did not roll out did not recover, and the panel
+says that instead. The agent reads the rollout of the deployment as well
+as the pods, because a pod that runs and is not ready keeps the rollout
+from finishing and the phase of a pod says nothing about that:
+
+```text
+The observation read 3 pods, their events and their logs, and named no
+failure. The deployment failed while it waited, and the rollout has not
+finished now: 1 of 2 replicas are ready and 1 of 2 were updated.
+```
+
+The findings that name a rollout that did not finish:
+
+| Finding | What it means | What to do |
+| --- | --- | --- |
+| pod_not_ready | a pod runs and the readiness probe does not pass, so the rollout cannot finish | read the logs of the pod; the application has to answer on the port, or the probe has to wait longer (`relax_readiness_probe`) |
+| rollout_stalled | the cluster did not update every replica of the deployment | restart the rollout (`restart_rollout`), or roll the deployment back (`rollout_undo`) |
+| loopback_listener | the application listens on 127.0.0.1, so the kubelet cannot reach it from the node | the change is in the repository: listen on 0.0.0.0. No change on the cluster fixes it |
+| port_mismatch | the application listens on a port the readiness probe does not check | the change is in the repository: the application has to answer on the port the manifest declares |
+
 | Field | What it is | Why the agent needs it | Sample |
 | --- | --- | --- | --- |
 | status | deployed or failed | the outcome of the deployment in one word | `deployed` |
@@ -862,7 +882,7 @@ cluster, and each of them needs an approval:
 | restart_rollout | restarts the pods of the deployment | low | `kubectl rollout restart deployment/catalog-service -n apps` |
 | scale_replicas | raises the replica count to spread the load | medium | `kubectl scale deployment/catalog-service --replicas=3 -n apps` |
 | increase_memory_limit | raises the memory limit to 1Gi and the request to 512Mi | medium | `kubectl set resources deployment/catalog-service --limits=memory=1Gi --requests=memory=512Mi -n apps` |
-| relax_readiness_probe | slows the readiness probe down | medium | `kubectl patch deployment/catalog-service -n apps --type=json -p=...` |
+| relax_readiness_probe | gives the readiness probe more time, so a slow start does not keep the pod out of the rollout | medium | `kubectl patch deployment/catalog-service -n apps --type=json -p=...` |
 | recreate_pull_secret | recreates the secret the cluster pulls the image with | medium | `kubectl delete secret acr-pull -n apps --ignore-not-found && ...` |
 
 Anything that would change the application source or a cluster-wide
@@ -1092,6 +1112,7 @@ that would otherwise wait for a rollout that never comes:
 | --- | --- | --- |
 | the source requires a module the manifest does not declare | the image installs another package and the container exits at once | add the module to the manifest, or require the one the manifest declares |
 | the repository serves no health route | the readiness probe checks that the port answers, not a path | nothing to do; the pod becomes ready when the process listens |
+| the source binds the application to 127.0.0.1 | the kubelet cannot reach the process from the node, so the readiness probe never passes and the rollout cannot finish | the change is in the repository: listen on 0.0.0.0 |
 
 A repository that serves a health route is probed on that route, so the
 route is read from the source:

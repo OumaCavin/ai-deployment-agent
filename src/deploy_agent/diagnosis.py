@@ -57,6 +57,99 @@ def _finding_id(signature: str, detail: str) -> str:
     return f"{signature}-{digest}"
 
 
+# The way an application says where it listens. The address matters as
+# much as the port: a process that listens on the loopback address is not
+# reachable from the node, so the kubelet never gets an answer from it.
+_LISTEN_VERBS = (
+    "listen",
+    "serving",
+    "running on",
+    "started on",
+    "bound to",
+)
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+_PORT_PATTERNS = (
+    re.compile(r"\bport\s*[:=]?\s*(\d{2,5})\b", re.IGNORECASE),
+    re.compile(r":(\d{2,5})\b"),
+    re.compile(r"\bon\s+(\d{2,5})\b", re.IGNORECASE),
+)
+
+
+def _listen_lines(text: str) -> list[str]:
+    """Return the lines that say where the application listens."""
+    lines = []
+    for line in (text or "").splitlines():
+        lowered = line.lower()
+        if any(verb in lowered for verb in _LISTEN_VERBS):
+            lines.append(line.strip())
+    return lines
+
+
+def _host_of(line: str) -> str:
+    """Return the address a listen line names."""
+    lowered = line.lower()
+    for host in ("0.0.0.0", "127.0.0.1", "localhost", "::1"):
+        if host in lowered:
+            return host
+    return ""
+
+
+def _port_of(line: str) -> int:
+    """Return the port a listen line names."""
+    for pattern in _PORT_PATTERNS:
+        match = pattern.search(line)
+        if match:
+            try:
+                return int(match.group(1))
+            except ValueError:
+                continue
+    return 0
+
+
+def _listener_facts(logs: Sequence[str]) -> tuple[str, list[int]]:
+    """Return the line of a loopback listener and the ports of the logs.
+
+    A process that listens on 0.0.0.0 is reachable from the node, so a
+    log that names it clears the loopback cause.
+    """
+    text = "\n".join(str(entry) for entry in logs)
+    loopback_line = ""
+    ports: list[int] = []
+    hosts: set[str] = set()
+    for line in _listen_lines(text):
+        host = _host_of(line)
+        port = _port_of(line)
+        if port:
+            ports.append(port)
+        if host:
+            hosts.add(host)
+        if host in _LOOPBACK_HOSTS and not loopback_line:
+            loopback_line = line
+    if "0.0.0.0" in hosts:
+        loopback_line = ""
+    return loopback_line, sorted(set(ports))
+
+
+def _rollout_incomplete(rollout: dict | None) -> bool:
+    """Return whether the rollout of the deployment is unfinished."""
+    if not rollout:
+        return False
+    replicas = int(rollout.get("replicas", 0) or 0)
+    updated = int(rollout.get("updated_replicas", 0) or 0)
+    ready = int(rollout.get("ready_replicas", 0) or 0)
+    unavailable = int(rollout.get("unavailable_replicas", 0) or 0)
+    if unavailable > 0:
+        return True
+    if replicas and (updated < replicas or ready < replicas):
+        return True
+    for condition in rollout.get("conditions") or []:
+        if str(condition.get("type")) == "Progressing" and str(
+            condition.get("status")
+        ) == "False":
+            return True
+    return False
+
+
 def finding_id(signature: str, detail: str) -> str:
     """Return the identifier of a finding.
 
@@ -70,8 +163,16 @@ def classify(
     states: Sequence[dict],
     events: Sequence[str],
     logs: Sequence[str] = (),
+    rollout: dict | None = None,
+    expected_port: int = 0,
 ) -> list[Finding]:
-    """Turn cluster signals into findings."""
+    """Turn cluster signals into findings.
+
+    The rollout of the deployment is read as well as the pods: a
+    workload whose replicas were not all updated is not a healthy
+    workload, and the pods of such a workload can all run while the
+    readiness probe of one of them never passes.
+    """
     findings: list[Finding] = []
     evidence = [str(event) for event in events]
     log_text = "\n".join(str(entry) for entry in logs)
@@ -99,10 +200,10 @@ def classify(
         # only repeat the failure.
         module = _module_name(log_text)
         subject = f"the module {module}" if module else "a module"
-        evidence = [missing]
+        module_evidence = [missing]
         for state in states[:1]:
-            evidence.append(f"restarts: {int(state.get('restarts') or 0)}")
-            evidence.append(f"exit code: {state.get('last_exit_code')}")
+            module_evidence.append(f"restarts: {int(state.get('restarts') or 0)}")
+            module_evidence.append(f"exit code: {state.get('last_exit_code')}")
         findings.append(
             Finding(
                 id=_finding_id("missing_module", missing),
@@ -115,7 +216,7 @@ def classify(
                     " change on the cluster can fix it, so the agent proposes"
                     " none."
                 ),
-                evidence=evidence,
+                evidence=module_evidence,
                 proposed_actions=[],
                 fix_scope="repository",
             )
@@ -164,6 +265,117 @@ def classify(
                 )
             )
             continue
+
+    # A workload that did not roll out is not a healthy workload. The
+    # pods of such a workload can all run while the readiness probe of
+    # one of them never passes, so the state of the rollout is read
+    # before the pods are judged.
+    not_ready = [state for state in states if state.get("ready") is False]
+    stalled = _rollout_incomplete(rollout)
+    if not findings and (not_ready or stalled):
+        # The cause the logs name explains the stall better than the
+        # symptom does, so it is looked for first.
+        loopback_line, ports = _listener_facts(logs)
+        if loopback_line:
+            findings.append(
+                Finding(
+                    id=_finding_id("loopback_listener", loopback_line),
+                    signature="loopback_listener",
+                    severity="error",
+                    summary=(
+                        "The application listens on the loopback address only, so"
+                        " the kubelet cannot reach it from the node: the readiness"
+                        " probe never passes and the rollout cannot finish. The"
+                        " change is in the repository: listen on 0.0.0.0. No"
+                        " change on the cluster can fix it, so the agent proposes"
+                        " none."
+                    ),
+                    evidence=[loopback_line],
+                    proposed_actions=[],
+                    fix_scope="repository",
+                )
+            )
+        elif expected_port and ports and expected_port not in ports:
+            found = ", ".join(str(port) for port in ports)
+            findings.append(
+                Finding(
+                    id=_finding_id("port_mismatch", str(expected_port)),
+                    signature="port_mismatch",
+                    severity="error",
+                    summary=(
+                        f"The readiness probe checks port {expected_port}, and the"
+                        f" application listens on port {found}. The probe never"
+                        " passes and the rollout cannot finish. The change is in"
+                        " the repository: the application has to answer on the"
+                        " port the manifest declares."
+                    ),
+                    evidence=[f"the probe checks port {expected_port}", f"the logs name port {found}"],
+                    proposed_actions=[],
+                    fix_scope="repository",
+                )
+            )
+
+    if not findings and not_ready:
+        names = ", ".join(str(state.get("name") or "?") for state in not_ready)
+        pod_evidence = [
+            f"pod {state.get('name')}: running and not ready" for state in not_ready[:4]
+        ]
+        for state in not_ready[:2]:
+            reason = str(state.get("not_ready_reason") or "").strip()
+            if reason:
+                pod_evidence.append(reason)
+        pod_evidence.extend(evidence[:4])
+        findings.append(
+            Finding(
+                id=_finding_id("pod_not_ready", names),
+                signature="pod_not_ready",
+                severity="error",
+                summary=(
+                    f"The pods {names} run but are not ready: the readiness probe"
+                    " does not pass, so the rollout cannot finish. The cause is"
+                    " in the application that has to answer on the port, or in the"
+                    " probe itself."
+                ),
+                evidence=pod_evidence,
+                proposed_actions=["relax_readiness_probe", "restart_rollout"],
+            )
+        )
+
+    if not findings and stalled:
+        state = rollout or {}
+        rollout_evidence = [
+            f"replicas: {state.get('replicas', 0)}",
+            f"updated: {state.get('updated_replicas', 0)}",
+            f"ready: {state.get('ready_replicas', 0)}",
+            f"unavailable: {state.get('unavailable_replicas', 0)}",
+        ]
+        for condition in state.get("conditions") or []:
+            if str(condition.get("status")) == "False":
+                rollout_evidence.append(
+                    ": ".join(
+                        part
+                        for part in (
+                            str(condition.get("type") or ""),
+                            str(condition.get("reason") or ""),
+                            str(condition.get("message") or ""),
+                        )
+                        if part
+                    )
+                )
+        findings.append(
+            Finding(
+                id=_finding_id("rollout_stalled", str(state.get("name") or "")),
+                signature="rollout_stalled",
+                severity="error",
+                summary=(
+                    "The rollout did not finish: the cluster did not update every"
+                    " replica of the deployment, so the workload that runs is not"
+                    " the one that was deployed."
+                ),
+                evidence=rollout_evidence,
+                proposed_actions=["restart_rollout", "rollout_undo"],
+            )
+        )
 
     if not findings and evidence:
         findings.append(
@@ -217,12 +429,20 @@ def build_actions(
             )
             risk = "medium"
         elif kind == "relax_readiness_probe":
-            patch = '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/periodSeconds","value":20}]'
+            patch = (
+                '[{"op":"add","path":"/spec/template/spec/containers/0/readinessProbe/initialDelaySeconds","value":30},'
+                '{"op":"add","path":"/spec/template/spec/containers/0/readinessProbe/periodSeconds","value":20},'
+                '{"op":"add","path":"/spec/template/spec/containers/0/readinessProbe/failureThreshold","value":6}]'
+            )
             command = (
                 f"kubectl patch deployment/{deployment_name} -n {namespace} "
                 f"--type=json -p='{patch}'"
             )
-            description = f"Relax the readiness probe of {deployment_name}."
+            description = (
+                f"Give the readiness probe of {deployment_name} more time: the"
+                " application may start slowly, and a probe that fails too early"
+                " keeps the pod out of the rollout."
+            )
             risk = "medium"
         elif kind == "recreate_pull_secret":
             command = (
