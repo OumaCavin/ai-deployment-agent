@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 # Bitbucket Cloud workspace that holds the application repositories and the
@@ -108,6 +108,8 @@ CONFIGURATION_KEYS = (
     "DEPLOY_AGENT_ENVIRONMENT",
     "DEPLOY_AGENT_PORTAL_TOKEN",
     "DEPLOY_AGENT_DRY_RUN",
+    "DEPLOY_AGENT_DEPLOYMENT_LEDGER",
+    "DEPLOY_AGENT_AUDIT_LOG",
 )
 
 
@@ -121,6 +123,19 @@ def read_value(env: Mapping[str, str], key: str, default: str = "") -> str:
     if raw.lower() in PLACEHOLDER_VALUES:
         return ""
     return raw
+
+
+def file_path(env: Mapping[str, str], key: str, default: str) -> str:
+    """Return the path of a file of the agent.
+
+    The mapping of the caller wins over the process environment, and the
+    process environment wins over the default, so a run can move the files
+    of the agent out of the working tree without touching the code.
+    """
+    value = read_value(env, key, "")
+    if value:
+        return value
+    return os.environ.get(key, default) or default
 
 
 def first_value(env: Mapping[str, str], *keys: str) -> str:
@@ -545,7 +560,17 @@ class Settings:
     portal_token: str = ""
     # The file that holds the deployments of the agent. The history
     # survives the process that ran the deployment.
-    deployment_ledger: str = "state/deployments.jsonl"
+    deployment_ledger: str = field(
+        default_factory=lambda: os.environ.get(
+            "DEPLOY_AGENT_DEPLOYMENT_LEDGER", "state/deployments.jsonl"
+        )
+    )
+    # The file that holds the trail of the decisions of the agent: the
+    # approvals, the calls of the model and the remediation. The trail
+    # is written next to the history of the deployments.
+    audit_log: str = field(
+        default_factory=lambda: os.environ.get("DEPLOY_AGENT_AUDIT_LOG", "audit/agent.log")
+    )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -679,7 +704,8 @@ class Settings:
                 first_value(env, "DEPLOY_AGENT_ENVIRONMENT", "ENVIRONMENT") or "dev"
             ),
             portal_token=read_value(env, "DEPLOY_AGENT_PORTAL_TOKEN"),
-            deployment_ledger=read_value(
+            deployment_ledger=file_path(
                 env, "DEPLOY_AGENT_DEPLOYMENT_LEDGER", "state/deployments.jsonl"
             ),
+            audit_log=file_path(env, "DEPLOY_AGENT_AUDIT_LOG", "audit/agent.log"),
         )

@@ -16,12 +16,15 @@ from deploy_agent.integrations.azure_devops import AzureDevOpsClient
 def isolated_ledger(tmp_path_factory, monkeypatch):
     """Keep the history of a test run out of the working tree.
 
-    The agent writes every deployment to the ledger, and the tests run
-    deployments of their own, so the ledger of a test run lives in a
-    temporary folder.
+    The agent writes every deployment to the ledger and every decision to
+    the trail of the audit, and the tests run deployments of their own, so
+    the files of a test run live in a temporary folder and never in the
+    repository of the agent.
     """
-    path = tmp_path_factory.mktemp("ledger") / "deployments.jsonl"
+    folder = tmp_path_factory.mktemp("ledger")
+    path = folder / "deployments.jsonl"
     monkeypatch.setenv("DEPLOY_AGENT_DEPLOYMENT_LEDGER", str(path))
+    monkeypatch.setenv("DEPLOY_AGENT_AUDIT_LOG", str(folder / "audit" / "agent.log"))
     return path
 
 

@@ -202,6 +202,53 @@ def test_the_observation_says_how_it_fits_the_deployment(tmp_path):
     assert "recovered on its own" in note
 
 
+def test_every_state_of_the_filter_reaches_the_history(settings, sample_app, tmp_path):
+    """The filter reads the ledger, so every state it offers is in it.
+
+    The pipeline runs while the build is under way, and a deployment
+    that was repaired is remediated. Both states are written by the
+    agent, so both can be found in the history.
+    """
+    from conftest import FakeAzureDevOps, FakeKubernetes
+    from test_orchestrator import _request as cloud_request
+
+    agent = DeploymentAgent(
+        settings,
+        ado=FakeAzureDevOps(),
+        kube=FakeKubernetes(
+            states=[
+                {
+                    "name": "api-1",
+                    "phase": "Running",
+                    "restarts": 5,
+                    "last_exit_code": 137,
+                    "last_reason": "OOMKilled",
+                }
+            ]
+        ),
+        audit=AuditLog(path=tmp_path / "audit.log"),
+    )
+    plan = agent.plan(cloud_request(sample_app))
+    job = agent.execute(plan, "cavin.otieno")
+
+    assert "pipeline_created" in _ledger_states()
+
+    agent.observe(job)
+    actions = agent.propose_remediation(job)
+    agent.remediate(job, actions[0].id, "cavin.otieno")
+
+    assert _ledger_states()[-1] == "remediated"
+
+
+def _ledger_states() -> list[str]:
+    """Return the states the ledger holds, in the order they were written."""
+    ledger = Path(os.environ["DEPLOY_AGENT_DEPLOYMENT_LEDGER"])
+    if not ledger.is_file():
+        return []
+    rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+    return [row["status"] for row in rows]
+
+
 def _request(folder: Path):
     from deploy_agent.models import DeploymentRequest, RepositoryRef
 

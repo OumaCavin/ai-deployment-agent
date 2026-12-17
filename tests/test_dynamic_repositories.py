@@ -409,6 +409,6 @@ def test_the_audit_names_the_repository_and_no_credential(monkeypatch, tmp_path)
 
     agent.plan(request, "secret-token")
 
-    content = (tmp_path / "audit" / "agent.log").read_text(encoding="utf-8")
+    content = Path(agent.settings.audit_log).read_text(encoding="utf-8")
     assert "octocat/Hello-World" in content
     assert "secret-token" not in content

@@ -1114,6 +1114,12 @@ The command line and the portal read the same file, and
 `DEPLOY_AGENT_DEPLOYMENT_LEDGER` chooses it. It defaults to
 `state/deployments.jsonl` next to the command.
 
+The trail of the decisions of the agent lives in its own file next to the
+history: the approvals, the calls of the model and the remediation that
+was applied. `DEPLOY_AGENT_AUDIT_LOG` chooses it, and it defaults to
+`audit/agent.log`. It holds no value of the application and no
+credential.
+
 A branch of the repository can hold an environment of its own: its own
 namespace, its own address and its own image. The production environment
 stays untouched while the branch is tested, and the deployment of the

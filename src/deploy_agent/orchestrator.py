@@ -286,7 +286,7 @@ class DeploymentAgent:
         )
         self._kube = kube or KubernetesClient(settings.local.cluster_settings())
         self._llm = llm or LLMClient(settings.llm)
-        self._audit = audit or AuditLog(path=Path("audit/agent.log"))
+        self._audit = audit or AuditLog(path=Path(self._settings.audit_log))
         self._ledger = ledger or DeploymentLedger(settings.deployment_ledger)
         self._identity = identity or (
             AzureIdentityClient(settings.azure_identity)
