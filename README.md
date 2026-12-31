@@ -10,7 +10,11 @@
 [![Docker](https://img.shields.io/badge/Docker-image-2496ED.svg)](https://www.docker.com/)
 [![AzureDevOps](https://img.shields.io/badge/Azure%20DevOps-pipeline-0078D4.svg)](https://azure.microsoft.com/products/devops)
 [![AzureKeyVault](https://img.shields.io/badge/Azure%20Key%20Vault-workload%20identity-0078D4.svg)](https://azure.microsoft.com/products/key-vault)
-[![Tests](https://img.shields.io/badge/tests-611%20passed-3FB950.svg)](tests/)
+[![Repositories](https://img.shields.io/badge/repositories-Bitbucket%20Cloud%20and%20GitHub-0052CC.svg)](https://bitbucket.org/oumacavin/ai-deployment-agent/)
+[![CI](https://github.com/OumaCavin/ai-deployment-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OumaCavin/ai-deployment-agent/actions/workflows/ci.yml)
+[![Delivery](https://img.shields.io/badge/delivery-container%20registry%20to%20cluster-0078D4.svg)](azure-pipelines.yml)
+[![Tests](https://img.shields.io/badge/tests-672%20passed-3FB950.svg)](tests/)
+[![Diagrams](https://img.shields.io/badge/diagrams-34%20Mermaid%20views-8A2BE2.svg)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-MIT-3FB950.svg)](LICENSE)
 
 Zero-touch deployments from a source repository to a Kubernetes cluster, with a
@@ -47,22 +51,26 @@ step, not an autonomous decision maker.
 
 ## Layout
 
-```text
-src/deploy_agent/
-  config.py            settings loaded from the environment
-  envfile.py           loader for the local environment file
-  errors.py            configuration errors that carry an operator-facing remedy
-  models.py            domain models for requests, plans, jobs and findings
-  repositories.py      address parsing and provider resolution
-  detection.py         deterministic stack detection with recorded evidence
-  generators/          Dockerfile, pipeline and manifest generation
-  integrations/        Azure DevOps, Bitbucket, Kubernetes and model adapters
-  diagnosis.py         failure classification and remediation proposals
-  orchestrator.py      state machine, approval gates and audit trail
-  api.py               HTTP portal
-  cli.py               command line interface
-  portal/              browser interface
+```mermaid
+flowchart TD
+    SRC["src/deploy_agent"]
+    SRC --> CONFIG["config.py - settings loaded from the environment"]
+    SRC --> ENVFILE["envfile.py - loader for the local environment file"]
+    SRC --> ERRORS["errors.py - configuration errors with an operator-facing remedy"]
+    SRC --> MODELS["models.py - domain models for requests, plans, jobs and findings"]
+    SRC --> REPOS["repositories.py - address parsing and provider resolution"]
+    SRC --> DETECT["detection.py - stack detection with recorded evidence"]
+    SRC --> GENERATORS["generators - Dockerfile, pipeline and manifest generation"]
+    SRC --> INTEGRATIONS["integrations - Azure DevOps, Bitbucket, Kubernetes and model adapters"]
+    SRC --> DIAGNOSIS["diagnosis.py - failure classification and remediation proposals"]
+    SRC --> ORCH["orchestrator.py - state machine, approval gates and audit trail"]
+    SRC --> API["api.py - the HTTP portal"]
+    SRC --> CLI["cli.py - the command line interface"]
+    SRC --> PORTAL["portal - the browser interface"]
 ```
+
+The raw source of the diagram is in
+[docs/diagrams/source-layout.mmd](docs/diagrams/source-layout.mmd).
 
 ## Diagrams
 
@@ -117,6 +125,10 @@ Key diagrams:
 - [Job state machine](docs/diagrams/job-state-machine.mmd)
 - [Security trust boundaries](docs/diagrams/security-trust-boundaries.mmd)
 - [Failure taxonomy](docs/diagrams/failure-taxonomy.mmd)
+- [Continuous delivery](docs/diagrams/ci-cd-pipeline.mmd)
+- [The delivery topology](docs/diagrams/delivery-topology.mmd)
+- [The source layout](docs/diagrams/source-layout.mmd)
+- [The workspace artifacts](docs/diagrams/workspace-artifacts.mmd)
 
 The full index is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -851,19 +863,16 @@ use the first one:
 The artifacts of this application live in the workspace repository in a
 folder of their own, so the two applications never overwrite each other:
 
-```text
-deployment-workspace/
-  hello-world/
-    Dockerfile
-    azure-pipelines.yaml
-    k8s/deployment.yaml
-    k8s/service.yaml
-    k8s/ingress.yaml
-  catalog-service/
-    Dockerfile
-    azure-pipelines.yaml
-    k8s/deployment.yaml
-    k8s/service.yaml
+```mermaid
+flowchart TD
+    WS[("deployment-workspace")]
+    WS --> SVC["a folder per application"]
+    SVC --> DOCKER["Dockerfile"]
+    SVC --> PIPE["azure-pipelines.yaml"]
+    SVC --> K8S["k8s"]
+    K8S --> DEPLOY["deployment.yaml"]
+    K8S --> SERVICE["service.yaml"]
+    K8S --> INGRESS["ingress.yaml - only when the plan asks for a host"]
 ```
 
 ## The portal
@@ -2133,18 +2142,16 @@ deploy-agent plan --repo <address> --service checkout \
   --workspace-path team-a/checkout ...
 ```
 
-```text
-deployment-workspace/
-  checkout/
-    Dockerfile
-    azure-pipelines.yaml
-    k8s/deployment.yaml
-    k8s/service.yaml
-  billing/
-    Dockerfile
-    azure-pipelines.yaml
-    k8s/deployment.yaml
-    k8s/service.yaml
+```mermaid
+flowchart TD
+    WS[("deployment-workspace")]
+    WS --> SVC["a folder per application"]
+    SVC --> DOCKER["Dockerfile"]
+    SVC --> PIPE["azure-pipelines.yaml"]
+    SVC --> K8S["k8s"]
+    K8S --> DEPLOY["deployment.yaml"]
+    K8S --> SERVICE["service.yaml"]
+    K8S --> INGRESS["ingress.yaml - only when the plan asks for a host"]
 ```
 
 ## Service connections
@@ -2197,6 +2204,120 @@ token, when one is set. The token is the credential of the agent, and it
 is not the credential of the repository: that one travels with the request
 that reads the source.
 
+## The portal in pictures
+
+The portal is the same agent behind a form. The captures below were taken
+from the running portal with a headless browser, not mocked up.
+
+![The portal with the history of the deployments, the new deployment form and the workbench](docs/screenshots/01-portal-landing.png)
+
+![A new deployment with a folder on this machine as the source](docs/screenshots/02-portal-new-deployment.png)
+
+![The plan of hello-world, the stack it detected and the finding it carries](docs/screenshots/03-portal-plan.png)
+
+![The whole workbench of the deployment](docs/screenshots/04-portal-workbench.png)
+
+![The portal in the light theme](docs/screenshots/05-portal-light.png)
+
+![The portal on a phone](docs/screenshots/06-portal-mobile.png)
+
+The gallery is published in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
+## Continuous delivery
+
+The agent is delivered by the kind of pipeline it writes for the applications
+it deploys. The source is verified on every push, the image is built from the
+container file of this repository, and the manifests are applied to the
+cluster only after an approver accepted the change.
+
+```mermaid
+flowchart LR
+    DEV["Developer"]
+    MAIN[("main branch")]
+    VERIFY["Verify - the tests, the repository rules and the diagrams"]
+    FAIL["The run stops and names the file"]
+    IMAGE["Build the image from the Dockerfile"]
+    ACR[("Azure Container Registry")]
+    APPROVAL{"An approver accepted the change"}
+    WAIT["The cluster is left alone"]
+    APPLY["Apply the manifests to the cluster"]
+    AKS[("Azure Kubernetes Service")]
+    PORTAL["The deployment portal"]
+
+    DEV -->|"a push or a pull request"| MAIN
+    MAIN --> VERIFY
+    VERIFY -->|"a rule failed"| FAIL
+    VERIFY -->|"the source is clean"| IMAGE
+    IMAGE -->|"the image is pushed"| ACR
+    ACR --> APPROVAL
+    APPROVAL -->|"no"| WAIT
+    APPROVAL -->|"yes"| APPLY
+    APPLY --> AKS
+    AKS --> PORTAL
+```
+
+Two pipelines carry the work:
+
+| Pipeline | File | What it does |
+| --- | --- | --- |
+| Integration | [.github/workflows/ci.yml](.github/workflows/ci.yml) | the tests on three Python versions, the repository rules, the diagrams and the build of the image |
+| Delivery | [azure-pipelines.yml](azure-pipelines.yml) | the verification, the build, the push to the container registry and the deployment to the cluster |
+
+The integration pipeline runs on GitHub Actions, because the repository is
+mirrored there and a pull request is checked before it is merged. The
+delivery pipeline is an Azure DevOps pipeline, because Azure DevOps is the
+platform the agent deploys to, and the service connections of the
+organization already name the registry and the cluster.
+
+The approval sits in the `deploy-agent` environment of the delivery
+pipeline. An environment with an approver stops the run before the cluster is
+touched, which is the same rule the agent applies to the applications it
+deploys.
+
+```mermaid
+flowchart TB
+    USER["Operator"]
+    INGRESS["Ingress - the public address of the portal"]
+    SVC["Service - ai-deployment-agent"]
+    POD1["Pod - ai-deployment-agent"]
+    POD2["Pod - ai-deployment-agent"]
+    SECRET[("Secret - ai-deployment-agent-values")]
+    ACR[("Azure Container Registry")]
+    TARGETS["Azure DevOps, Bitbucket and the cluster API"]
+
+    USER --> INGRESS
+    INGRESS --> SVC
+    SVC --> POD1
+    SVC --> POD2
+    POD1 -->|"reads the optional credentials"| SECRET
+    POD2 -->|"reads the optional credentials"| SECRET
+    ACR -->|"the image the pods run"| POD1
+    POD1 -->|"drives the deployment"| TARGETS
+```
+
+The image runs the portal, so the agent answers over HTTP once it is
+deployed:
+
+```bash
+deploy-agent serve --host 0.0.0.0 --port 8000
+```
+
+The health endpoint answers at `/api/health`, and the probes of the
+manifest use it. The credentials of the integrations are optional: the pod
+starts without them and the agent reports which connection is missing.
+
+The delivery pipeline needs two service connections in the Azure DevOps
+project:
+
+| Connection | Type | Used for |
+| --- | --- | --- |
+| Container registry | dockerregistry | pushing the image to Azure Container Registry |
+| Cluster | kubernetes | applying the manifests |
+
+The pipeline reads them from the variables `dockerRegistryServiceConnection`
+and `kubernetesServiceConnection`, and it applies the manifests of
+[deploy/kubernetes](deploy/kubernetes).
+
 ## Tests
 
 ```bash
@@ -2226,4 +2347,6 @@ deployed by the command of another path.
 - [docs/EVALUATION.md](docs/EVALUATION.md) for where the agent stands against the
   seven requirements of a production agent, what proves it and what is
   missing.
+- [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for the gallery of the portal.
+- [docs/FILE_AUDIT.md](docs/FILE_AUDIT.md) for the check of every tracked file and what it needed.
 - [docs/diagrams](docs/diagrams) for the raw Mermaid sources of every diagram.

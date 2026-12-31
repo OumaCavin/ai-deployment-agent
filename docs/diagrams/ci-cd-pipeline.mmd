@@ -1,0 +1,23 @@
+flowchart LR
+    DEV["Developer"]
+    MAIN[("main branch")]
+    VERIFY["Verify - the tests, the repository rules and the diagrams"]
+    FAIL["The run stops and names the file"]
+    IMAGE["Build the image from the Dockerfile"]
+    ACR[("Azure Container Registry")]
+    APPROVAL{"An approver accepted the change"}
+    WAIT["The cluster is left alone"]
+    APPLY["Apply the manifests to the cluster"]
+    AKS[("Azure Kubernetes Service")]
+    PORTAL["The deployment portal"]
+
+    DEV -->|"a push or a pull request"| MAIN
+    MAIN --> VERIFY
+    VERIFY -->|"a rule failed"| FAIL
+    VERIFY -->|"the source is clean"| IMAGE
+    IMAGE -->|"the image is pushed"| ACR
+    ACR --> APPROVAL
+    APPROVAL -->|"no"| WAIT
+    APPROVAL -->|"yes"| APPLY
+    APPLY --> AKS
+    AKS --> PORTAL

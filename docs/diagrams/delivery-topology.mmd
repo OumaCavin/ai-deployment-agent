@@ -1,0 +1,18 @@
+flowchart TB
+    USER["Operator"]
+    INGRESS["Ingress - the public address of the portal"]
+    SVC["Service - ai-deployment-agent"]
+    POD1["Pod - ai-deployment-agent"]
+    POD2["Pod - ai-deployment-agent"]
+    SECRET[("Secret - ai-deployment-agent-values")]
+    ACR[("Azure Container Registry")]
+    TARGETS["Azure DevOps, Bitbucket and the cluster API"]
+
+    USER --> INGRESS
+    INGRESS --> SVC
+    SVC --> POD1
+    SVC --> POD2
+    POD1 -->|"reads the optional credentials"| SECRET
+    POD2 -->|"reads the optional credentials"| SECRET
+    ACR -->|"the image the pods run"| POD1
+    POD1 -->|"drives the deployment"| TARGETS

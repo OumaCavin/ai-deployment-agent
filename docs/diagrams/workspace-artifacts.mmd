@@ -1,0 +1,9 @@
+flowchart TD
+    WS[("deployment-workspace")]
+    WS --> SVC["a folder per application"]
+    SVC --> DOCKER["Dockerfile"]
+    SVC --> PIPE["azure-pipelines.yaml"]
+    SVC --> K8S["k8s"]
+    K8S --> DEPLOY["deployment.yaml"]
+    K8S --> SERVICE["service.yaml"]
+    K8S --> INGRESS["ingress.yaml - only when the plan asks for a host"]

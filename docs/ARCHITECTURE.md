@@ -880,6 +880,109 @@ flowchart TB
     live --> agentrepo
 ```
 
+## Continuous delivery
+
+The agent delivers itself with the same pipeline shape it writes for the
+applications it deploys. The verification runs first, the image is built from
+the container file of the repository, and the cluster is only changed after
+an approver accepted the run.
+
+```mermaid
+flowchart LR
+    DEV["Developer"]
+    MAIN[("main branch")]
+    VERIFY["Verify - the tests, the repository rules and the diagrams"]
+    FAIL["The run stops and names the file"]
+    IMAGE["Build the image from the Dockerfile"]
+    ACR[("Azure Container Registry")]
+    APPROVAL{"An approver accepted the change"}
+    WAIT["The cluster is left alone"]
+    APPLY["Apply the manifests to the cluster"]
+    AKS[("Azure Kubernetes Service")]
+    PORTAL["The deployment portal"]
+
+    DEV -->|"a push or a pull request"| MAIN
+    MAIN --> VERIFY
+    VERIFY -->|"a rule failed"| FAIL
+    VERIFY -->|"the source is clean"| IMAGE
+    IMAGE -->|"the image is pushed"| ACR
+    ACR --> APPROVAL
+    APPROVAL -->|"no"| WAIT
+    APPROVAL -->|"yes"| APPLY
+    APPLY --> AKS
+    AKS --> PORTAL
+```
+
+The two pipelines have different jobs and different owners. The integration
+pipeline on GitHub Actions answers the question "is this change safe to
+merge", and it runs the tests, the repository rules, the diagram validation
+and the build of the image. The delivery pipeline on Azure DevOps answers
+the question "is this release allowed to reach the cluster", and it runs
+against the service connections of the organization.
+
+```mermaid
+flowchart TB
+    USER["Operator"]
+    INGRESS["Ingress - the public address of the portal"]
+    SVC["Service - ai-deployment-agent"]
+    POD1["Pod - ai-deployment-agent"]
+    POD2["Pod - ai-deployment-agent"]
+    SECRET[("Secret - ai-deployment-agent-values")]
+    ACR[("Azure Container Registry")]
+    TARGETS["Azure DevOps, Bitbucket and the cluster API"]
+
+    USER --> INGRESS
+    INGRESS --> SVC
+    SVC --> POD1
+    SVC --> POD2
+    POD1 -->|"reads the optional credentials"| SECRET
+    POD2 -->|"reads the optional credentials"| SECRET
+    ACR -->|"the image the pods run"| POD1
+    POD1 -->|"drives the deployment"| TARGETS
+```
+
+The image runs the portal. The health endpoint answers at `/api/health`,
+and the probes of the manifest use it. The credentials of the integrations
+are read from an optional secret, so the pod starts even when the secret was
+never created, and the agent reports which connection is missing.
+
+## The source layout
+
+```mermaid
+flowchart TD
+    SRC["src/deploy_agent"]
+    SRC --> CONFIG["config.py - settings loaded from the environment"]
+    SRC --> ENVFILE["envfile.py - loader for the local environment file"]
+    SRC --> ERRORS["errors.py - configuration errors with an operator-facing remedy"]
+    SRC --> MODELS["models.py - domain models for requests, plans, jobs and findings"]
+    SRC --> REPOS["repositories.py - address parsing and provider resolution"]
+    SRC --> DETECT["detection.py - stack detection with recorded evidence"]
+    SRC --> GENERATORS["generators - Dockerfile, pipeline and manifest generation"]
+    SRC --> INTEGRATIONS["integrations - Azure DevOps, Bitbucket, Kubernetes and model adapters"]
+    SRC --> DIAGNOSIS["diagnosis.py - failure classification and remediation proposals"]
+    SRC --> ORCH["orchestrator.py - state machine, approval gates and audit trail"]
+    SRC --> API["api.py - the HTTP portal"]
+    SRC --> CLI["cli.py - the command line interface"]
+    SRC --> PORTAL["portal - the browser interface"]
+```
+
+## The workspace artifacts
+
+Every application of the workspace repository has a folder of its own, and
+the folder holds the artifacts the agent generated for it.
+
+```mermaid
+flowchart TD
+    WS[("deployment-workspace")]
+    WS --> SVC["a folder per application"]
+    SVC --> DOCKER["Dockerfile"]
+    SVC --> PIPE["azure-pipelines.yaml"]
+    SVC --> K8S["k8s"]
+    K8S --> DEPLOY["deployment.yaml"]
+    K8S --> SERVICE["service.yaml"]
+    K8S --> INGRESS["ingress.yaml - only when the plan asks for a host"]
+```
+
 ## Diagram index
 
 Every diagram is stored as raw Mermaid in `docs/diagrams`, so GitHub renders
@@ -917,6 +1020,10 @@ the file directly. The same sources are embedded above as fenced blocks.
 | Test strategy | [test-strategy.mmd](docs/diagrams/test-strategy.mmd) |
 | Responsibility map | [responsibility-map.mmd](docs/diagrams/responsibility-map.mmd) |
 | MVP roadmap | [mvp-roadmap.mmd](docs/diagrams/mvp-roadmap.mmd) |
+| Continuous delivery | [ci-cd-pipeline.mmd](docs/diagrams/ci-cd-pipeline.mmd) |
+| The delivery topology | [delivery-topology.mmd](docs/diagrams/delivery-topology.mmd) |
+| The source layout | [source-layout.mmd](docs/diagrams/source-layout.mmd) |
+| The workspace artifacts | [workspace-artifacts.mmd](docs/diagrams/workspace-artifacts.mmd) |
 
 Run `python3 scripts/validate_diagrams.py` to check that the files hold pure
 Mermaid and that every link in the documentation resolves.
