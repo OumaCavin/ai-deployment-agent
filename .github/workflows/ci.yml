@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: "ci-${github.ref}"
+  group: "ci-${{ github.ref }}"
   cancel-in-progress: true
 
 jobs:
   tests:
-    name: Tests on Python ${matrix.python-version}
+    name: Tests on Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -31,7 +31,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: ${matrix.python-version}
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements.txt
 
