@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Mapping
@@ -108,6 +109,7 @@ from .models import (
     WorkloadIdentity,
     utc_now,
 )
+from .progress import DONE, FAILED, Progress
 from .secrets import (
     CREATE_SECRET,
     create_arguments,
@@ -115,7 +117,18 @@ from .secrets import (
     write_manifest_file,
     write_values_file,
 )
-from .security import AuditLog, assert_allowed_remediation, sanitise_for_model
+from .security import (
+    AuditLog,
+    assert_allowed_remediation,
+    credential_values,
+    redact,
+    sanitise_for_model,
+)
+
+# How long a deployment may take to start before the portal is told that
+# it did not. The checks that run before the first command are quick,
+# and a cluster that cannot be reached is answered at once.
+START_TIMEOUT = 60.0
 
 
 def _format_guidance(result: dict[str, Any]) -> str:
@@ -341,6 +354,11 @@ class DeploymentAgent:
         )
         self._jobs: dict[str, DeploymentJob] = {}
         self._plans: dict[str, DeploymentPlan] = {}
+        # The progress of the deployments that are under way. A
+        # deployment runs in a thread of its own, and the portal reads
+        # the progress from here while the thread runs it.
+        self._progress: dict[str, Progress] = {}
+        self._workers: dict[str, threading.Thread] = {}
 
     @property
     def settings(self) -> Settings:
@@ -463,8 +481,20 @@ class DeploymentAgent:
         return self.bound_to(context=context, kubeconfig=kubeconfig)
 
     def get_job(self, job_id: str) -> DeploymentJob | None:
-        """Return a stored job by identifier."""
-        return self._jobs.get(job_id)
+        """Return a stored job by identifier.
+
+        A deployment that is under way carries the progress of the
+        moment, so the reader of the portal sees the deployment as it
+        happens and not the state it was in when it started.
+        """
+        job = self._jobs.get(job_id)
+        if job is None:
+            return None
+        progress = self._progress.get(job_id)
+        if progress is not None:
+            job.extra = dict(job.extra or {})
+            job.extra["progress"] = progress.as_dict()
+        return job
 
     # -- planning ---------------------------------------------------------
 
@@ -1788,11 +1818,15 @@ class DeploymentAgent:
         approver: str,
         wait: bool = False,
         timeout: int = 900,
+        progress: Progress | None = None,
     ) -> DeploymentJob:
         """Create the pipeline, run it and record the outcome.
 
         With wait the command stays until the run completes, so the
         address it hands over is one that works.
+
+        A progress that is given carries the phases of the run, so the
+        reader of the portal watches the pipeline as it works.
         """
         if not approver:
             raise PermissionError("execution requires an approver")
@@ -1811,6 +1845,9 @@ class DeploymentAgent:
         # The definition lives in the folder of the application inside the
         # workspace repository, which is where publish wrote it.
         workspace_folder = plan.request.workspace_folder
+        if progress is not None:
+            progress.add_phase("create the pipeline")
+            progress.start("create the pipeline")
         pipeline = self._ado.create_pipeline(
             name=plan.request.pipeline_name or f"deploy-{plan.request.service_name}",
             folder=plan.request.pipeline_folder,
@@ -1818,12 +1855,19 @@ class DeploymentAgent:
             repository=repository,
         )
         pipeline_id = int(pipeline.get("id", 0))
+        if progress is not None:
+            progress.finish("create the pipeline", DONE)
 
+        if progress is not None:
+            progress.add_phase("run the pipeline")
+            progress.start("run the pipeline")
         run = self._ado.run_pipeline(
             pipeline_id=pipeline_id,
             source_repository=self._source_repository(plan.request),
         )
         run_id = int(run.get("id", 0))
+        if progress is not None:
+            progress.finish("run the pipeline", DONE)
 
         # The model reviews the plan against the rules of the agent, and
         # its answer is advisory: the pipeline and the manifests are the
@@ -1855,6 +1899,10 @@ class DeploymentAgent:
                 "service": plan.request.service_name,
             },
         )
+        if progress is not None:
+            # The progress travels with the job, so a reader that holds
+            # the job sees the phases and the log of the run.
+            job.extra["progress"] = progress.as_dict()
         self.record_job(job)
         self._audit.record(
             "job.approved",
@@ -1868,11 +1916,22 @@ class DeploymentAgent:
             job = self.wait_for_build(job, timeout=timeout)
         return job
 
-    def wait_for_build(self, job: DeploymentJob, timeout: int = 900, interval: int = 10) -> DeploymentJob:
-        """Poll the build until it completes or the timeout expires."""
+    def wait_for_build(
+        self,
+        job: DeploymentJob,
+        timeout: int = 900,
+        interval: int = 10,
+        progress: Progress | None = None,
+    ) -> DeploymentJob:
+        """Poll the build until it completes or the timeout expires.
+
+        A progress that is given is told about the state of the build, so
+        the reader of the portal sees the run while it works.
+        """
         if self._ado is None:
             raise RuntimeError("Azure DevOps client is not configured")
         deadline = time.monotonic() + timeout
+        last_status = ""
         while time.monotonic() < deadline:
             if job.build_id is not None:
                 build = self._ado.get_build(job.build_id)
@@ -1883,6 +1942,9 @@ class DeploymentAgent:
                 job.build_status = run.get("state", "")
                 job.build_result = run.get("result", "")
             job.updated_at = utc_now()
+            if progress is not None and job.build_status != last_status:
+                last_status = job.build_status
+                progress.note(f"the build is {job.build_status or 'running'}")
             if job.build_status == "completed":
                 job.status = "deployed" if job.build_result == "succeeded" else "failed"
                 if job.status == "deployed":
@@ -1900,6 +1962,57 @@ class DeploymentAgent:
         job.updated_at = utc_now()
         self.record_job(job)
         return job
+
+    def start_execute(
+        self, plan: DeploymentPlan, approver: str, timeout: int = 900
+    ) -> DeploymentJob:
+        """Create the pipeline, run it and watch the build in the background.
+
+        The build runs in Azure DevOps and the reader of the portal
+        watches it here: the job comes back as soon as the run is
+        started, and the phases of the run are read while it works.
+        """
+        if not approver:
+            raise PermissionError("execution requires an approver")
+        if self._ado is None:
+            raise ConfigurationError(
+                "the Azure DevOps client is not configured",
+                hint=(
+                    "Set AZURE_DEVOPS_ORG and AZURE_DEVOPS_PAT in the environment"
+                    " file next to the command, and run 'deploy-agent doctor'"
+                    " to see what the agent found."
+                ),
+            )
+        progress = Progress()
+        progress.note("the deployment starts.")
+        job = self.execute(plan, approver, wait=False, progress=progress)
+        self._progress[job.id] = progress
+        progress.add_phase("wait for the build")
+        progress.start("wait for the build")
+        job.extra["progress"] = progress.as_dict()
+        snapshot = job.model_copy(deep=True)
+
+        def worker() -> None:
+            try:
+                self.wait_for_build(job, timeout=timeout, progress=progress)
+                worked = job.status == "deployed"
+                progress.finish(
+                    "wait for the build",
+                    DONE if worked else FAILED,
+                    "" if worked else job.build_result,
+                )
+                progress.finish_deployment(DONE if worked else FAILED)
+                job.extra["progress"] = progress.as_dict()
+                self.record_job(job)
+            except Exception as error:
+                self._fail_deployment(job.id, error, progress)
+
+        thread = threading.Thread(
+            target=worker, name=f"deploy-agent-{job.id}", daemon=True
+        )
+        self._workers[job.id] = thread
+        thread.start()
+        return snapshot
 
     def deploy_to_vm(
         self,
@@ -2067,6 +2180,9 @@ class DeploymentAgent:
         token: str = "",
         rollout_timeout: int = 180,
         url_timeout: float = 60.0,
+        job_id: str = "",
+        progress: Progress | None = None,
+        on_started: Any = None,
     ) -> DeploymentJob:
         """Build the image, publish it and apply the manifests on this machine.
 
@@ -2074,6 +2190,12 @@ class DeploymentAgent:
         the agent, so the command line and the portal deploy through the
         same steps. The job records every command, so a failure can be
         read without repeating the deployment.
+
+        A job that is given an identifier, a progress and a callback
+        belongs to a deployment that a portal started: the identifier is
+        the one the reader waits for, the progress carries the phases
+        and the log of the run, and the callback says that the
+        deployment is under way.
         """
         from .local import local_steps, port_forward_command, run_steps
 
@@ -2133,7 +2255,7 @@ class DeploymentAgent:
         # who opens the panel while the image is building sees the
         # deployment running, and not a gap where one should be.
         job = DeploymentJob(
-            id=uuid.uuid4().hex[:12],
+            id=job_id or uuid.uuid4().hex[:12],
             plan_id=plan.id,
             status="planned" if dry_run else "running",
             approved_by=approver,
@@ -2145,9 +2267,22 @@ class DeploymentAgent:
                 "service": service,
             },
         )
+        if progress is not None:
+            # The progress travels with the job, so a reader that holds
+            # the job sees the phases and the log of the run.
+            job.extra["progress"] = progress.as_dict()
         self.record_job(job)
+        if on_started is not None:
+            on_started(job)
 
+        if progress is not None:
+            # Reading the source takes time, and the reader watches the
+            # deployment, so the phase is named before it starts.
+            progress.add_phase("read the source")
+            progress.start("read the source")
         source_root = self._local_source_root(plan, token)
+        if progress is not None:
+            progress.finish("read the source", DONE)
         dockerfile = source_root / "Dockerfile.agent"
         dockerfile.write_text(plan.artifacts.dockerfile, encoding="utf-8")
         # The context of the build is the source folder, so the file that
@@ -2162,7 +2297,12 @@ class DeploymentAgent:
         if nginx:
             (source_root / NGINX_CONFIG).write_text(nginx, encoding="utf-8")
         work_dir = Path(tempfile.mkdtemp(prefix="deploy-agent-local-"))
+        if progress is not None:
+            progress.add_phase("publish the artifacts")
+            progress.start("publish the artifacts")
         self.publish(plan, work_dir)
+        if progress is not None:
+            progress.finish("publish the artifacts", DONE)
         manifests = work_dir / "k8s"
 
         steps = local_steps(
@@ -2178,6 +2318,13 @@ class DeploymentAgent:
             rollout_timeout=rollout_timeout,
         )
 
+        if progress is not None:
+            # Every phase of the deployment is named before the first
+            # one runs, so the reader sees the whole of the run and not
+            # only the part that already happened.
+            for step in steps:
+                progress.add_phase(step.purpose, " ".join(step.command))
+
         transcript: list[dict] = []
         failures: list[str] = []
         if dry_run:
@@ -2186,7 +2333,7 @@ class DeploymentAgent:
                 for step in steps
             ]
         else:
-            transcript, failures = run_steps(steps)
+            transcript, failures = run_steps(steps, progress=progress)
 
         healthy = not failures
         live_url = ""
@@ -2203,9 +2350,27 @@ class DeploymentAgent:
             # address it hands over is one that works.
             local_url = f"http://localhost:{port}"
             live_url = local_url
+            if progress is not None:
+                progress.add_phase("open the tunnel to the workload")
+                progress.start("open the tunnel to the workload")
             tunnel, reason = self._open_tunnel(service, namespace, port, context)
+            if progress is not None:
+                progress.finish(
+                    "open the tunnel to the workload",
+                    DONE if tunnel else FAILED,
+                    "" if tunnel else reason,
+                )
             if tunnel:
+                if progress is not None:
+                    progress.add_phase("wait for the application to answer")
+                    progress.start("wait for the application to answer")
                 verified, reason = wait_for_url(local_url, timeout=url_timeout)
+                if progress is not None:
+                    progress.finish(
+                        "wait for the application to answer",
+                        DONE if verified else FAILED,
+                        "" if verified else reason,
+                    )
                 # An ngrok tunnel carries the same port to the internet, so
                 # the public address is the one a colleague can open. It
                 # is handed over only when the application answers on it,
@@ -2214,9 +2379,18 @@ class DeploymentAgent:
                     local_port=port, api_port=self._settings.ngrok.api_port
                 )
                 if public:
+                    if progress is not None:
+                        progress.add_phase("prove the public address")
+                        progress.start("prove the public address")
                     public_verified, public_reason = wait_for_url(
                         public, timeout=min(url_timeout, 20.0)
                     )
+                    if progress is not None:
+                        progress.finish(
+                            "prove the public address",
+                            DONE if public_verified else FAILED,
+                            "" if public_verified else public_reason,
+                        )
                     if public_verified:
                         # The public address is the one the agent hands
                         # over, so the deployment is proved by it.
@@ -2274,6 +2448,11 @@ class DeploymentAgent:
                 service=service, namespace=namespace, port=port, context=context
             ),
         }
+        if progress is not None:
+            # The deployment is over: the progress says how it ended,
+            # and the job carries it.
+            progress.finish_deployment(DONE if healthy else FAILED)
+            job.extra["progress"] = progress.as_dict()
         self._audit.record(
             "deployment.local",
             plan_id=plan.id,
@@ -2287,6 +2466,104 @@ class DeploymentAgent:
         )
         self.record_job(job)
         return job
+
+    def start_deploy(
+        self,
+        plan: DeploymentPlan,
+        approver: str = "local",
+        **options: Any,
+    ) -> DeploymentJob:
+        """Start a deployment on this machine and return its job at once.
+
+        The reader of the portal watches a deployment while it happens,
+        so the job comes back as soon as the deployment is under way and
+        the deployment goes on in a thread of its own. A deployment that
+        cannot start at all fails here, so the reason reaches the reader
+        before a progress that would never move is shown.
+        """
+        job_id = uuid.uuid4().hex[:12]
+        progress = Progress()
+        progress.note("the deployment starts.")
+        started = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def announce(job: DeploymentJob) -> None:
+            # The deployment is under way, so the reader may watch it.
+            outcome["started"] = job.model_copy(deep=True)
+            started.set()
+
+        def worker() -> None:
+            try:
+                outcome["job"] = self.deploy_local(
+                    plan,
+                    approver,
+                    job_id=job_id,
+                    progress=progress,
+                    on_started=announce,
+                    **options,
+                )
+            except Exception as error:
+                outcome["error"] = error
+                self._fail_deployment(job_id, error, progress)
+            finally:
+                started.set()
+
+        thread = threading.Thread(
+            target=worker, name=f"deploy-agent-{job_id}", daemon=True
+        )
+        self._workers[job_id] = thread
+        thread.start()
+        # The deployment has to be under way before the job is handed
+        # over. A deployment that cannot start fails here, and the
+        # reason of it reaches the reader.
+        started.wait(timeout=START_TIMEOUT)
+        job = outcome.get("started")
+        if job is None:
+            # The deployment never started, so the reason of the failure
+            # is the answer of the request. A deployment that started
+            # and failed afterwards is answered by its job, which
+            # carries the reason.
+            error = outcome.get("error")
+            if error is not None:
+                raise error
+            raise RuntimeError("the deployment did not start")
+        self._progress[job.id] = progress
+        return job
+
+    def _fail_deployment(
+        self, job_id: str, error: BaseException, progress: Progress | None = None
+    ) -> None:
+        """Record a deployment that failed while it ran.
+
+        The job of the deployment exists already, so the reason of the
+        failure is written into it: the reader sees a deployment that
+        failed and not a progress that stopped for ever. The reason is
+        redacted, so a credential never reaches the browser through it.
+        """
+        job = self._jobs.get(job_id)
+        if job is None:
+            # The deployment never started, so there is no job to
+            # record. The reason travels to the reader as the failure
+            # of the request itself.
+            return
+        reason = redact(f"{type(error).__name__}: {error}", credential_values())
+        job.status = "failed"
+        job.build_status = "failed"
+        job.build_result = reason[:400]
+        job.extra = dict(job.extra or {})
+        job.extra["failures"] = [reason[:300]]
+        if progress is not None:
+            progress.fail_running(reason[:300])
+            progress.note("Failure: " + reason[:300], "error")
+            progress.finish_deployment(FAILED)
+            job.extra["progress"] = progress.as_dict()
+        self._audit.record(
+            "deployment.failed",
+            job_id=job.id,
+            plan_id=job.plan_id,
+            reason=reason[:200],
+        )
+        self.record_job(job)
 
     def _live_url_findings(
         self,

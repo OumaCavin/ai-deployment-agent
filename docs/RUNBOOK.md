@@ -289,6 +289,14 @@ an exported value always wins over the file.
 Open **http://127.0.0.1:8000** in a browser. The health endpoint answers at
 `/api/health`.
 
+A deployment runs in the background, so the browser does not wait for it. The
+panel of the deployment shows the run while it happens: the state of it and
+the time it takes, the phases of the run with the time each one took, and the
+log of it with the time of every line. The result of the deployment takes the
+place of the progress when the run is over. A run that fails keeps the reason
+of it in the phase that failed and in the log, and the attempt stays in the
+history.
+
 The button in the header switches the colours of the page between the dark
 theme and the light one. The choice is kept in the browser, so the page
 opens in the colours it was left in.

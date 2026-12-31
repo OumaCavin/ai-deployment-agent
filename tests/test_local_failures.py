@@ -18,7 +18,7 @@ from test_local_loop import FakeKubernetes, _plan, _successful_steps
 def _failing_rollout(monkeypatch):
     """A rollout that never completes."""
 
-    def fake_run_steps(steps, runner=None):
+    def fake_run_steps(steps, runner=None, progress=None):
         transcript = []
         failures = []
         for step in steps:

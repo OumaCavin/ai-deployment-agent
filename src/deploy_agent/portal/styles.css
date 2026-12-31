@@ -571,3 +571,174 @@ button.tab[hidden] { display: none; }
   letter-spacing: 0.02em;
   margin: 0 0 2px;
 }
+
+/* The live view of a deployment. The head carries the state of the run
+   and the time it takes, the phases of the run stand under it, and the
+   log of it is at the bottom. */
+.live {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 12px;
+  overflow: hidden;
+}
+
+.live-head {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  padding: 12px 12px 4px;
+}
+
+.live-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.live-elapsed {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.live-subject {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 12px 10px;
+}
+
+/* The mark of the state of the run: a spinner while it runs, a check
+   when it worked and a cross when it did not. */
+.live-mark {
+  align-items: center;
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  height: 16px;
+  justify-content: center;
+  width: 16px;
+}
+
+.live-mark.ok { background: var(--ok); color: var(--panel); }
+.live-mark.bad { background: var(--error); color: var(--panel); }
+
+.live-mark.spin {
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  height: 14px;
+  width: 14px;
+  animation: live-spin 0.9s linear infinite;
+}
+
+@keyframes live-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* The phases of the run. The segment of a phase that takes long is
+   wide, so the strip shows where the time of the run went. */
+.phase-strip {
+  border-top: 1px solid var(--border);
+  display: flex;
+  /* The phases stand in a row when there is room for them, and they
+     wrap when there is not, so no phase is ever cut in half. */
+  flex-wrap: wrap;
+}
+
+.phase {
+  border-right: 1px solid var(--border);
+  flex-basis: 0;
+  min-width: 104px;
+  padding: 8px 10px;
+}
+
+.phase:last-child { border-right: none; }
+
+.phase-line {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.phase-name {
+  /* The name of a phase is two lines at most, so a long name never
+     makes the strip tall. */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  font-size: 11px;
+  line-height: 1.35;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.phase-time {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.phase-clock {
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: 4px;
+}
+
+.phase-mark {
+  border-radius: 999px;
+  flex: 0 0 auto;
+  font-size: 9px;
+  font-weight: 700;
+  height: 13px;
+  line-height: 13px;
+  text-align: center;
+  width: 13px;
+}
+
+.phase-mark.done { background: var(--ok); color: var(--panel); }
+.phase-mark.failed { background: var(--error); color: var(--panel); }
+
+.phase-mark.running {
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  height: 11px;
+  width: 11px;
+  animation: live-spin 0.9s linear infinite;
+}
+
+.phase-mark.pending { border: 1px solid var(--muted); }
+
+.phase.pending .phase-name,
+.phase.pending .phase-time { color: var(--muted); }
+
+.phase.running .phase-name { color: var(--accent); }
+.phase.failed .phase-name { color: var(--error); }
+
+/* The log of the run. Every line carries the time it was written at. */
+.live-log {
+  border-top: 1px solid var(--border);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.log-line {
+  display: flex;
+  gap: 10px;
+  line-height: 1.7;
+}
+
+.log-clock {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.log-text {
+  word-break: break-word;
+}
+
+.log-line.log-output .log-text { color: var(--muted); }
+.log-line.log-error .log-text { color: var(--error); }

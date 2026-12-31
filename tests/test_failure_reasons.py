@@ -39,7 +39,7 @@ def test_a_deployment_that_fails_says_why(tmp_path, sample_app):
     client = TestClient(app)
     plan = _plan(client, sample_app)
 
-    def refuse(plan, approver):
+    def refuse(plan, approver, **options):
         raise RuntimeError("the registry refused the image")
 
     app.state.agent.deploy_local = refuse
@@ -63,7 +63,7 @@ def test_the_reason_of_a_failure_carries_no_credential(tmp_path, sample_app, mon
     client = TestClient(app)
     plan = _plan(client, sample_app)
 
-    def refuse(plan, approver):
+    def refuse(plan, approver, **options):
         raise RuntimeError("the token s3cret-pat-value-123456 was refused")
 
     app.state.agent.deploy_local = refuse
@@ -83,7 +83,7 @@ def test_the_failed_attempt_stays_in_the_history(tmp_path, sample_app):
     client = TestClient(app)
     plan = _plan(client, sample_app)
 
-    def refuse(plan, approver):
+    def refuse(plan, approver, **options):
         raise RuntimeError("the registry refused the image")
 
     app.state.agent.deploy_local = refuse
@@ -104,7 +104,7 @@ def test_the_trail_keeps_the_failure(tmp_path, sample_app):
     client = TestClient(app)
     plan = _plan(client, sample_app)
 
-    def refuse(plan, approver):
+    def refuse(plan, approver, **options):
         raise RuntimeError("the registry refused the image")
 
     app.state.agent.deploy_local = refuse
@@ -124,7 +124,7 @@ def test_a_configuration_problem_still_answers_with_its_hint(tmp_path, sample_ap
 
     from deploy_agent.errors import ConfigurationError
 
-    def refuse(plan, approver):
+    def refuse(plan, approver, **options):
         raise ConfigurationError(
             "the registry is not configured",
             hint="Set AZURE_CONTAINER_REGISTRY_PASSWORD in the environment file.",

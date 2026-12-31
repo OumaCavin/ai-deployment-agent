@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
 from portal_harness import run_portal
+from support import wait_for_job
 
 def _app(tmp_path):
     """An application that reads two values before it serves."""
@@ -564,6 +565,9 @@ def test_the_change_of_the_panel_reaches_the_cluster_of_the_job(monkeypatch, tmp
     )
     assert plan.status_code == 200
     job = client.post("/api/jobs", json={"approver": "cavin.otieno"}).json()
+    # The deployment runs in the background, and the observation reads
+    # the workload of a deployment that is over.
+    wait_for_job(client, job["id"])
     client.post(f"/api/jobs/{job['id']}/observe", json={})
     actions = client.get(f"/api/jobs/{job['id']}/remediation").json()["actions"]
     assert actions

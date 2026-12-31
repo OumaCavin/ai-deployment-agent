@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
+from .progress import DONE, FAILED, Progress
+
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -211,21 +213,32 @@ def port_forward_command(
 
 
 def run_steps(
-    steps: Sequence[Step], runner: Runner | None = None
+    steps: Sequence[Step],
+    runner: Runner | None = None,
+    progress: Progress | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Run the steps in order and collect the transcript and the failures.
 
     A missing binary is reported as a failure of that step instead of an
     exception, so the transcript still shows how far the deployment got.
+
+    A progress that is given is told about every step, so the reader of
+    the portal watches the deployment while it happens.
     """
     runner = runner or subprocess.run
     transcript: list[dict] = []
     failures: list[str] = []
     for step in steps:
+        if progress is not None:
+            progress.start(step.purpose, " ".join(step.command))
+            progress.command(" ".join(step.command))
         try:
             result = runner(list(step.command), capture_output=True, text=True, check=False)
         except OSError as error:
             output = f"{type(error).__name__}: {error}"
+            if progress is not None:
+                progress.output(output)
+                progress.finish(step.purpose, FAILED, output)
             transcript.append(
                 {
                     "purpose": step.purpose,
@@ -265,4 +278,15 @@ def run_steps(
         )
         if result.returncode != 0 and not accepted and not step.ignore_failure:
             failures.append(f"{step.purpose}: {output[:300] or 'the command failed'}")
+        if progress is not None:
+            if output:
+                progress.output(output[:600])
+            failed = (
+                result.returncode != 0 and not accepted and not step.ignore_failure
+            )
+            progress.finish(
+                step.purpose,
+                FAILED if failed else DONE,
+                output[:300] if failed else "",
+            )
     return transcript, failures

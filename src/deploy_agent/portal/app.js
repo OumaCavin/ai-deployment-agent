@@ -29,6 +29,10 @@ const state = {
   planFindings: 0,
   // The tab that is open in each group of tabs.
   tabs: { history: "", work: "" },
+  // How often the portal reads the job of a deployment that is under
+  // way. A second is often enough to feel the run and rare enough to
+  // leave the agent alone.
+  pollMs: 1000,
 };
 
 const planForm = document.getElementById("plan-form");
@@ -39,6 +43,7 @@ const keyVaultAddButton = document.getElementById("key-vault-add-button");
 const keyVaultNote = document.getElementById("key-vault-note");
 const jobOutput = document.getElementById("job-output");
 const jobRecord = document.getElementById("job-record");
+const jobHeading = document.getElementById("job-heading");
 const findingsOutput = document.getElementById("findings-output");
 const remediationOutput = document.getElementById("remediation-output");
 const approverInput = document.getElementById("approver");
@@ -1040,15 +1045,20 @@ async function deployEnvironment() {
       plan_id: plan.id,
     });
     state.jobId = job.id;
-    observeButton.disabled = false;
+    // The deployment runs in the background, so the observation waits
+    // for it.
+    observeButton.disabled = jobIsRunning(job);
     showJob(job);
     resetObservation();
     if (environmentNote) {
       environmentNote.textContent =
-        "the environment " + plan.request.environment +
-        " was deployed to the namespace " + plan.request.namespace + ".";
+        "the deployment of the environment " + plan.request.environment +
+        " started; it goes to the namespace " + plan.request.namespace + ".";
     }
     await loadDeployments();
+    if (jobIsRunning(job)) {
+      watchJob(job.id);
+    }
   } catch (error) {
     if (environmentNote) {
       environmentNote.textContent =
@@ -1384,12 +1394,193 @@ function jobCard(job) {
   return card;
 }
 
+function jobIsRunning(job) {
+  // A deployment under way is a running one, and a deployment of the
+  // cloud path is running while its pipeline runs.
+  const status = (job && job.status) || "";
+  return status === "running" || status === "pipeline_created";
+}
+
+function elapsedText(milliseconds) {
+  // The time a deployment takes is read the way a build reads it: in
+  // seconds, and in minutes and seconds when it takes longer.
+  const total = Math.max(0, Math.round((milliseconds || 0) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes) {
+    return minutes + "m " + seconds + "s";
+  }
+  return seconds + "s";
+}
+
+function phaseDuration(phase) {
+  // A phase that is over shows how long it took, and a phase that is
+  // under way shows how long it has been running. The agent carries
+  // both, so the clock of the browser never has to be right.
+  const state = phase.state || "pending";
+  if (state === "pending") {
+    return "";
+  }
+  return elapsedText(phase.duration_ms || 0);
+}
+
+function phaseMark(state) {
+  // The mark of a phase is the colour of the decision it is: a check
+  // when it worked, a cross when it did not, and a spinner while it
+  // runs.
+  if (state === "done") {
+    return "✓";
+  }
+  if (state === "failed") {
+    return "✕";
+  }
+  return "";
+}
+
+function renderProgress(job) {
+  // The progress of a deployment is drawn the way a build is drawn: the
+  // state of it and the time it takes in the head, the phases of the
+  // run under it, and the log of it at the bottom.
+  const extra = job.extra || {};
+  const progress = extra.progress || {};
+  const phases = progress.phases || [];
+  const live = document.createElement("div");
+  live.className = "live";
+
+  const head = document.createElement("div");
+  head.className = "live-head";
+  const mark = document.createElement("span");
+  mark.className =
+    "live-mark " +
+    (jobIsRunning(job) ? "spin" : job.status === "failed" ? "bad" : "ok");
+  if (!jobIsRunning(job)) {
+    mark.textContent = job.status === "failed" ? "✕" : "✓";
+  }
+  head.appendChild(mark);
+  const title = document.createElement("span");
+  title.className = "live-title";
+  title.textContent = "Deployment #" + String(job.id || "").slice(0, 8);
+  head.appendChild(title);
+  const elapsed = document.createElement("span");
+  elapsed.className = "live-elapsed";
+  elapsed.textContent = elapsedText(progress.elapsed_ms || 0);
+  head.appendChild(elapsed);
+  live.appendChild(head);
+
+  const subject = document.createElement("div");
+  subject.className = "live-subject";
+  const service = extra.service || "the workload";
+  const path =
+    extra.target === "local"
+      ? "the local cluster"
+      : extra.target === "vm"
+      ? "the machine"
+      : "the pipeline of the cloud path";
+  subject.textContent = service + " on " + path;
+  live.appendChild(subject);
+
+  const strip = document.createElement("div");
+  strip.className = "phase-strip";
+  phases.forEach((phase) => {
+    const segment = document.createElement("div");
+    segment.className = "phase " + (phase.state || "pending");
+    // The segment of a phase that takes long is wide, so the strip
+    // shows where the time of the run went.
+    const weight = Math.max(0, Math.round((phase.duration_ms || 0) / 1000));
+    segment.setAttribute("style", "flex-grow: " + weight + ";");
+    const line = document.createElement("div");
+    line.className = "phase-line";
+    const name = document.createElement("span");
+    name.className = "phase-name";
+    name.textContent = phase.name || "";
+    // The name of a phase may be longer than its segment, so the whole
+    // of it is there for the reader who asks for it.
+    name.setAttribute("title", phase.name || "");
+    line.appendChild(name);
+    const duration = document.createElement("span");
+    duration.className = "phase-time";
+    duration.textContent = phaseDuration(phase);
+    line.appendChild(duration);
+    const phaseMarkElement = document.createElement("span");
+    phaseMarkElement.className = "phase-mark " + (phase.state || "pending");
+    phaseMarkElement.textContent = phaseMark(phase.state);
+    line.appendChild(phaseMarkElement);
+    segment.appendChild(line);
+    const clock = document.createElement("div");
+    clock.className = "phase-clock";
+    clock.textContent = phase.clock || "";
+    segment.appendChild(clock);
+    strip.appendChild(segment);
+  });
+  live.appendChild(strip);
+
+  const log = document.createElement("div");
+  log.className = "live-log";
+  (progress.log || []).forEach((entry) => {
+    const row = document.createElement("div");
+    // The level of a line is named with its own prefix, so it never
+    // borrows the class of another part of the portal.
+    row.className = "log-line log-" + (entry.level || "info");
+    const clock = document.createElement("span");
+    clock.className = "log-clock";
+    clock.textContent = entry.clock || "";
+    row.appendChild(clock);
+    const text = document.createElement("span");
+    text.className = "log-text";
+    text.textContent = entry.text || "";
+    row.appendChild(text);
+    log.appendChild(row);
+  });
+  live.appendChild(log);
+  return live;
+}
+
 function showJob(job) {
   // The result of the deployment belongs to the panel that holds the
-  // button that started it, so it stays there.
+  // button that started it, so it stays there. A deployment that is
+  // under way shows its progress, and the result comes when it is over.
   jobOutput.textContent = "";
-  jobOutput.appendChild(jobCard(job));
   jobRecord.textContent = JSON.stringify(job, null, 2);
+  if (jobIsRunning(job)) {
+    jobHeading.textContent = "The deployment in progress";
+    jobOutput.appendChild(renderProgress(job));
+    return;
+  }
+  jobHeading.textContent = "The result of the deployment";
+  jobOutput.appendChild(jobCard(job));
+}
+
+function sleep(milliseconds) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+async function watchJob(jobId) {
+  // The deployment is watched while it runs: the job is read again and
+  // again, and the panel shows the phases and the log of the run.
+  while (state.jobId === jobId) {
+    await sleep(state.pollMs);
+    let job;
+    try {
+      job = await get("/api/jobs/" + jobId);
+    } catch (error) {
+      showFailure(jobOutput, error, "The deployment could not be read");
+      // The run cannot be followed any more, so the operator may start
+      // another one.
+      executeButton.disabled = false;
+      return;
+    }
+    showJob(job);
+    if (!jobIsRunning(job)) {
+      // The deployment is over, so the history knows it and the
+      // operator may read the workload.
+      executeButton.disabled = false;
+      observeButton.disabled = false;
+      await loadDeployments();
+      return;
+    }
+  }
 }
 
 function resetObservation() {
@@ -2506,12 +2697,18 @@ executeButton.addEventListener("click", async () => {
   try {
     const job = await post("/api/jobs", { approver: approver });
     state.jobId = job.id;
-    observeButton.disabled = false;
     showJob(job);
     // The observation is a reading of its own, and it waits for the
-    // operator.
+    // operator. It waits for the deployment too: a workload that is
+    // still being deployed is not one to read.
+    observeButton.disabled = jobIsRunning(job);
     resetObservation();
     await refreshSuggestions();
+    if (jobIsRunning(job)) {
+      // The deployment goes on in the background, so the panel watches
+      // it until it is over.
+      watchJob(job.id);
+    }
   } catch (error) {
     // The agent answers a failure with the reason of it, and the reason
     // is what the operator has to fix, so it is shown as it came.
@@ -2884,6 +3081,11 @@ if (typeof module !== "undefined" && module.exports) {
     prefillFromDeployment: prefillFromDeployment,
     renderIssues: renderIssues,
     loadIssues: loadIssues,
+    renderProgress: renderProgress,
+    showJob: showJob,
+    watchJob: watchJob,
+    jobIsRunning: jobIsRunning,
+    elapsedText: elapsedText,
     deployEnvironment: deployEnvironment,
     selectTab: selectTab,
     markReady: markReady,

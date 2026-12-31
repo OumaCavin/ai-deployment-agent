@@ -919,10 +919,13 @@ def create_app(settings: Settings | None = None, agent: DeploymentAgent | None =
             if plan.request.target == "local":
                 # The local path runs against the cluster of the machine that
                 # runs the portal, so the portal builds the image, pushes it
-                # and applies the manifests itself.
-                job = agent.deploy_local(plan, payload.approver)
+                # and applies the manifests itself. The deployment goes on
+                # in the background, so the portal watches it while it runs.
+                job = agent.start_deploy(plan, payload.approver)
             else:
-                job = agent.execute(plan, payload.approver, wait=False)
+                # The build runs in Azure DevOps and the portal watches it
+                # from here, so the reader sees the run while it works.
+                job = agent.start_execute(plan, payload.approver)
         except ConfigurationError as error:
             raise AgentFailure(
                 "configuration",

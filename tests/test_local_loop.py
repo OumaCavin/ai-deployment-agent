@@ -117,7 +117,7 @@ def _plan(tmp_path, monkeypatch):
 
 
 def _successful_steps(monkeypatch):
-    def fake_run_steps(steps, runner=None):
+    def fake_run_steps(steps, runner=None, progress=None):
         transcript = [
             {
                 "purpose": step.purpose,

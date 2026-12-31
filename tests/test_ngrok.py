@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
+from support import wait_for_job
 from deploy_agent.cli import main
 from deploy_agent.ngrok import public_url
 
@@ -129,7 +130,7 @@ def test_the_local_deployment_hands_over_the_public_address(
     response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
 
     assert response.status_code == 200
-    job = response.json()
+    job = wait_for_job(client, response.json()["id"])
     assert job["live_url"] == "https://tidy-river-42.ngrok-free.app"
     assert job["extra"]["live_url_local"] == "http://localhost:8080"
     assert job["extra"]["live_url_public"] == "https://tidy-river-42.ngrok-free.app"
@@ -162,7 +163,7 @@ def test_the_local_address_is_kept_when_the_public_one_does_not_answer(
     response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
 
     assert response.status_code == 200
-    job = response.json()
+    job = wait_for_job(client, response.json()["id"])
     assert job["live_url"] == "http://localhost:8080"
     assert job["extra"]["live_url_public"] == "https://tidy-river-42.ngrok-free.app"
     assert job["extra"]["live_url_public_verified"] is False

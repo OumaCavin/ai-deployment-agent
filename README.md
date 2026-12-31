@@ -944,6 +944,16 @@ and runs it. **Observe cluster** reads the workload and lists the findings
 with the actions that would fix them, in the **Findings** tab of the same
 panel, without touching the result of the deployment.
 
+A deployment runs in the background, so the panel shows it while it happens
+and the browser never waits for it. The **The deployment in progress**
+view carries the state of the run and the time it takes in its head, the
+phases of the run under it and the log of it at the bottom. Every phase
+shows how long it took, a check when it worked, a spinner while it runs and
+a cross when it did not, and the log carries the time of every line, so a
+reader follows the deployment as it happens. The result of the deployment
+takes the place of the progress when the run is over, and a deployment that
+failed keeps the reason of it in the phases that failed and in the log.
+
 ### The panels
 
 The page carries three panels: the history, the form of a new deployment
@@ -990,7 +1000,10 @@ reaches the model wherever the model speaks about that deployment.
 
 The deployment of the page appears with its plan, and it names itself:
 the service, the path and the namespace. Its tabs are the views of that one
-deployment, and each one appears only when it has content.
+deployment, and each one appears only when it has content. The panel of the
+deployment carries the progress of a run that is under way, and the result of
+it when the run is over: the two are the same panel, because they are the
+same object seen at two moments of its life.
 
 The **Plan** tab holds the reviewable record of what the agent intends to do: the
 identity of the plan (`59d5e4ecb169`), the path it belongs to (`local`), the
@@ -2169,8 +2182,8 @@ about it.
 | `POST /api/plans/{plan_id}/repository-step/publish` | push that change to the workspace repository |
 | `POST /api/plans/{plan_id}/prompt` | add an instruction to the advisory step |
 | `POST /api/plans/{plan_id}/environment` | build the environment of a branch |
-| `POST /api/jobs` | deploy a plan under an approval |
-| `GET /api/jobs/{job_id}` | the record of the job |
+| `POST /api/jobs` | start a deployment under an approval; it answers at once with the job of the run |
+| `GET /api/jobs/{job_id}` | the record of the job, with the progress of it while it runs |
 | `POST /api/jobs/{job_id}/observe` | read the cluster and diagnose the workload |
 | `POST /api/jobs/{job_id}/suggestion` | the steps that would fix the findings of the job |
 | `GET /api/jobs/{job_id}/remediation` | the actions the agent may apply |

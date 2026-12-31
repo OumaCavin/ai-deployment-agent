@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from deploy_agent.api import create_app
+from support import wait_for_job
 
 PORTAL_SCRIPT = (
     __import__("pathlib").Path(__file__).resolve().parents[1]
@@ -76,7 +77,7 @@ class FakeCluster:
 
 
 def _successful_steps(monkeypatch):
-    def fake_run_steps(steps, runner=None):
+    def fake_run_steps(steps, runner=None, progress=None):
         transcript = [
             {
                 "purpose": step.purpose,
@@ -129,7 +130,11 @@ def test_the_portal_deploys_a_plan_of_the_local_path(monkeypatch, tmp_path, samp
     response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
 
     assert response.status_code == 200
-    job = response.json()
+    started = response.json()
+    # The deployment goes on in the background, so the portal watches it
+    # and reads it when it is over.
+    assert started["status"] == "running"
+    job = wait_for_job(client, started["id"])
     assert job["status"] == "deployed"
     assert job["extra"]["mode"] == "local"
     assert job["extra"]["namespace"] == "apps"
@@ -151,7 +156,7 @@ def test_a_tunnel_that_does_not_open_hands_over_no_address(
     response = client.post("/api/jobs", json={"approver": "cavin.otieno"})
 
     assert response.status_code == 200
-    job = response.json()
+    job = wait_for_job(client, response.json()["id"])
     assert job["live_url"] == ""
     summaries = [finding["summary"] for finding in job["findings"]]
     assert any("the tunnel to it did not open" in summary for summary in summaries)
