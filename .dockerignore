@@ -1,0 +1,41 @@
+# The environment files hold the credentials of the operator. A credential
+# that reaches a layer is readable on every node that pulls the image.
+.env
+**/.env
+.env.*
+**/.env.*
+*.local
+**/*.local
+.git
+**/.git
+.gitignore
+.gitattributes
+.github
+azure-pipelines*.yml
+node_modules
+**/node_modules
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+build
+dist
+*.egg-info
+audit
+state
+plans
+jobs
+*.log
+.DS_Store
+.idea
+.vscode
+
+# The tests, the examples and the documentation are not served by the image,
+# so they stay out of the build context.
+tests
+examples
+docs

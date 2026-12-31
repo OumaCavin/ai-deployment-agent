@@ -1,0 +1,105 @@
+# Delivery pipeline for the deployment agent itself.
+#
+# The pipeline is the artifact the agent writes for the applications it
+# deploys, and the agent obeys it for its own image: the source is verified,
+# the image is built and pushed to the container registry, and the manifests
+# are applied to the cluster only after an approver accepted the change.
+name: agent-delivery
+
+trigger:
+  branches:
+    include:
+      - main
+pr:
+  branches:
+    include:
+      - main
+
+variables:
+  imageRepository: ai-deployment-agent
+  imageTag: '$(Build.BuildNumber)'
+  dockerRegistryServiceConnection: $(dockerRegistryServiceConnection)
+  kubernetesServiceConnection: $(kubernetesServiceConnection)
+  agentNamespace: deploy-agent
+  agentHost: agent.example.com
+  containerPort: '8000'
+
+stages:
+- stage: Verify
+  displayName: Verify the source
+  jobs:
+  - job: Tests
+    pool:
+        vmImage: ubuntu-latest
+    steps:
+    - checkout: self
+      persistCredentials: false
+      fetchDepth: 0
+    - script: |
+        set -euo pipefail
+        python3 -m venv .venv
+        .venv/bin/pip install --upgrade pip
+        .venv/bin/pip install -r requirements.txt
+        .venv/bin/python -m pytest -q
+      displayName: Run the test suite
+    - script: |
+        set -euo pipefail
+        git config user.name OumaCavin
+        git config user.email cavin.otieno012@gmail.com
+        python3 scripts/check_repo_hygiene.py
+      displayName: Check the repository rules
+    - script: python3 scripts/validate_diagrams.py
+      displayName: Validate the diagrams
+- stage: Build
+  displayName: Build and push the container image
+  dependsOn: Verify
+  condition: succeeded()
+  jobs:
+  - job: BuildImage
+    pool:
+        vmImage: ubuntu-latest
+    steps:
+    - checkout: self
+      persistCredentials: false
+    - task: Docker@2
+      displayName: Log in to the container registry
+      inputs:
+        command: login
+        containerRegistry: $(dockerRegistryServiceConnection)
+    - task: Docker@2
+      displayName: Build and push the image
+      inputs:
+        command: buildAndPush
+        containerRegistry: $(dockerRegistryServiceConnection)
+        repository: $(imageRepository)
+        tags: $(imageTag)
+        Dockerfile: Dockerfile
+        buildContext: .
+    - script: echo "Published $(imageRepository):$(imageTag)"
+      displayName: Report the image reference
+- stage: Deploy
+  displayName: Deploy to the cluster
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - job: DeployManifests
+    pool:
+        vmImage: ubuntu-latest
+    # The environment carries the approval, so the cluster is only changed
+    # after a person accepted the run.
+    environment: deploy-agent
+    steps:
+    - checkout: self
+      persistCredentials: false
+    - task: KubernetesManifest@1
+      displayName: Apply the manifests
+      inputs:
+        action: deploy
+        connectionType: kubernetesServiceConnection
+        kubernetesServiceConnection: $(kubernetesServiceConnection)
+        manifests: |
+          deploy/kubernetes/deployment.yaml
+          deploy/kubernetes/service.yaml
+          deploy/kubernetes/ingress.yaml
+        namespace: $(agentNamespace)
+        forceUpdate: true

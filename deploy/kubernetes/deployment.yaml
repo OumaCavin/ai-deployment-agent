@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-deployment-agent
+  namespace: $(agentNamespace)
+  labels:
+    app: ai-deployment-agent
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ai-deployment-agent
+  template:
+    metadata:
+      labels:
+        app: ai-deployment-agent
+    spec:
+      containers:
+      - name: ai-deployment-agent
+        image: ai-deployment-agent:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8000
+        env:
+        - name: PORT
+          value: '8000'
+        # The credentials of the integrations are optional. The agent works
+        # without them and reports which connection is missing, so the pod
+        # starts even when the secret was never created.
+        envFrom:
+        - secretRef:
+            name: ai-deployment-agent-values
+            optional: true
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 8000
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 512Mi

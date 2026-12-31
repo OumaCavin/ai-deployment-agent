@@ -28,7 +28,7 @@ EXPECTED_EMAIL = "cavin.otieno012@gmail.com"
 SKIP_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
 TEXT_SUFFIXES = {
     ".py", ".md", ".txt", ".yaml", ".yml", ".json", ".toml", ".cfg", ".ini", ".html",
-    ".css", ".js", ".sh", ".env", ".example", "",
+    ".css", ".js", ".sh", ".env", ".example", ".mmd", "",
 }
 
 
